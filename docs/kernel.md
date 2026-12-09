@@ -5,7 +5,9 @@ The image uses the **postmarketOS kernel package `linux-postmarketos-qcom-msm895
 firmware and the UCM profile of postmarketOS, unchanged. The kernel is **frozen**: Debian packages never touch
 `/boot` or `/usr/lib/modules/7.1.3-msm8953`.
 
-None of these binaries are in this repository. `image/build.sh` expects them in `image/parts/`:
+None of these binaries are in this repository. `image/build.sh` expects them in `image/parts/`; the first four come
+from a device ([below](#getting-them-what-we-did)) or from the package mirror without one
+([Without a device](#without-a-device)):
 
 | File | Content |
 |---|---|
@@ -52,8 +54,45 @@ next to the original (and `s5kc505a.ko`) only if they match.
 
 The parts do not change between builds: you need the bootstrap only once.
 
-Possible shortcut (not tried): the kernel, firmware and UCM packages are plain `.apk` (tar.gz) files on the
-postmarketOS mirror; only the initramfs is generated on the device by `mkinitfs`.
+## Without a device
+
+`image/fetch-parts-mirror.sh` makes the same four files from public packages, with no device and no postmarketOS
+bootstrap (root, for a chroot; through qemu-user-static on an x86_64 machine, natively on arm64):
+
+```bash
+sudo ./image/fetch-parts-mirror.sh            # -> image/parts/boot.tar, modules-…, firmware.tar, ucm.tar, parts-mirror.txt
+```
+
+| Part | From | Same as the tested device? |
+|---|---|---|
+| kernel, `config`, `System.map`, DTBs, modules | `linux-postmarketos-qcom-msm8953-7.1.3-r2.apk` of the postmarketOS mirror (now `mirror.nura.eco`, branch `main`, i.e. edge), sha256 pinned | **yes**, byte for byte: `vmlinuz`, `config`, `System.map`, all 405 DTBs and all 816 modules. The device's package was this very build (built 2026-09-05; the source tag is `v7.1.3-r0`). Only the `modules.*` index files differ: `build.sh` runs `depmod` anyway |
+| flat DTBs next to the kernel | copies of `dtbs/qcom/{apq8053,msm8953,sdm450,sdm632}-*.dtb` (`deviceinfo_dtb` of `device-qcom-msm8953`) | yes, the same 23 files |
+| firmware | `firmware-qcom-msm8953-5-r0` and `firmware-qcom-adreno-a530-20260110-r1` (postmarketOS), `wireless-regdb-2024.07.04-r0` (Alpine 3.21), sha256 pinned | yes for all 47 files of the device; version 5 adds 5 files for two other phones (`flipkart/rimob`, `xiaomi/oxygen`), unused here |
+| UCM | `soc-qcom-msm8953-ucm-22-r0`, the three directories `fetch-parts.sh` takes | yes, all 14 files |
+| initramfs | **generated**: `mkinitfs` in a small Alpine arm64 root made with `apk.static` (`postmarketos-initramfs`, `postmarketos-mkinitfs`, `device-qcom-msm8953`, the pinned kernel), as the device does after `apk upgrade` | **no**: postmarketOS initramfs **3.12.x** instead of the tested **3.7.2** |
+
+What to keep in mind:
+
+- **The initramfs is untested.** postmarketOS has moved on since our device made its initramfs: 3.12 brings up early
+  userspace with mdev instead of eudev, parses the kernel command line itself and checks `/usr/lib/os-release` of the
+  root. What this image depends on is still there (`pmos_boot_uuid`/`pmos_root_uuid`, the sub-partitions mapped with
+  kpartx, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to systemd), but **no image with it
+  has booted on a device yet**. The old 3.7.2 initramfs is not on any mirror and no published image carries it.
+  `/etc/thinksmart-version` names the initramfs version of every image.
+- **Only today's packages.** The mirror keeps the current package of each branch only (7.1.3-r0 and -r1 are gone).
+  When the kernel package is updated there, the download stops matching the pinned sum and the script stops: the
+  modules built by CI (vermagic `7.1.3-msm8953`, KCFI) need exactly this kernel build. Keep the cache directory
+  (`MIRROR_CACHE`, default `/var/tmp/thinksmart-parts-mirror/cache`) if you will rebuild later; a cached file is used
+  when its sum matches. The `7.1.3-r2` of the stable branch `v26.12` is **another build** (different `vmlinuz`): the
+  script takes `main`'s.
+- **A newer kernel** would need, rebuilt against its source and `.config`: `snd-soc-tas5782m`, `vcnl4000`,
+  `venus-core`, `q6asm` + `q6asm-dai`, `s5kc505a` and the camera DTB (with new pins in `driver/s5kc505a/dtb.sha256`),
+  `kernel/config-*`, `KVER` in `build.sh`, `verify.sh`, `fetch-parts*.sh` and CI, and a test on a device.
+- Trust: package and key checksums are pinned in the script; `apk.static` is checked against Alpine's signature, and the
+  packages of the initramfs root against the signed indexes of postmarketOS and Alpine. Those packages are whatever
+  the branches carry that day, so two runs can give different initramfs files (`parts-mirror.txt` lists the versions).
+- Published postmarketOS/Nura images for `qcom-msm8953` (`images.nura.eco/bpo/`) carry the same generic
+  initramfs (3.12.x), with a UI on top and a lifetime of weeks; taking one apart gains nothing over generating it.
 
 ## Mesa
 
