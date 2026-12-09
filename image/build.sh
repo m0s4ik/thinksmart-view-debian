@@ -84,7 +84,7 @@ PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
   network-manager wpasupplicant openssh-server nftables avahi-daemon
   alsa-utils alsa-ucm-conf python3 python3-venv python3-pip
   iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata locales e2fsprogs
-  fonts-dejavu-core dmsetup"
+  fonts-dejavu-core dmsetup qrencode dnsmasq-base"
 # AIRPLAY=1: what an AirPlay receiver built on UxPlay needs at run time (the receiver itself comes with the
 # application): GStreamer with its base (appsrc, audioconvert), good (v4l2 decoders on venus, capssetter) and libav
 # (AAC, ALAC) plugins, libplist and avahi's dns_sd compatibility library. Of the bad plugins it needs only h264parse
@@ -109,6 +109,8 @@ CAMERA_PACKAGES="gstreamer1.0-tools"
 # debayer, e.g. SupplementaryGroups=video render in its unit; the image adds no user to them.
 CAMERA_UDEV_RULE=etc/udev/rules.d/70-camera-dma-heap.rules
 CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
+# qrencode, dnsmasq-base: the Wi-Fi setup (thinksmart-setup, docs/wifi-setup.md): the QR code on the screen, and
+# DHCP/DNS of NetworkManager's shared connection for its access point (dnsmasq-base is the program only, no service).
 # dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). /boot and the root file system
 # are device-mapper devices (kpartx in the initramfs): without them, no /dev/disk/by-uuid for /boot and emergency mode
 # at boot. The postmarketOS initramfs also needs rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
@@ -540,8 +542,10 @@ tar -xf "$P/ucm.tar" -C "$R/usr/share/alsa/ucm2" --no-same-owner
 # --- services ------------------------------------------------------------------------------------------------------
 step "services"
 # thinksmart-boot-report: one journal line per boot (time, CPU speed), details when a boot is slow (docs/boot.md)
+# thinksmart-setup-boot: starts the Wi-Fi setup when no Wi-Fi network is saved (docs/wifi-setup.md); with one it only
+# reads the keyfiles. thinksmart-setup.service itself has no [Install]: started by it or on demand
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader \
-    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done
+    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 if [ "$GENERIC" = 1 ]; then
     in_chroot systemctl enable thinksmart-ssh-keygen.service

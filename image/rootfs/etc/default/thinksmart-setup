@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# Settings of thinksmart-setup.service (Wi-Fi setup from a phone, docs/wifi-setup.md).
+
+# Instructions on the screen (network, QR code, address, code):
+#   auto  on a free text console, only if no application shows its own picture (an application reads
+#         /run/thinksmart-setup/state.json and shows them itself)
+#   off   never (an application shows them)
+#   force always, even over an application's picture
+CONSOLE=auto
+# virtual terminal for it (logind starts login prompts on 1-6 when they are shown)
+CONSOLE_VT=8
+# turn that console for the stand: fbcon rotation 0-3 (3 = 90 degrees counter-clockwise: the panel is 800x1280
+# portrait, the device stands in landscape); empty leaves it as it is
+CONSOLE_ROTATE=3
+# with a saved Wi-Fi network: back to it after this many minutes without changes
+FALLBACK_MINUTES=15
