@@ -203,6 +203,8 @@ Copyright (C) 2026 Andrea Mattera.
   modules, the build files, patches and `install-module.sh` of the q6asm modules (they build the kernel's own
   sources). Like any Linux kernel module they stay under the kernel's license
   (GPL-2.0-only is not compatible with GPL-3.0). See [driver/tas5782m/LICENSE](driver/tas5782m/LICENSE).
+- **BSD-3-Clause** for [`driver/s5kc505a/cd-18781y-front-camera.patch`](driver/s5kc505a/cd-18781y-front-camera.patch),
+  the front camera's device tree change: the licence of the kernel's device tree file it applies to.
 - [`kernel/config-7.1.3-msm8953`](kernel/config-7.1.3-msm8953) is the kernel configuration of the postmarketOS
   package `linux-postmarketos-qcom-msm8953` (GPL-2.0).
 - `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` is an unmodified copy from postmarketOS under the MIT license.

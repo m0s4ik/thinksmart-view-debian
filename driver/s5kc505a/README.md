@@ -261,7 +261,8 @@ the horizontal and vertical flip controls (register 0x0101) with the Bayer order
 can turn the upside-down read-out in the sensor (`git log driver/s5kc505a/s5kc505a.c` has the change). It is
 **GPL-2.0-only** like the other drivers here (header `SPDX-License-Identifier: GPL-2.0`); the binding
 (`0401`) is `GPL-2.0-only OR BSD-2-Clause`. The device tree patch follows jethac's `0403`, rewritten for the 7.1.3
-source (the original does not apply to it) and with `rotation = <180>` instead of 270; the device tree source itself is BSD-3-Clause. Register tables, I²C
+source (the original does not apply to it) and with `rotation = <180>` instead of 270; it is **BSD-3-Clause**, like the
+device tree source it changes (SPDX line at the top of the patch). Register tables, I²C
 address and power sequence were decoded by jethac and rickx
 ([rickx/ubuntu-thinksmart research/camera](https://github.com/rickx/ubuntu-thinksmart/tree/main/research/camera))
 from Lenovo's sensor library.
