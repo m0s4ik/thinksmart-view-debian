@@ -12,7 +12,9 @@
 # (CAMERA=1, found from extlinux.conf, the module or the camera DTB): `fdt` instead of `fdtdir`, `cma=` on the command
 # line, the DTBs, the module, libcamera 0.7 from trixie-backports with its software ISP and libcamerasrc (loaded through
 # qemu, libcamera linked to libglvnd's EGL and GLES for the GPU debayer), the trixie-backports source, the dma_heap udev
-# rule, no Debian Mesa pulled by them.
+# rule, no Debian Mesa pulled by them. Wi-Fi setup: its files, thinksmart-setup-boot enabled, the empty nftables chain
+# "setup", qrencode and dnsmasq-base, the Python syntax and an example screen rendered through qemu, and whether it
+# starts at boot (only without a Wi-Fi profile).
 # Headless boot: dmsetup and the device-mapper udev rules, /boot nofail (fstab generator of the image), and a test
 # device-mapper on p1 (read-only, removed at the end) run through `udevadm test` with the rules of the image and an
 # empty udev database, as after switch_root from the postmarketOS initramfs.
@@ -375,7 +377,7 @@ fi
 
 echo "-- services"
 for s in NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-audio thinksmart-light \
-         thinksmart-boot-report thinksmart-boot-report-done; do
+         thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot; do
     st=$(enabled "$s"); [ "$st" = enabled ] && ok "$s: $st" || no "$s: $st"
 done
 for s in alsa-restore alsa-state; do
@@ -403,6 +405,24 @@ grep -q '^Storage=persistent' "$V/etc/systemd/journald.conf.d/thinksmart.conf" &
 nft -c -f "$V/etc/nftables.conf" >/dev/null 2>&1 && ok "nftables.conf valid (nft -c)" || no "nftables.conf"
 grep -q '^[[:space:]]*include "/etc/nftables.d/\*.nft"' "$V/etc/nftables.conf" && test -d "$V/etc/nftables.d" \
     && ok "nftables.d: applications' rules included" || no "nftables.d"
+# Wi-Fi setup (docs/wifi-setup.md): its chain is empty in the file, filled only while the access point is up
+awk '/^[[:space:]]*chain setup \{/{c=1; next} c && /^[[:space:]]*\}/{exit} c && /[^[:space:]]/ && !/^[[:space:]]*#/{bad=1} END{exit !(c && !bad)}' \
+    "$V/etc/nftables.conf" && grep -q '^[[:space:]]*jump setup' "$V/etc/nftables.conf" \
+    && ok "nftables: empty chain setup, jumped to from input (Wi-Fi setup)" || no "nftables: chain setup missing, not empty or not used"
+echo "-- Wi-Fi setup"
+for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-needed; do check "$f" test -x "$V$f"; done
+for f in /usr/local/share/thinksmart-setup/index.html /etc/default/thinksmart-setup \
+         /etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf /etc/systemd/system/thinksmart-setup.service; do
+    check "$f" test -s "$V$f"
+done
+sh -n "$V/usr/local/sbin/thinksmart-setup-needed" 2>/dev/null && ok "thinksmart-setup-needed (sh -n)" || no "thinksmart-setup-needed (sh -n)"
+! grep -q '^\[Install\]' "$V/etc/systemd/system/thinksmart-setup.service" && [ "$(enabled thinksmart-setup)" != enabled ] \
+    && ok "thinksmart-setup.service only on demand or from thinksmart-setup-boot (no [Install])" || no "thinksmart-setup.service enabled by itself"
+for p in qrencode dnsmasq-base; do
+    if installed $p; then ok "$p $(dpkgq -W -f='${Version}' $p)"; else no "$p not installed"; fi
+done
+[ -z "$(find "$V/usr/local/sbin" "$V/usr/local/share/thinksmart-setup" -name '__pycache__' 2>/dev/null)" ] \
+    && ok "no __pycache__ under /usr/local" || no "__pycache__ under /usr/local (built on the host?)"
 check "/etc/thinksmart-version" test -s "$V/etc/thinksmart-version"
 grep -q "^VOLUME=" "$V/etc/default/thinksmart-audio" && ok "/etc/default/thinksmart-audio" || no "/etc/default/thinksmart-audio"
 check "thinksmart-audio script" test -x "$V/usr/local/sbin/thinksmart-audio"
@@ -434,6 +454,18 @@ inside SYSTEMD_PROC_CMDLINE= SYSTEMD_IN_INITRD=0 /usr/lib/systemd/system-generat
     && ok "fstab generator: local-fs.target requires only -.mount" || no "fstab generator: local-fs.target.requires = $(ls "$G/local-fs.target.requires" 2>/dev/null | tr '\n' ' ')"
 grep -qs '^JobRunningTimeoutSec=90$' "$G"/*.device.d/50-device-timeout.conf && ok "fstab generator: 90 s wait for the /boot device" || no "fstab generator: device-timeout"
 inside /usr/bin/python3 -c "import venv, ssl, sqlite3" 2>/dev/null && ok "python3 with venv (for applications)" || no "python3"
+# Wi-Fi setup: Python syntax, then an example screen with its QR code (qrencode of the image), and the boot check
+inside /usr/bin/python3 -c 'import sys; p = "/usr/local/sbin/thinksmart-setup"; compile(open(p).read(), p, "exec")' 2>/dev/null \
+    && ok "thinksmart-setup: Python syntax" || no "thinksmart-setup: Python syntax"
+out=$(inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-setup render --plain --cols 160 --rows 50 2>&1)
+echo "$out" | grep -q 'thinksmart-setup-a1b2c3' && echo "$out" | grep -q '##' \
+    && ok "thinksmart-setup render: example screen with a QR code (qrencode works)" || { no "thinksmart-setup render"; echo "$out" | tail -3; }
+inside /bin/sh /usr/local/sbin/thinksmart-setup-needed >/dev/null 2>&1; st=$?
+if [ -f "$V/etc/NetworkManager/system-connections/wifi.nmconnection" ]; then
+    [ $st = 1 ] && ok "Wi-Fi profile in the image: the Wi-Fi setup does not start at boot" || no "Wi-Fi profile in the image but thinksmart-setup-needed says $st"
+else
+    [ $st = 0 ] && ok "no Wi-Fi profile in the image: the Wi-Fi setup starts at boot" || no "no Wi-Fi profile but thinksmart-setup-needed says $st"
+fi
 inside /usr/bin/aplay -L > "$V/tmp/pcm.txt" 2>&1; grep -q '^speaker$' "$V/tmp/pcm.txt" && grep -q '^default$' "$V/tmp/pcm.txt" \
     && ok "ALSA pcms speaker and default (asound.conf parsed)" || { no "ALSA pcms"; head -5 "$V/tmp/pcm.txt"; }
 
