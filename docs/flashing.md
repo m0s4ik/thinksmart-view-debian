@@ -134,11 +134,110 @@ edl ws 925696 p1.img && edl reset
 `pmos.debug-shell` gives a shell in the initramfs. lk2nd reads only one entry of `extlinux.conf`: edit it, do not add
 a second one.
 
+## Upgrading lk2nd (prepared, not tried on a device)
+
+The install guide flashes rickx's prebuilt lk2nd, which reports itself in `/sys/firmware/devicetree/base/chosen/lk2nd,version`
+as `20.0-next-b9c007bb5492-20250123` (a commit between lk2nd 20.0 and 21.0). [`image/build-lk2nd.sh`](../image/build-lk2nd.sh)
+builds lk2nd **23.1** (commit `e9c8b21735c1`) the same way, signed for AVB1. **Nobody has booted it on a ThinkSmart
+View yet**: what follows is read from the source and from a comparison of the two images, not tested.
+
+### What it would change
+
+- **A random seed for the kernel.** Since 23.0 lk2nd asks TrustZone's PRNG (an SCM call, the same one Qualcomm's
+  bootloader uses for `kaslr-seed`) for 64 bytes and puts them in `/chosen/rng-seed`, and puts 8 more in
+  `/chosen/kaslr-seed` (module `lk2nd/rng-seed`, commit `51bdb5ba3bc8`; enabled for msm8953 by
+  `ENABLE_KASLRSEED_SUPPORT=1`, commit `3b7c97f854dd`, now in `lk2nd/project/msm8953.mk`). The kernel credits
+  `rng-seed` in full (`random.trust_bootloader` is on by default; 512 bits, the pool needs 256), so its random pool is
+  ready before `/init` starts. Today there is no seed: the kernel logs `KASLR disabled due to lack of seed`, and
+  `random: crng init done` comes at 3.04 s, after 1.8 s in which nothing is logged, 5 ms before the initramfs's udevd
+  starts ([boot.md](boot.md#boot-time)). If that silence is udevd waiting for random numbers (likely, but inferred,
+  not traced), the boot gets **up to ~1.8 s** shorter. Both seeds are best effort: if the SCM call fails, lk2nd logs it
+  and boots without them, as today. KASLR becomes active as a side effect (the kernel is built with
+  `CONFIG_RANDOMIZE_BASE=y`).
+- **`extlinux.conf`**: 23.x reads `label` and `default` and boots the default label (the first one without
+  `default`); a file **without any `label` line is not booted any more**. Our images have one `label` (`verify.sh`
+  checks it) and a `default` naming it; `fdt`, `fdtdir` (still winning over `fdt`) and the order in which the
+  DTB is searched are unchanged. Relative paths are now taken from `/extlinux/`; ours are absolute.
+- **Memory for the kernel and initramfs**: 20.0 gave the kernel a fixed 32 MiB and the initramfs 16 MiB; 23.x puts the
+  initramfs at the top of 50 MiB and gives the kernel everything below it. The 7.1.3 kernel needs 31.9 MB
+  (`image_size` in its header) and the initramfs is 11.5 MB: about 7 MB to spare, more than the ~1.7 MB of the fixed
+  32 MiB today.
+- **Panel**: the device's lk2nd DT is identical in 20.0-next and 23.1 (`lenovo,cd-18781y-panel` with the FT8201 and
+  Himax subnodes), and the panel is still chosen by the name the stock bootloader passes. New: a touchscreen node
+  that cannot be enabled is a warning instead of an error.
+- Fastboot: small changes (serial number). Booting into recovery no longer goes through `extlinux.conf`
+  (`app/aboot/aboot.c`). Neither is used by this project.
+
+Comparison of the two images (`edl r boot` or the `dd` below, against the build): both are Android boot images
+(`ANDROID!`, page size 2048, kernel at `0x80008000`, command line `lk2nd`, no QCDT), both signed with the same AOSP
+test certificate (the 1319-byte AVB1 signature is byte for byte the same up to the signature value) and ending with
+`SEANDROIDENFORCE`. 20.0-next: 331,156 bytes of lk2nd with 22 appended DTBs; 23.1: 350,276 bytes with 28 (6 new
+devices); the device's own DTB differs only in the placeholder `memory` node, which the stock bootloader fills. The
+image is 357,687 bytes; the `boot` partition is 32 MiB.
+
+### How it would be done
+
+First keep the lk2nd that works, from the running Debian (reads only), and copy it off the device:
+
+```bash
+ssh root@<device> 'cat /sys/firmware/devicetree/base/chosen/lk2nd,version; echo'
+ssh root@<device> 'dd if=/dev/disk/by-partlabel/boot bs=1M status=none' > boot-before-lk2nd-23.img
+ls -l boot-before-lk2nd-23.img            # 33,554,432 bytes
+```
+
+**Over EDL** (the way the install guide writes lk2nd; only the 23.1 image itself is new):
+
+```bash
+edl w boot lk2nd-23.1-cd-18781y.img
+edl reset
+```
+
+**From the running Debian** (possible: `boot` is `mmcblk0p21`, not read-only; no EDL, no cable). Nothing checks the
+image before the next power-on, and if it does not boot, only EDL brings the device back, so someone must be at the
+device with the EDL cable and `boot-before-lk2nd-23.img`:
+
+```bash
+scp lk2nd-23.1-cd-18781y.img lk2nd-23.1-cd-18781y.img.sha256 root@<device>:/root/
+ssh root@<device>
+cd /root && sha256sum -c lk2nd-23.1-cd-18781y.img.sha256
+dd if=lk2nd-23.1-cd-18781y.img of=/dev/disk/by-partlabel/boot bs=4096 conv=fsync
+cmp -n "$(stat -c %s lk2nd-23.1-cd-18781y.img)" lk2nd-23.1-cd-18781y.img /dev/disk/by-partlabel/boot && echo same
+reboot
+```
+
+The rest of the partition keeps what was there (today: the tail of Android's boot image after the old lk2nd); the
+bootloader reads only as far as the header says. After the reboot, check:
+
+```bash
+cat /sys/firmware/devicetree/base/chosen/lk2nd,version; echo     # 23.1
+dmesg | grep -E 'KASLR|crng init'                                 # no "lack of seed"; crng init well before 1 s
+systemd-analyze
+```
+
+`/chosen/rng-seed` itself is not visible afterwards: the kernel erases it from the DT once it has used it.
+
+**Going back**: from Debian if it still boots, `dd if=boot-before-lk2nd-23.img of=/dev/disk/by-partlabel/boot bs=1M
+conv=fsync`; otherwise over EDL, `edl w boot boot-before-lk2nd-23.img` (or rickx's `lk2nd.img`, the same as the
+install guide).
+
+### Risks
+
+- If the stock bootloader rejects the image (signature) or lk2nd 23.1 does not get as far as Linux, the screen stays
+  black or shows a bootloader screen, and the device does not join the network: only EDL brings it back. The
+  signature is made like the one of the image that works (same tool, same certificate), which makes a rejection
+  unlikely, not impossible.
+- lk2nd's own fastboot (Volume Down held at power-on, according to the source) might help if lk2nd starts but Linux
+  does not; it is not tried on this device ([known-issues.md](known-issues.md#boot)), so plan for EDL.
+- The FT8201 and Himax panels use the same DT and code path as today, but neither has been booted with 23.1.
+- The seed comes from Lenovo's TrustZone: whether its PRNG call answers on this device is not known until it runs.
+  If it does not, nothing is lost but the gain.
+
 ## Going back
 
 | Situation | What to do |
 |---|---|
 | New image does not boot | remove `quiet` from `extlinux.conf` to see the kernel log, or add `pmos.debug-shell` for a shell in the initramfs ([above](#seeing-why-an-image-does-not-boot)); otherwise rewrite the last good image (`edl w system`) |
 | Debian unusable | write rickx's bootstrap image to `system` again (its MBR is relative to `system`, so it also works after repartitioning) |
+| New lk2nd does not boot | `edl w boot boot-before-lk2nd-23.img`, the copy taken before ([above](#upgrading-lk2nd-prepared-not-tried-on-a-device)) |
 | Back to Android | `edl wf stock-full-emmc.bin` (restores the original GPT too) |
 | Before an experiment | `edl rf current.bin` takes a full backup of the working system (~8 GB raw, about 1 GB or less with `gzip`, depending on how much data it holds) |

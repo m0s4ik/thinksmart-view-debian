@@ -33,6 +33,7 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `image/build.sh` | builds the image (root); `image/verify.sh` checks it read-only (build.sh runs it) |
 | `image/fetch-parts.sh` | copies kernel parts from a device running postmarketOS 7.1.3 |
 | `image/build-mesa.sh` | reduced Mesa (freedreno, Wayland platform, libglvnd vendor) as the package `mesa-freedreno_*_arm64.deb` |
+| `image/build-lk2nd.sh` | lk2nd 23.1 for msm8953, AVB1-signed (`lk2nd-23.1-cd-18781y.img`); **not booted on a device yet**, upgrade and way back in `docs/flashing.md` |
 | `image/build-wpe.sh` | WPE WebKit 2.54 backport for the optional web layer (`WEB=1`; Docker on a fast arm64 machine) |
 | `AIRPLAY=1` in `config.env` | optional GStreamer runtime for an AirPlay receiver built on UxPlay (Debian packages only) |
 | `image/config.env.example` | every setting, with comments; copy to `image/config.env` |
@@ -101,6 +102,9 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   groups `video` (with the `dma_heap` udev rule) and `render`.
 - q6asm ([driver/q6asm](driver/q6asm/README.md)): never ship 0001 without 0002; the two modules go together; a
   device needs a reboot to load them: ask first.
+- Writing lk2nd to `boot` (over EDL or with `dd` from Debian) is a bootloader change: if it does not boot, only EDL
+  brings the device back. Take the copy of `boot` first and ask before writing and before rebooting
+  ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd-prepared-not-tried-on-a-device)).
 - Do not offer Volume Up at power-on (the `recovery` partition) as a way back: tried once with a rescue image there,
   it did not boot. EDL is the tested way back; lk2nd's `fastboot boot` is not tried yet.
 - `verify.sh` needs `systemctl`, `udevadm`, `dmsetup` and `nft` on the build machine (`build.sh` installs them); run on
