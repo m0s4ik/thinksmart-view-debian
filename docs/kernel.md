@@ -58,9 +58,9 @@ postmarketOS mirror; only the initramfs is generated on the device by `mkinitfs`
 ## Mesa
 
 Debian's Mesa pulls LLVM (~450 MB on disk) and drivers for every GPU. `image/build-mesa.sh` builds **Mesa
-26.3.0** with only the freedreno Gallium driver, EGL, GBM and OpenGL ES, without LLVM, X11, Vulkan or video
-acceleration, and packs it as `mesa-freedreno_26.3.0-2_arm64.deb`. The tarball's sha256 is pinned in the script
-(checked against the release signature). The v0.3 release candidates shipped 26.3.0-rc3, v0.3 and v0.4 26.3.0-1.
+26.3.2** with only the freedreno Gallium driver, EGL, GBM and OpenGL ES, without LLVM, X11, Vulkan or video
+acceleration, and packs it as `mesa-freedreno_26.3.2-1_arm64.deb`. The tarball's sha256 is pinned in the script
+(checked against the release signature). The v0.3 release candidates shipped 26.3.0-rc3, v0.3 and v0.4 26.3.0-1, v0.5 26.3.0-2 (the first with our patch).
 
 - **Our patches** in `image/mesa-patches/`, applied in order on top of the release: 0001 counts the depth/stencil
   MSAA samples once when sizing GMEM tiles, which ends the endless loop of

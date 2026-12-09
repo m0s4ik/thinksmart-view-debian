@@ -35,17 +35,19 @@
 set -euo pipefail
 umask 022
 
-VER=${MESA_VERSION:-26.3.0}
+VER=${MESA_VERSION:-26.3.2}
 case "$VER" in
     # signatures checked against the release managers' keys (docs/release-maintainers-keys.asc in the tarball;
     # archive.mesa3d.org has no .sha256sum)
+    26.3.2) SUM=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d ;;
     26.3.0) SUM=91d729aa68bb89e4ec857841300bbe922bcb3e52b1f97566ca83930d3b28343a ;;
     26.3.0-rc3) SUM=3600c01f11439628d0a85de5ed9cb76f297d13e9783cdeecb91aa685055c9942 ;;
     *) SUM=${MESA_SHA256:-} ;;
 esac
 [ -n "$SUM" ] || { echo "no known sha256 for Mesa $VER: set MESA_SHA256 (after checking the .sig)" >&2; exit 1; }
-# -2: image/mesa-patches/0001 (GMEM sizing with MSAA: no more endless loop, no FD_MESA_DEBUG=sysmem needed)
-DEBVER=${VER/-rc/\~rc}-${MESA_DEBREV:-2}
+# The revision counts our own changes on one Mesa release (image/mesa-patches/): 26.3.0-2 was the first with 0001
+# (GMEM sizing with MSAA: no more endless loop, no FD_MESA_DEBUG=sysmem needed); 26.3.2-1 carries it too.
+DEBVER=${VER/-rc/\~rc}-${MESA_DEBREV:-1}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${PARTS_DIR:-$REPO/image/parts}
 W=${MESA_WORK:-/var/tmp/mesa-freedreno-build}
