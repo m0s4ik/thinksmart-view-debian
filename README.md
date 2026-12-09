@@ -59,7 +59,7 @@ v0.4).</sub>
 | 📷 **Front camera (optional)** | Samsung S5KC505A with jethac's driver (plus flip controls) and a patched DTB: raw RAW10 frames up to 2608×1960 through V4L2, libcamera 0.7 with auto exposure and the GPU debayering, upright, ~14 fps at 2560×1600 (`CAMERA=1`, or [by hand](driver/s5kc505a/README.md#installing)) |
 | 🔊 **Speaker** | TAS5782M amplifier with the out-of-tree driver, hardware volume (`Speaker Amp Master`), 16-bit playback |
 | 🎙️ **Microphones** | two digital microphones, ready for wake word and speech recognition |
-| 📶 **Wi-Fi** | QCA9379 (ath10k), NetworkManager profile from the build config |
+| 📶 **Wi-Fi** | QCA9379 (ath10k), NetworkManager profile from the build config, or from a phone through the setup network (v0.6, [not tested on a device yet](docs/wifi-setup.md)) |
 | 🧭 **Sensors and keys** | BMA253 accelerometer (rotation), VCNL4200 ambient light and proximity, Vol+ / Vol− keys, camera shutter switch |
 | 🔒 **Access** | ssh with keys only, nftables firewall open only to your LAN |
 | 🌙 **Suspend** | `systemctl suspend`: under 0.5 W, Vol+ / Vol− or an RTC alarm wake it |
@@ -78,6 +78,11 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
 - **`mesa-freedreno` 26.3.2-1**: Mesa 26.3.2 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
   with our GMEM patch, which Mesa's main branch still needs.
 - The front camera's device tree patch states its licence (BSD-3-Clause).
+- **Wi-Fi setup from a phone** (not tested on a device yet): a device without a saved Wi-Fi network opens its own
+  network `thinksmart-setup-xxxxxx`; a phone joins it (QR code on the screen), enters the code shown on the screen at
+  `http://10.42.0.1/` and picks the real network, optionally with an ssh key, host name and time zone. Also on demand
+  (`systemctl start thinksmart-setup`), and readable by applications from a state file
+  ([docs/wifi-setup.md](docs/wifi-setup.md)).
 
 ## What's new in v0.5
 

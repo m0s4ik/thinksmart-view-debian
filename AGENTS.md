@@ -37,6 +37,8 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `AIRPLAY=1` in `config.env` | optional GStreamer runtime for an AirPlay receiver built on UxPlay (Debian packages only) |
 | `image/config.env.example` | every setting, with comments; copy to `image/config.env` |
 | `image/rootfs/` | files copied into the image |
+| `docs/wifi-setup.md` | Wi-Fi setup from a phone (v0.6): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
+| `image/tools/setup-device-test.sh` | guarded test of the Wi-Fi setup on a device with a saved network (a watchdog brings the network back): only with the person at the device |
 | `driver/tas5782m/` | speaker driver (GPL-2.0-only), its build recipe and `install-module.sh` |
 | `driver/vcnl4000/` | optional light sensor module: recipe for the upstream driver, built out of tree |
 | `driver/venus/` | optional video decoder core: kernel source + `hfi_parser.patch`, built out of tree |
@@ -101,6 +103,9 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   groups `video` (with the `dma_heap` udev rule) and `render`.
 - q6asm ([driver/q6asm](driver/q6asm/README.md)): never ship 0001 without 0002; the two modules go together; a
   device needs a reboot to load them: ask first.
+- The Wi-Fi setup takes the device off its Wi-Fi: never start it (`systemctl start thinksmart-setup`) on a device
+  reached over Wi-Fi without the person's "yes"; use `image/tools/setup-device-test.sh`, which schedules the way
+  back first.
 - Do not offer Volume Up at power-on (the `recovery` partition) as a way back: tried once with a rescue image there,
   it did not boot. EDL is the tested way back; lk2nd's `fastboot boot` is not tried yet.
 - `verify.sh` needs `systemctl`, `udevadm`, `dmsetup` and `nft` on the build machine (`build.sh` installs them); run on
@@ -112,4 +117,5 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - `.github/scripts/check-private.sh`: no private IP or MAC addresses, home host names, tokens or keys (CI runs it too;
   put your own host names, SSIDs and serial numbers in the git-ignored `.private-patterns`).
 - `shellcheck -S warning` on the scripts you touched (CI runs it on all of them).
+- `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`).
 - Code, comments and docs in English; new files start with the SPDX header of their neighbours.
