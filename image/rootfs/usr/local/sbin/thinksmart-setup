@@ -1,0 +1,1282 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+"""Wi-Fi setup from a phone (thinksmart-setup.service, docs/wifi-setup.md).
+
+The Wi-Fi turns into an open access point "thinksmart-setup-xxxxxx" (NetworkManager, ipv4.method shared) with a small
+web page on http://10.42.0.1/. The page asks for a 6-digit code shown only on the device's screen (the console, or an
+application that reads /run/thinksmart-setup/state.json), then for the Wi-Fi network to join. When joining fails, the
+access point comes back with the reason. With a saved network the access point gives up after 15 minutes and the
+saved network comes back; without one it stays up.
+
+  thinksmart-setup run        the service (root): access point, page, screen; ends when the device is connected
+  thinksmart-setup cleanup    ExecStopPost: removes what a killed run may have left (access point, firewall rules)
+  thinksmart-setup status     prints /run/thinksmart-setup/state.json
+  thinksmart-setup render [--cols N --rows N]   prints an example screen (no Wi-Fi needed)
+
+Python standard library only. Every system call (nmcli, nft, hostnamectl, timedatectl, files) goes through
+NmSystem, so the rest is tested with a fake one (image/tests/test_thinksmart_setup.py). The web server runs in a
+child process as nobody and asks the root process for everything over a socket pair.
+"""
+
+import base64
+import binascii
+import errno
+import fcntl
+import hmac
+import http.server
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid as uuidlib
+
+AP_CON = "thinksmart-setup-ap"      # in-memory profiles (/run/NetworkManager): gone at reboot
+TRY_CON = "thinksmart-setup-try"
+AP_ADDR = "10.42.0.1"               # NetworkManager's address for ipv4.method shared, set explicitly
+AP_PREFIX = 24
+PORT = 80
+SSID_PREFIX = "thinksmart-setup-"
+RUN_DIR = os.environ.get("THINKSMART_SETUP_RUN", "/run/thinksmart-setup")
+SHARE = os.environ.get("THINKSMART_SETUP_SHARE", "/usr/local/share/thinksmart-setup")
+DEFAULTS = "/etc/default/thinksmart-setup"
+NM_RUN = "/run/NetworkManager/system-connections"
+NFT_TABLE = "inet filter"
+NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
+MAX_TRIES = 5                       # wrong codes before a new one
+LOCKOUT_S = 30                      # then no code is accepted for this long
+CONNECT_TIMEOUT_S = 60
+DEVICE_WAIT_S = 120
+RETRY_S = 30                        # access point failed to start: next try
+CONNECTED_SHOW_S = 20               # "connected" stays on the screen this long, then the service ends
+MAX_BODY = 16384
+COOKIE = "tss"
+NOBODY = 65534
+STATE_VERSION = 1
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# --- input validation ----------------------------------------------------------------------------------------------
+
+class Invalid(ValueError):
+    def __init__(self, field, msg):
+        super().__init__(msg)
+        self.field = field
+
+
+SSH_KEY_TYPES = ("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+                 "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
+
+
+def valid_ssid(ssid):
+    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32:
+        raise Invalid("ssid", "Network name: 1 to 32 bytes.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in ssid):
+        raise Invalid("ssid", "Network name: no control characters.")
+    return ssid
+
+
+def valid_psk(psk):
+    """'' (open network), a WPA passphrase of 8-63 printable ASCII characters, or 64 hex digits."""
+    if not isinstance(psk, str):
+        raise Invalid("psk", "Password: text expected.")
+    if psk == "" or re.fullmatch(r"[0-9A-Fa-f]{64}", psk):
+        return psk
+    if not 8 <= len(psk) <= 63:
+        raise Invalid("psk", "Password: 8 to 63 characters (or 64 hexadecimal digits).")
+    if not all(32 <= ord(c) <= 126 for c in psk):
+        raise Invalid("psk", "Password: only printable ASCII characters (WPA).")
+    return psk
+
+
+def valid_ssh_key(key):
+    """One OpenSSH public key line: type, base64 blob that starts with the same type, optional comment. No options
+    (command=, from=, ...): those are for whoever edits authorized_keys by hand."""
+    key = key.strip()
+    if not key:
+        return ""
+    if len(key) > 8192 or "\n" in key or "\r" in key:
+        raise Invalid("ssh_key", "SSH key: one line, as in id_ed25519.pub.")
+    parts = key.split(None, 2)
+    if len(parts) < 2 or parts[0] not in SSH_KEY_TYPES:
+        raise Invalid("ssh_key", "SSH key: must start with ssh-ed25519, ssh-rsa or ecdsa-sha2-... (a .pub file).")
+    try:
+        blob = base64.b64decode(parts[1], validate=True)
+    except (binascii.Error, ValueError):
+        raise Invalid("ssh_key", "SSH key: the key itself is not valid base64.") from None
+    n = len(parts[0])
+    if len(blob) < 4 + n or struct.unpack(">I", blob[:4])[0] != n or blob[4:4 + n] != parts[0].encode():
+        raise Invalid("ssh_key", "SSH key: the key does not match its type.")
+    if len(parts) == 3 and any(ord(c) < 32 or ord(c) == 127 for c in parts[2]):
+        raise Invalid("ssh_key", "SSH key: no control characters in the comment.")
+    return " ".join(parts)
+
+
+def valid_hostname(name):
+    name = name.strip().lower()
+    if not name:
+        return ""
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name):
+        raise Invalid("hostname", "Host name: 1 to 63 letters, digits and hyphens, not starting or ending with a hyphen.")
+    return name
+
+
+def valid_timezone(tz, zones):
+    tz = tz.strip()
+    if not tz:
+        return ""
+    if tz not in zones:
+        raise Invalid("timezone", "Time zone: not a known zone (for example Europe/Berlin).")
+    return tz
+
+
+def validate_request(data, zones):
+    """The form of the page -> normalized request, or Invalid."""
+    if not isinstance(data, dict):
+        raise Invalid("", "Bad request.")
+
+    def text(k):
+        v = data.get(k, "")
+        if v is None:
+            return ""
+        if not isinstance(v, str):
+            raise Invalid(k, "Bad request.")
+        return v
+
+    return {
+        "ssid": valid_ssid(text("ssid")),
+        "psk": valid_psk(text("psk")),
+        "hidden": data.get("hidden") is True,
+        "ssh_key": valid_ssh_key(text("ssh_key")),
+        "hostname": valid_hostname(text("hostname")),
+        "timezone": valid_timezone(text("timezone"), zones),
+    }
+
+
+def wifi_qr(ssid):
+    """Payload of the QR code that joins the open setup network (the format phones read from camera apps)."""
+    return "WIFI:T:nopass;S:" + re.sub(r'([\\;,:"])', r"\\\1", ssid) + ";;"
+
+
+def keyfile_value(s):
+    """A string value in NetworkManager's keyfile format (GKeyFile): backslash doubled, leading space as \\s."""
+    s = s.replace("\\", "\\\\")
+    return "\\s" + s[1:] if s.startswith(" ") else s
+
+
+def keyfile_ssid(ssid):
+    """The SSID as a string when it reads back unambiguously, otherwise as a list of bytes (also keyfile syntax)."""
+    if re.fullmatch(r"[!-~]([ -~]*[!-~])?", ssid) and not re.search(r"[;\\]", ssid):
+        return ssid
+    return "".join(f"{b};" for b in ssid.encode())
+
+
+def client_keyfile(req, con_id, con_uuid, iface, mac=""):
+    """Keyfile of the network to join: in /run (in memory, no autoconnect) while it is tried, saved to /etc by
+    NetworkManager once it works. The password stays in files only, never on a command line."""
+    lines = ["[connection]", f"id={keyfile_value(con_id)}", f"uuid={con_uuid}", "type=wifi",
+             f"interface-name={iface}", "autoconnect=false", "", "[wifi]", "mode=infrastructure",
+             f"ssid={keyfile_ssid(req['ssid'])}"]
+    if req["hidden"]:
+        lines.append("hidden=true")
+    if mac:
+        lines.append(f"cloned-mac-address={mac}")
+    if req["psk"]:
+        lines += ["", "[wifi-security]", "key-mgmt=wpa-psk", f"psk={keyfile_value(req['psk'])}"]
+    lines += ["", "[ipv4]", "method=auto", "", "[ipv6]", "method=auto", "addr-gen-mode=default", ""]
+    return "\n".join(lines)
+
+
+def ap_keyfile(ssid, con_uuid, iface):
+    return "\n".join([
+        "[connection]", f"id={AP_CON}", f"uuid={con_uuid}", "type=wifi", f"interface-name={iface}",
+        "autoconnect=false", "", "[wifi]", "mode=ap", "band=bg", f"ssid={ssid}", "",
+        "[ipv4]", "method=shared", f"address1={AP_ADDR}/{AP_PREFIX}", "", "[ipv6]", "method=disabled", ""])
+
+
+def nmcli_split(line):
+    """One line of `nmcli -t`: fields separated by ':', with \\: and \\\\ escaped."""
+    fields, cur, i = [], [], 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            cur.append(line[i + 1])
+            i += 2
+            continue
+        if c == ":":
+            fields.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    fields.append("".join(cur))
+    return fields
+
+
+def parse_scan(out):
+    """`nmcli -t -f SSID,SIGNAL,SECURITY device wifi list` -> [{ssid, signal, secure}], strongest first, one per SSID."""
+    nets = {}
+    for line in out.splitlines():
+        f = nmcli_split(line)
+        if len(f) < 3 or not f[0]:
+            continue
+        signal_ = int(f[1]) if f[1].isdigit() else 0
+        if f[0].startswith(SSID_PREFIX):
+            continue
+        if f[0] not in nets or nets[f[0]]["signal"] < signal_:
+            nets[f[0]] = {"ssid": f[0], "signal": signal_, "secure": f[2].strip() not in ("", "--")}
+    return sorted(nets.values(), key=lambda n: (-n["signal"], n["ssid"]))
+
+
+def connect_reason(ssid, err):
+    """nmcli's error after a failed activation -> a sentence for the person."""
+    e = err.lower()
+    if "secrets were required" in e or "802.1x" in e or "supplicant" in e:
+        return f"Could not join {ssid}: wrong password (or a security type this device cannot use)."
+    if "could not be found" in e or "not found" in e or "no network with ssid" in e:
+        return f"Network {ssid} was not found. Check the name; for a hidden network tick \"Hidden network\"."
+    if "ip configuration" in e or "dhcp" in e:
+        return f"Joined {ssid} but got no address from it (DHCP)."
+    if "timeout" in e:
+        return f"No connection to {ssid} within {CONNECT_TIMEOUT_S} s."
+    msg = err.strip().splitlines()[-1] if err.strip() else "unknown error"
+    msg = re.sub(r"^Error:\s*", "", msg)
+    return f"Could not join {ssid}: {msg[:200]}"
+
+
+def load_defaults(path=DEFAULTS):
+    cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15"}
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*([A-Z_]+)=\"?([^\"#]*?)\"?\s*(#.*)?$", line)
+                if m and m.group(1) in cfg:
+                    cfg[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    return cfg
+
+
+# --- the system: NetworkManager, nftables, files --------------------------------------------------------------------
+
+class SystemError_(Exception):
+    pass
+
+
+class NmSystem:
+    """Everything that touches the system. Fake it in tests."""
+
+    def run(self, *cmd, timeout=30, input_=None):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input_)
+            return r.returncode, r.stdout, r.stderr
+        except subprocess.TimeoutExpired:
+            return 124, "", "Timeout expired"
+        except OSError as e:
+            return 127, "", str(e)
+
+    def wifi_device(self):
+        rc, out, _ = self.run("nmcli", "-t", "-f", "DEVICE,TYPE", "device")
+        for line in out.splitlines():
+            f = nmcli_split(line)
+            if len(f) >= 2 and f[1] == "wifi":
+                return f[0]
+        return None
+
+    def mac(self, iface):
+        try:
+            with open(f"/sys/class/net/{iface}/address") as f:
+                return f.read().strip()
+        except OSError:
+            return "000000"
+
+    def client_profiles(self):
+        """Saved Wi-Fi client profiles: [{uuid, name, ssid, mac}] (not access points, not ours)."""
+        rc, out, _ = self.run("nmcli", "-t", "-f", "UUID,TYPE,NAME", "connection", "show")
+        found = []
+        for line in out.splitlines():
+            f = nmcli_split(line)
+            if len(f) < 3 or f[1] != "802-11-wireless" or f[2].startswith(SSID_PREFIX):
+                continue
+            rc, out2, _ = self.run("nmcli", "-t", "-f", "802-11-wireless.mode,802-11-wireless.ssid,"
+                                   "802-11-wireless.cloned-mac-address", "connection", "show", f[0])
+            # one "property:value" per line; terse mode may escape the colons of the value
+            props = {k: v.replace("\\:", ":") for k, _, v in (ln.partition(":") for ln in out2.splitlines())}
+            if props.get("802-11-wireless.mode", "") == "ap":
+                continue
+            mac = props.get("802-11-wireless.cloned-mac-address", "")
+            found.append({"uuid": f[0], "name": f[2], "ssid": props.get("802-11-wireless.ssid", ""),
+                          "mac": mac if re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac) else ""})
+        return found
+
+    def scan(self, iface):
+        rc, out, _ = self.run("nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", iface,
+                              "--rescan", "yes", timeout=30)
+        return parse_scan(out)
+
+    def _load(self, name, text):
+        os.makedirs(NM_RUN, mode=0o700, exist_ok=True)
+        path = f"{NM_RUN}/{name}.nmconnection"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        rc, _, err = self.run("nmcli", "connection", "load", path)
+        if rc:
+            raise SystemError_(f"NetworkManager did not load {name}: {err.strip()}")
+
+    def _delete(self, name):
+        self.run("nmcli", "connection", "delete", "id", name, timeout=30)
+        try:
+            os.remove(f"{NM_RUN}/{name}.nmconnection")
+        except OSError:
+            pass
+
+    def ap_up(self, iface, ssid):
+        self._delete(AP_CON)
+        self._load(AP_CON, ap_keyfile(ssid, uuidlib.uuid4(), iface))
+        rc, _, err = self.run("nmcli", "--wait", "30", "connection", "up", "id", AP_CON, timeout=45)
+        if rc:
+            self._delete(AP_CON)
+            raise SystemError_("The setup network did not start: " + (err.strip().splitlines() or ["?"])[-1])
+
+    def ap_down(self):
+        self.run("nmcli", "connection", "down", "id", AP_CON, timeout=30)
+        self._delete(AP_CON)
+
+    def join(self, iface, req, mac=""):
+        """Try the network; keep it (saved by NetworkManager to /etc) only when it connects. -> (ok, reason)."""
+        self._delete(TRY_CON)
+        con_uuid = str(uuidlib.uuid4())
+        self._load(TRY_CON, client_keyfile(req, TRY_CON, con_uuid, iface, mac))
+        rc, _, err = self.run("nmcli", "--wait", str(CONNECT_TIMEOUT_S), "connection", "up", con_uuid,
+                              timeout=CONNECT_TIMEOUT_S + 30)
+        if rc:
+            self._delete(TRY_CON)
+            return False, connect_reason(req["ssid"], err)
+        # saved: `connection modify` without --temporary writes the in-memory profile to
+        # /etc/NetworkManager/system-connections; the connection stays up. Settings as in the image's profile.
+        rc, _, err = self.run("nmcli", "connection", "modify", con_uuid, "connection.id", req["ssid"],
+                              "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
+                              "connection.autoconnect-retries", "0", "connection.interface-name", "")
+        if rc:
+            log(f"thinksmart-setup: connected, but the profile was not saved: {err.strip()}")
+        rc, out, _ = self.run("nmcli", "-t", "-f", "UUID,FILENAME", "connection", "show")
+        if not any(line.startswith(con_uuid + ":/etc/") for line in out.splitlines()):
+            log("thinksmart-setup: the new profile is not in /etc/NetworkManager: it will be lost at reboot")
+        for p in self.client_profiles():
+            if p["uuid"] != con_uuid and p["ssid"] == req["ssid"]:
+                self.run("nmcli", "connection", "delete", p["uuid"])      # an older profile of the same network
+        return True, ""
+
+    def address(self, iface):
+        rc, out, _ = self.run("nmcli", "-g", "IP4.ADDRESS", "device", "show", iface)
+        return out.split("|")[0].strip().split("/")[0]
+
+    def restore(self, iface):
+        """Back to the saved networks: NetworkManager picks the best one (autoconnect)."""
+        self.run("nmcli", "--wait", "0", "device", "connect", iface, timeout=15)
+
+    def firewall(self, iface):
+        """Open DHCP, DNS and the page on the access point only (iface=None: close)."""
+        rules = [f"flush chain {NFT_TABLE} {NFT_CHAIN}"]
+        if iface:
+            q = json.dumps(iface)
+            rules += [
+                f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} udp dport 67 accept comment "setup: DHCP"',
+                f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} ip daddr {AP_ADDR} udp dport 53 accept comment "setup: DNS"',
+                f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} ip daddr {AP_ADDR} tcp dport {{ 53, {PORT} }} accept '
+                f'comment "setup: DNS, page"',
+            ]
+        rc, _, err = self.run("nft", "-f", "-", input_="\n".join(rules) + "\n")
+        if rc and iface:
+            # nftables.conf of an older image without the chain: add it (gone at the next nftables reload)
+            self.run("nft", "add", "chain", *NFT_TABLE.split(), NFT_CHAIN)
+            self.run("nft", "add", "rule", *NFT_TABLE.split(), "input", "jump", NFT_CHAIN)
+            rc, _, err = self.run("nft", "-f", "-", input_="\n".join(rules) + "\n")
+        if rc and iface:
+            raise SystemError_("Firewall: " + err.strip())
+
+    def add_ssh_key(self, key):
+        d = "/root/.ssh"
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        path = d + "/authorized_keys"
+        blob = key.split()[1]
+        try:
+            with open(path) as f:
+                if any(len(line.split()) > 1 and blob in line.split() for line in f):
+                    return
+        except FileNotFoundError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(key + "\n")
+
+    def set_hostname(self, name):
+        rc, _, err = self.run("hostnamectl", "set-hostname", name)
+        if rc:
+            raise SystemError_("Host name: " + err.strip())
+        try:
+            with open("/etc/hosts") as f:
+                lines = f.read().splitlines()
+            lines = [f"127.0.1.1\t{name}" if line.startswith("127.0.1.1") else line for line in lines]
+            if not any(line.startswith("127.0.1.1") for line in lines):
+                lines.append(f"127.0.1.1\t{name}")
+            with open("/etc/hosts.new", "w") as f:
+                f.write("\n".join(lines) + "\n")
+            os.replace("/etc/hosts.new", "/etc/hosts")
+        except OSError as e:
+            raise SystemError_(f"/etc/hosts: {e}") from None
+        self.run("systemctl", "try-restart", "avahi-daemon.service")   # <hostname>.local follows
+
+    def set_timezone(self, tz):
+        rc, _, err = self.run("timedatectl", "set-timezone", tz)
+        if rc:
+            raise SystemError_("Time zone: " + err.strip())
+
+    def timezones(self):
+        try:
+            import zoneinfo
+            return zoneinfo.available_timezones()
+        except Exception:      # noqa: BLE001 - no tzdata: no time zone field
+            return set()
+
+
+# --- screen: a grid of cells drawn on a console, or written out as text ----------------------------------------------
+
+BLACK, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE = range(8)
+DEFAULT = -1
+
+# 3x5 digits for the code, one "pixel" = two cells side by side (8x16 font: square)
+DIGITS = {
+    "0": ("###", "#.#", "#.#", "#.#", "###"), "1": (".#.", "##.", ".#.", ".#.", "###"),
+    "2": ("###", "..#", "###", "#..", "###"), "3": ("###", "..#", "###", "..#", "###"),
+    "4": ("#.#", "#.#", "###", "..#", "..#"), "5": ("###", "#..", "###", "..#", "###"),
+    "6": ("###", "#..", "###", "#.#", "###"), "7": ("###", "..#", "..#", "..#", "..#"),
+    "8": ("###", "#.#", "###", "#.#", "###"), "9": ("###", "#.#", "###", "..#", "###"),
+}
+
+
+class Screen:
+    def __init__(self, cols, rows):
+        self.cols, self.rows = cols, rows
+        self.cells = [[(" ", DEFAULT, False, DEFAULT)] * cols for _ in range(rows)]
+
+    def text(self, x, y, s, fg=DEFAULT, bold=False, bg=DEFAULT):
+        if not 0 <= y < self.rows:
+            return
+        for i, ch in enumerate(s):
+            if 0 <= x + i < self.cols:
+                self.cells[y][x + i] = (ch if 32 <= ord(ch) < 127 else "?", fg, bold, bg)
+
+    def fill(self, x, y, w, h, bg):
+        for yy in range(y, y + h):
+            self.text(x, yy, " " * w, bg=bg)
+
+    def wrap(self, x, y, s, width, **kw):
+        """Word-wrapped text; returns the next free row."""
+        line = ""
+        for word in s.split():
+            if line and len(line) + 1 + len(word) > width:
+                self.text(x, y, line, **kw)
+                y, line = y + 1, ""
+            line = f"{line} {word}" if line else word[:width]
+        if line:
+            self.text(x, y, line, **kw)
+            y += 1
+        return y
+
+    def ansi(self):
+        """Every row positioned explicitly (no scrolling, the last cell of the screen is never written)."""
+        out = ["\033[0m\033[?25l\033[H\033[2J"]
+        for y, row in enumerate(self.cells):
+            last = len(row)
+            while last and row[last - 1] == (" ", DEFAULT, False, DEFAULT):
+                last -= 1
+            if y == self.rows - 1:
+                last = min(last, self.cols - 1)
+            if not last:
+                continue
+            out.append(f"\033[{y + 1};1H")
+            cur = None
+            for ch, fg, bold, bg in row[:last]:
+                attr = (fg, bold, bg)
+                if attr != cur:
+                    sgr = ["0"] + (["1"] if bold else []) + ([str(30 + fg)] if fg >= 0 else []) + \
+                          ([str(40 + bg)] if bg >= 0 else [])
+                    out.append("\033[" + ";".join(sgr) + "m")
+                    cur = attr
+                out.append(ch)
+        out.append("\033[0m")
+        return "".join(out)
+
+    def plain(self):
+        """For tests and docs: light cells (white background) as '#', coloured ones as '+'."""
+        rows = []
+        for row in self.cells:
+            s = "".join("#" if bg == WHITE else "+" if bg >= 0 else ch for ch, fg, bold, bg in row)
+            rows.append(s.rstrip())
+        return "\n".join(rows)
+
+
+def qr_matrix(payload):
+    """QR modules as rows of booleans (True = dark), from `qrencode -t ASCII`; None without qrencode."""
+    if not shutil.which("qrencode"):
+        return None
+    try:
+        out = subprocess.run(["qrencode", "-t", "ASCII", "-m", "0", "-l", "M", "-o", "-", payload],
+                             capture_output=True, text=True, timeout=10, check=True).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+    rows = [line for line in out.splitlines() if line.strip()]
+    return [[line[i:i + 2] == "##" for i in range(0, len(line), 2)] for line in rows] or None
+
+
+def draw_qr(scr, x, y, matrix, quiet=2):
+    """Two cells per module (square with an 8x16 font): light modules and the quiet zone white, dark ones black."""
+    n = len(matrix)
+    scr.fill(x, y, (n + 2 * quiet) * 2, n + 2 * quiet, WHITE)
+    for r, row in enumerate(matrix):
+        for c, dark in enumerate(row):
+            if dark:
+                scr.text(x + (quiet + c) * 2, y + quiet + r, "  ", bg=BLACK)
+    return (n + 2 * quiet) * 2, n + 2 * quiet
+
+
+def draw_code(scr, x, y, code):
+    for i, d in enumerate(code):
+        for r, bits in enumerate(DIGITS.get(d, DIGITS["0"])):
+            for c, bit in enumerate(bits):
+                if bit == "#":
+                    scr.text(x + i * 8 + c * 2, y + r, "  ", bg=YELLOW)
+    return len(code) * 8 - 2, 5
+
+
+def render(state, cols, rows, matrix=None, clock=time.localtime):
+    """The setup screen for a state (the dict of state.json) on a console of cols x rows cells."""
+    scr = Screen(cols, rows)
+    st = state.get("state", "")
+    if st in ("waiting", "error") and state.get("ssid"):
+        qw = qh = 0
+        side = matrix is not None and cols >= (len(matrix) + 4) * 2 + 52
+        if matrix is not None:
+            qh = (len(matrix) + 4)
+            top = max(0, (rows - qh) // 2) if side else 1
+            qw, qh = draw_qr(scr, 2, top, matrix)
+        x = 2 + qw + 4 if side else 2
+        width = cols - x - 2
+        y = max(1, (rows - 24) // 2) if side else (2 + qh + 1 if matrix is not None else 2)
+        scr.text(x, y, "Wi-Fi setup", fg=WHITE, bold=True)
+        y += 2
+        if state.get("error"):
+            y = scr.wrap(x, y, state["error"], width, fg=RED, bold=True) + 1
+        scr.text(x, y, "1. Join the Wi-Fi network", fg=WHITE)
+        scr.text(x + 3, y + 1, state["ssid"], fg=YELLOW, bold=True)
+        scr.text(x + 3, y + 2, ("(scan the code on the left: no password)" if side else
+                                "(scan the code above: no password)") if matrix else "(no password)", fg=WHITE)
+        y += 4
+        scr.text(x, y, "2. Open", fg=WHITE)
+        scr.text(x + 3, y + 1, state.get("url", ""), fg=YELLOW, bold=True)
+        y += 3
+        if state.get("code"):
+            scr.text(x, y, "3. Enter this code:", fg=WHITE)
+            draw_code(scr, x + 3, y + 2, state["code"])
+            y += 8
+        if state.get("fallback_at"):
+            at = time.strftime("%H:%M", clock(state["fallback_at"]))
+            y = scr.wrap(x, y, f"Without changes the device goes back to its saved Wi-Fi network at {at}.", width,
+                         fg=WHITE)
+        elif st == "waiting":
+            y = scr.wrap(x, y, "No Wi-Fi network is saved yet.", width, fg=WHITE)
+        if st == "error":
+            scr.wrap(x, y + 1, "Trying again in a moment.", width, fg=WHITE)
+    else:
+        lines = {
+            "starting": [("Wi-Fi setup", WHITE, True), ("Starting the setup network...", WHITE, False)],
+            "connecting": [("Wi-Fi setup", WHITE, True),
+                           (f"Connecting to {state.get('network', '')}...", YELLOW, True),
+                           ("If it does not work, the setup network comes back with the reason.", WHITE, False)],
+            "connected": [("Wi-Fi setup", WHITE, True), (f"Connected to {state.get('network', '')}", GREEN, True),
+                          (f"Address: {state.get('network_address') or 'unknown'}", WHITE, False)],
+            "error": [("Wi-Fi setup", WHITE, True), (state.get("error", ""), RED, True),
+                      ("Trying again in a moment.", WHITE, False)],
+        }.get(st, [("Wi-Fi setup", WHITE, True)])
+        y = max(1, rows // 2 - len(lines))
+        for s, fg, bold in lines:
+            y = scr.wrap(4, y, s, cols - 8, fg=fg, bold=bold) + 1
+    return scr
+
+
+# --- console (tty) -------------------------------------------------------------------------------------------------
+
+VT_GETSTATE, VT_ACTIVATE, KDGETMODE = 0x5603, 0x5606, 0x4B3B
+KD_TEXT = 0
+
+
+def drm_master_in(clients):
+    """debugfs dri/N/clients: True when a program is DRM master (it shows its own picture; KMS programs often leave
+    the console in KD_TEXT, so the console mode alone does not tell)."""
+    for line in clients.splitlines()[1:]:
+        parts = line.split()
+        # command tgid dev master a uid magic name id: the command may contain spaces, so count from the right
+        if len(parts) >= 9 and parts[-6] == "y":
+            return True
+    return False
+
+
+def screen_taken():
+    import glob
+    for path in glob.glob("/sys/kernel/debug/dri/*/clients"):
+        try:
+            with open(path) as f:
+                if drm_master_in(f.read()):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+class Console:
+    """Draws on a free virtual terminal (CONSOLE_VT, default 8: logind starts gettys on 1-6 only), turned for the
+    landscape stand (CONSOLE_ROTATE, fbcon 0-3). CONSOLE=auto draws only if the screen is a text console: an
+    application that shows its own picture (DRM master, or KD_GRAPHICS) keeps it, and reads state.json instead.
+    CONSOLE=off: never."""
+
+    def __init__(self, cfg):
+        self.mode = cfg.get("CONSOLE", "auto")
+        self.vt = int(cfg.get("CONSOLE_VT", "8") or 8)
+        self.rotate = cfg.get("CONSOLE_ROTATE", "3")
+        self.prev = None
+        self.fd = None
+        self.last = None
+
+    def _fg_vt(self):
+        with open("/dev/tty0", "rb", buffering=0) as t:
+            buf = bytearray(6)
+            fcntl.ioctl(t, VT_GETSTATE, buf)
+            active = struct.unpack("HHH", buf)[0]
+            mode = bytearray(4)
+            fcntl.ioctl(t, KDGETMODE, mode)
+            return active, struct.unpack("I", mode)[0]
+
+    def _ours(self):
+        try:
+            active, mode = self._fg_vt()
+        except OSError:
+            return False
+        return active == self.vt and mode == KD_TEXT
+
+    def open(self):
+        if self.mode == "off":
+            return False
+        try:
+            active, mode = self._fg_vt()
+            if (mode != KD_TEXT or screen_taken()) and self.mode != "force":
+                log("thinksmart-setup: the screen shows an application, not drawing on the console")
+                self.mode = "off"
+                return False
+            self.fd = os.open(f"/dev/tty{self.vt}", os.O_WRONLY | os.O_NOCTTY)
+            if active != self.vt:
+                self.prev = active
+                with open("/dev/tty0", "rb", buffering=0) as t:
+                    fcntl.ioctl(t, VT_ACTIVATE, self.vt)
+                # not VT_WAITACTIVE: a program holding its terminal (VT_PROCESS) could delay the switch forever
+                for _ in range(20):
+                    if self._fg_vt()[0] == self.vt:
+                        break
+                    time.sleep(0.05)
+            if self.rotate in ("0", "1", "2", "3") and self._fg_vt()[0] == self.vt:
+                try:
+                    with open("/sys/class/graphics/fbcon/rotate", "w") as f:   # this console only
+                        f.write(self.rotate)
+                except OSError:
+                    pass
+            return True
+        except OSError as e:
+            log(f"thinksmart-setup: no console ({e}), state.json only")
+            self.mode = "off"
+            return False
+
+    def size(self):
+        try:
+            rows, cols = struct.unpack("HHHH", fcntl.ioctl(self.fd, 0x5413, b"\0" * 8))[:2]   # TIOCGWINSZ
+            return cols, rows
+        except OSError:
+            return 160, 50
+
+    def show(self, state, matrix):
+        if self.mode == "off" or (self.fd is None and not self.open()):
+            return
+        if self.mode != "force" and ((self.prev is not None and not self._ours()) or screen_taken()):
+            log("thinksmart-setup: another program took the screen, not drawing any more")
+            self.mode = "off"
+            return
+        cols, rows = self.size()
+        data = render(state, cols, rows, matrix).ansi()
+        if data != self.last:
+            try:
+                os.write(self.fd, data.encode())
+                self.last = data
+            except OSError:
+                pass
+
+    def close(self):
+        if self.fd is None:
+            return
+        try:
+            os.write(self.fd, b"\033[0m\033[H\033[2J")
+            # back to the console that was shown before, unless an application has taken the screen meanwhile
+            if self.prev is not None and self._ours() and not screen_taken():
+                with open("/dev/tty0", "rb", buffering=0) as t:
+                    fcntl.ioctl(t, VT_ACTIVATE, self.prev)
+        except OSError:
+            pass
+        os.close(self.fd)
+        self.fd = None
+
+
+# --- the state machine ---------------------------------------------------------------------------------------------
+
+class Controller:
+    """starting -> waiting (access point up) -> connecting -> connected (end), or back to waiting with the reason.
+    error: the access point did not start (retried). step() is called about once a second by the main loop; the
+    web side calls status/check_code/submit from another thread."""
+
+    def __init__(self, system, publish, show=None, clock=time.monotonic, wall=time.time, fallback_s=15 * 60,
+                 sleep=time.sleep, initial_code=None):
+        self.sys = system
+        self.publish_state = publish
+        self.show = show or (lambda state, matrix: None)
+        self.clock, self.wall, self.sleep = clock, wall, sleep
+        self.fallback_s = fallback_s
+        self.lock = threading.Lock()
+        self.phase = "starting"
+        self.iface = None
+        self.ssid = ""
+        self.code = initial_code or self._new_code()
+        self.tries = 0
+        self.locked_until = 0.0
+        self.sessions = set()
+        self.error = ""
+        self.networks = []
+        self.saved = []
+        self.deadline = None
+        self.retry_at = None
+        self.done_at = None
+        self.pending = None
+        self.network = ""
+        self.network_address = ""
+        self.matrix = None
+        self.zones = None
+        self.result = 0
+
+    @staticmethod
+    def _new_code():
+        return f"{secrets.randbelow(10 ** 6):06d}"
+
+    # web side (any thread)
+    def status(self, token):
+        with self.lock:
+            authed = token in self.sessions
+            s = {"state": self.phase, "authenticated": authed, "ssid": self.ssid}
+            if authed:
+                s.update(error=self.error, networks=self.networks, network=self.network,
+                         saved=[p["ssid"] for p in self.saved],
+                         fallback_in=max(0, int(self.deadline - self.clock())) if self.deadline else None)
+            return s
+
+    def check_code(self, code):
+        with self.lock:
+            now = self.clock()
+            if self.phase not in ("waiting", "error"):
+                return False, "The setup network is not ready."
+            if now < self.locked_until:
+                return False, f"Too many wrong codes. Wait {int(self.locked_until - now) + 1} s, then enter the new code."
+            if isinstance(code, str) and hmac.compare_digest(code.strip().encode(), self.code.encode()):
+                token = secrets.token_hex(16)
+                self.sessions.add(token)
+                self.tries = 0
+                if self.deadline:
+                    self.deadline = max(self.deadline, now + self.fallback_s)
+                return True, token
+            self.tries += 1
+            if self.tries >= MAX_TRIES:
+                log("thinksmart-setup: too many wrong codes, new code on the screen")
+                self.code = self._new_code()
+                self.tries = 0
+                self.locked_until = now + LOCKOUT_S
+                self._publish()
+                return False, "Wrong code. The screen now shows a new one."
+            return False, "Wrong code."
+
+    def submit(self, token, data):
+        with self.lock:
+            if token not in self.sessions:
+                return False, "Enter the code from the screen first."
+            if self.phase != "waiting" or self.pending:
+                return False, "Busy, wait a moment."
+            if self.zones is None:
+                self.zones = self.sys.timezones()
+            try:
+                req = validate_request(data, self.zones)
+            except Invalid as e:
+                return False, str(e)
+            self.pending = req
+            return True, f"Connecting to {req['ssid']}."
+
+    def timezones(self):
+        with self.lock:
+            if self.zones is None:
+                self.zones = self.sys.timezones()
+            return sorted(self.zones)
+
+    # main loop side
+    def state(self):
+        url = f"http://{AP_ADDR}/"
+        up = self.phase in ("waiting", "error") and bool(self.ssid)
+        return {
+            "version": STATE_VERSION,
+            "state": self.phase,
+            "ssid": self.ssid if up else "",
+            "address": AP_ADDR if up else "",
+            "url": url if up else "",
+            "wifi_qr": wifi_qr(self.ssid) if up else "",
+            "code": self.code if up else "",
+            "error": self.error,
+            "network": self.network,
+            "network_address": self.network_address,
+            "fallback_at": int(self.wall() + (self.deadline - self.clock())) if self.deadline and up else None,
+            "updated": int(self.wall()),
+        }
+
+    def _publish(self):
+        st = self.state()
+        self.publish_state(st)
+        self.show(st, self.matrix)
+
+    def _set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                setattr(self, k, v)
+            self._publish()
+
+    def start(self):
+        with self.lock:
+            self._publish()
+        start = self.clock()
+        while True:
+            self.iface = self.sys.wifi_device()
+            if self.iface:
+                break
+            if self.clock() - start > DEVICE_WAIT_S:
+                self._set(phase="error", error="No Wi-Fi device.", retry_at=self.clock() + RETRY_S)
+                return
+            self.sleep(2)
+        self.ssid = SSID_PREFIX + self.sys.mac(self.iface).replace(":", "").lower()[-6:]
+        self.saved = self.sys.client_profiles()
+        self._ap_up()
+
+    def _ap_up(self, error=""):
+        """Scan (impossible once the radio is an access point), start the access point, open the firewall."""
+        networks = self.sys.scan(self.iface)
+        if self.matrix is None:
+            self.matrix = qr_matrix(wifi_qr(self.ssid))
+        last = ""
+        for _ in range(3):
+            try:
+                self.sys.ap_up(self.iface, self.ssid)
+                self.sys.firewall(self.iface)
+                break
+            except SystemError_ as e:
+                last = str(e)
+                log(f"thinksmart-setup: {last}")
+                self.sys.firewall(None)
+                self.sys.ap_down()
+                self.sleep(5)
+        else:
+            if self.saved:
+                log("thinksmart-setup: giving up, back to the saved Wi-Fi network")
+                self.sys.restore(self.iface)
+                self._set(phase="stopped", error=last)   # exit 0: no restart that would take the network again
+                return
+            self._set(phase="error", error=last, retry_at=self.clock() + RETRY_S)
+            return
+        log(f"thinksmart-setup: setup network {self.ssid} is up" + (f" ({error})" if error else ""))
+        self._set(phase="waiting", error=error, networks=networks, retry_at=None,
+                  deadline=self.clock() + self.fallback_s if self.saved else None)
+
+    def step(self):
+        """One iteration of the main loop. False when the service should end."""
+        now = self.clock()
+        if self.phase == "stopped":
+            return False
+        if self.phase == "error" and self.retry_at and now >= self.retry_at:
+            if not self.iface:
+                self.start()
+            else:
+                self._ap_up(self.error)
+            return self.phase != "stopped"
+        if self.phase == "connected":
+            return now < self.done_at
+        if self.phase == "waiting":
+            with self.lock:
+                req, self.pending = self.pending, None
+            if req:
+                self._connect(req)
+            elif self.deadline and now >= self.deadline:
+                log("thinksmart-setup: no change within the time limit, back to the saved Wi-Fi network")
+                self.leave()
+                return False
+        return True
+
+    def _connect(self, req):
+        try:
+            if req["ssh_key"]:
+                self.sys.add_ssh_key(req["ssh_key"])
+            if req["hostname"]:
+                self.sys.set_hostname(req["hostname"])
+            if req["timezone"]:
+                self.sys.set_timezone(req["timezone"])
+        except (SystemError_, OSError) as e:
+            self._set(error=str(e))
+            return
+        log(f"thinksmart-setup: joining {req['ssid']!r}")
+        self._set(phase="connecting", network=req["ssid"], error="")
+        self.sys.firewall(None)
+        self.sys.ap_down()
+        mac = next((p["mac"] for p in self.saved if p["mac"]), "")
+        ok, reason = self.sys.join(self.iface, req, mac)
+        if ok:
+            log(f"thinksmart-setup: connected to {req['ssid']!r}")
+            self._set(phase="connected", network_address=self.sys.address(self.iface),
+                      done_at=self.clock() + CONNECTED_SHOW_S, deadline=None)
+            return
+        log(f"thinksmart-setup: {reason}")
+        self._set(network="")
+        self._ap_up(reason)
+
+    def leave(self):
+        """End of the service in any phase: close everything; back to a saved network if there is one."""
+        if self.phase in ("waiting", "error", "connecting", "starting"):
+            self.sys.firewall(None)
+            self.sys.ap_down()
+            if self.saved and self.iface:
+                self.sys.restore(self.iface)
+        with self.lock:
+            self.phase = "stopped"
+
+
+# --- web: a child process without privileges ------------------------------------------------------------------------
+
+class RpcClient:
+    """In the web child: one request at a time over the socket pair (SOCK_SEQPACKET keeps messages whole)."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.lock = threading.Lock()
+
+    def call(self, op, *args):
+        with self.lock:
+            self.sock.send(json.dumps([op, list(args)]).encode())
+            data = self.sock.recv(1 << 20)
+        if not data:
+            raise OSError("controller gone")
+        return json.loads(data)
+
+    def status(self, token):
+        return self.call("status", token)
+
+    def check_code(self, code):
+        return tuple(self.call("check_code", code))
+
+    def submit(self, token, data):
+        return tuple(self.call("submit", token, data))
+
+    def timezones(self):
+        return self.call("timezones")
+
+
+def rpc_serve(sock, ctl, dead):
+    """In the root process: answers the web child; sets `dead` when the child is gone."""
+    ops = {"status": ctl.status, "check_code": ctl.check_code, "submit": ctl.submit, "timezones": ctl.timezones}
+    while True:
+        try:
+            data = sock.recv(1 << 20)
+        except OSError:
+            data = b""
+        if not data:
+            dead.set()
+            return
+        try:
+            op, args = json.loads(data)
+            reply = ops[op](*args)
+        except Exception as e:     # noqa: BLE001 - a bad message from the child is answered, never fatal
+            reply = [False, f"bad request: {type(e).__name__}"]
+        try:
+            sock.send(json.dumps(reply).encode())
+        except OSError:
+            dead.set()
+            return
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "thinksmart-setup"
+    sys_version = ""
+    timeout = 15
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, fmt, *args):   # no request lines in the journal (they would only be noise)
+        pass
+
+    def _token(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE and re.fullmatch(r"[0-9a-f]{32}", v):
+                return v
+        return ""
+
+    def _send(self, code, body, ctype="application/json", extra=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+                         "style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; "
+                         "frame-ancestors 'none'; base-uri 'none'")
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        backend = self.server.backend
+        if path in ("/", "/index.html"):
+            self._send(200, self.server.page, "text/html; charset=utf-8")
+        elif path == "/api/state":
+            self._send(200, backend.status(self._token()))
+        elif path == "/api/timezones":
+            self._send(200, backend.timezones())
+        else:
+            # anything else (phones probing for a captive portal, typed addresses): the setup page
+            self._send(302, b"", "text/plain", [("Location", f"http://{AP_ADDR}/")])
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+        except ValueError:
+            length = -1
+        # JSON only: a form posted by another page cannot send it without a CORS preflight, which is never allowed
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            return self._send(415, {"ok": False, "error": "JSON expected."})
+        if not 0 <= length <= MAX_BODY:
+            return self._send(413, {"ok": False, "error": "Too large."})
+        try:
+            data = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"ok": False, "error": "Bad JSON."})
+        backend = self.server.backend
+        if path == "/api/code":
+            ok, value = backend.check_code(data.get("code", "") if isinstance(data, dict) else "")
+            if ok:
+                return self._send(200, {"ok": True}, extra=[(
+                    "Set-Cookie", f"{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict")])
+            return self._send(403, {"ok": False, "error": value})
+        if path == "/api/connect":
+            ok, msg = backend.submit(self._token(), data)
+            return self._send(200 if ok else 400, {"ok": ok, "message" if ok else "error": msg})
+        self._send(404, {"ok": False, "error": "Not found."})
+
+
+class WebServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, sock, backend, page):
+        super().__init__(sock.getsockname()[:2], Handler, bind_and_activate=False)
+        self.socket.close()
+        self.socket = sock
+        self.backend = backend
+        self.page = page
+
+
+def listen_socket(addr=AP_ADDR, port=PORT):
+    """Bound to the access point's address only. IP_FREEBIND: bound before that address exists (and while the
+    access point is down between attempts)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.SOL_IP, getattr(socket, "IP_FREEBIND", 15), 1)
+    s.bind((addr, port))
+    s.listen(16)
+    return s
+
+
+def web_child(lsock, rsock, page):
+    """The forked web server: drops to nobody, then serves until the root process goes away."""
+    os.setgroups([])
+    os.setgid(NOBODY)
+    os.setuid(NOBODY)
+    server = WebServer(lsock, RpcClient(rsock), page)
+    try:
+        server.serve_forever()
+    finally:
+        os._exit(0)
+
+
+# --- service -------------------------------------------------------------------------------------------------------
+
+def write_state(state):
+    """state.json (0644, atomic); None removes it. Read by applications that show the setup themselves."""
+    path = os.path.join(RUN_DIR, "state.json")
+    if state is None:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
+    os.makedirs(RUN_DIR, exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+        f.write("\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+class Stop(Exception):
+    pass
+
+
+def cmd_run(args):
+    cfg = load_defaults()
+    initial_code = None
+    if "--initial-code-file" in args:      # guarded device test only (image/tools/setup-device-test.sh)
+        with open(args[args.index("--initial-code-file") + 1]) as f:
+            initial_code = f.read().strip()
+        if not re.fullmatch(r"[0-9]{6}", initial_code):
+            sys.exit("bad initial code")
+    try:
+        minutes = float(cfg["FALLBACK_MINUTES"])
+    except ValueError:
+        minutes = 15
+    with open(os.path.join(SHARE, "index.html"), "rb") as f:
+        page = f.read()
+    system = NmSystem()
+    console = Console(cfg)
+    ctl = Controller(system, write_state, console.show, fallback_s=max(60, minutes * 60), initial_code=initial_code)
+
+    lsock = listen_socket()
+    parent_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    pid = os.fork()
+    if pid == 0:
+        parent_end.close()
+        try:
+            web_child(lsock, child_end, page)
+        except BaseException as e:      # noqa: BLE001
+            log(f"thinksmart-setup: web server: {e}")
+        os._exit(1)
+    lsock.close()
+    child_end.close()
+    dead = threading.Event()
+    threading.Thread(target=rpc_serve, args=(parent_end, ctl, dead), daemon=True).start()
+
+    def on_signal(signum, frame):
+        raise Stop()
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    code = 0
+    try:
+        ctl.start()
+        while ctl.step():
+            if dead.wait(1):
+                log("thinksmart-setup: the web server stopped")
+                code = 1
+                break
+    except Stop:
+        log("thinksmart-setup: stopped")
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        ctl.leave()
+        console.close()
+        write_state(None)
+        try:
+            os.kill(pid, signal.SIGTERM)
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+    return code or ctl.result
+
+
+def cmd_cleanup(_args):
+    """ExecStopPost: after a crash or a kill, nothing of the setup may stay (an open port, an access point)."""
+    s = NmSystem()
+    s.run("nft", "flush", "chain", *NFT_TABLE.split(), NFT_CHAIN)
+    for name in (AP_CON, TRY_CON):
+        s._delete(name)
+    write_state(None)
+    return 0
+
+
+def cmd_status(_args):
+    try:
+        with open(os.path.join(RUN_DIR, "state.json")) as f:
+            sys.stdout.write(f.read())
+        return 0
+    except OSError:
+        print("not running")
+        return 3
+
+
+def cmd_render(args):
+    """Example screen without Wi-Fi: thinksmart-setup render [--cols 160 --rows 50] [--plain] [--state S]."""
+    def opt(name, default):
+        return args[args.index(name) + 1] if name in args else default
+    cols, rows = int(opt("--cols", "160")), int(opt("--rows", "50"))
+    ssid = SSID_PREFIX + "a1b2c3"
+    st = {"version": STATE_VERSION, "state": opt("--state", "waiting"), "ssid": ssid, "address": AP_ADDR,
+          "url": f"http://{AP_ADDR}/", "wifi_qr": wifi_qr(ssid), "code": "482915", "error": opt("--error", ""),
+          "network": "Example network", "network_address": "", "fallback_at": int(time.time()) + 900,
+          "updated": int(time.time())}
+    scr = render(st, cols, rows, qr_matrix(st["wifi_qr"]))
+    sys.stdout.write(scr.plain() + "\n" if "--plain" in args else scr.ansi() + "\n")
+    return 0
+
+
+def main(argv):
+    cmds = {"run": cmd_run, "cleanup": cmd_cleanup, "status": cmd_status, "render": cmd_render}
+    if len(argv) < 2 or argv[1] not in cmds:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    if argv[1] in ("run", "cleanup") and os.geteuid() != 0:
+        print("must be run as root", file=sys.stderr)
+        return 1
+    return cmds[argv[1]](argv[2:])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            sys.exit(f"thinksmart-setup: port {PORT} on {AP_ADDR} is in use")
+        raise

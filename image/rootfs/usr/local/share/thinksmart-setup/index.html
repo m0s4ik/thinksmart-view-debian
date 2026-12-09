@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Andrea Mattera -->
+<!-- The page of the Wi-Fi setup (thinksmart-setup, docs/wifi-setup.md): self-contained, no external resources. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wi-Fi setup</title>
+<style>
+:root { --bg: #f6f7f9; --card: #fff; --fg: #1b1f24; --muted: #5d6670; --line: #d8dde3; --accent: #1f6feb;
+        --err: #c62828; --ok: #2e7d32; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111418; --card: #1b2026; --fg: #e8eaed; --muted: #9aa3ad; --line: #2e353d; --accent: #58a6ff;
+          --err: #ff7b72; --ok: #56d364; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, sans-serif; }
+main { max-width: 30rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.4rem; margin: .5rem 0 1rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
+label { display: block; font-weight: 600; margin: .8rem 0 .3rem; }
+input, textarea, button { font: inherit; width: 100%; padding: .65rem .75rem; border-radius: .5rem;
+                          border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+textarea { min-height: 5rem; font-family: ui-monospace, monospace; font-size: .85rem; }
+button { background: var(--accent); color: #fff; border: 0; font-weight: 600; margin-top: 1rem; cursor: pointer; }
+button:disabled { opacity: .5; }
+#code { font-size: 1.6rem; letter-spacing: .3em; text-align: center; }
+.muted { color: var(--muted); font-size: .9rem; }
+.err { color: var(--err); font-weight: 600; }
+.ok { color: var(--ok); font-weight: 600; }
+.nets { list-style: none; padding: 0; margin: 0; max-height: 18rem; overflow-y: auto; border: 1px solid var(--line);
+        border-radius: .5rem; }
+.nets li { border-bottom: 1px solid var(--line); }
+.nets li:last-child { border-bottom: 0; }
+.nets label { display: flex; align-items: center; gap: .6rem; margin: 0; padding: .6rem .75rem; font-weight: 400; cursor: pointer; }
+.nets input { width: auto; }
+.nets .name { flex: 1; overflow-wrap: anywhere; }
+.bars { font-family: ui-monospace, monospace; color: var(--muted); }
+.check { display: flex; gap: .5rem; align-items: center; font-weight: 400; }
+.check input { width: auto; }
+details { margin-top: 1rem; }
+summary { cursor: pointer; font-weight: 600; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>Wi-Fi setup</h1>
+
+<section id="s-code">
+  <p>Enter the 6-digit code shown on the device's screen.</p>
+  <form id="f-code">
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required
+           aria-label="Code from the screen">
+    <button>Continue</button>
+  </form>
+  <p id="code-msg" class="err" role="alert"></p>
+</section>
+
+<section id="s-net" hidden>
+  <p id="last-error" class="err" role="alert" hidden></p>
+  <form id="f-net">
+    <label>Network</label>
+    <ul class="nets" id="nets"></ul>
+    <div id="other" hidden>
+      <label for="ssid">Network name</label>
+      <input id="ssid" maxlength="32" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label class="check"><input type="checkbox" id="hidden-net"> Hidden network</label>
+    </div>
+    <label for="psk">Password</label>
+    <input id="psk" type="password" autocomplete="off" maxlength="64">
+    <label class="check"><input type="checkbox" id="show"> Show password</label>
+    <p class="muted">Leave the password empty for an open network.</p>
+    <details>
+      <summary>More options</summary>
+      <label for="ssh">SSH public key for root (optional)</label>
+      <textarea id="ssh" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false"></textarea>
+      <label for="host">Host name (optional)</label>
+      <input id="host" maxlength="63" autocapitalize="off" spellcheck="false" placeholder="thinksmart">
+      <label for="tz">Time zone (optional)</label>
+      <input id="tz" list="zones" autocapitalize="off" spellcheck="false" placeholder="Europe/Berlin">
+      <datalist id="zones"></datalist>
+    </details>
+    <button id="go">Connect</button>
+  </form>
+  <p id="net-msg" class="err" role="alert"></p>
+  <p id="fallback" class="muted"></p>
+</section>
+
+<section id="s-wait" hidden>
+  <p id="wait-title" class="ok"></p>
+  <p>Your phone loses this setup network now. When the device is connected, its screen says so.</p>
+  <p class="muted">If the device cannot connect, the setup network comes back with the reason: join it again and
+    reload this page.</p>
+</section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let nets = [];
+
+async function api(path, body) {
+  const opt = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, Object.assign({ credentials: "same-origin", cache: "no-store" }, opt));
+  return r.json();
+}
+
+function show(id) {
+  for (const s of ["s-code", "s-net", "s-wait"]) $(s).hidden = s !== id;
+}
+
+function bars(signal) {
+  const n = signal >= 75 ? 4 : signal >= 50 ? 3 : signal >= 25 ? 2 : 1;
+  return "▂▄▆█".slice(0, n).padEnd(4, " ");
+}
+
+function listNetworks(list) {
+  nets = list || [];
+  const ul = $("nets");
+  ul.textContent = "";
+  const add = (value, text, extra) => {
+    const li = document.createElement("li");
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio"; input.name = "net"; input.value = value;
+    input.addEventListener("change", pick);
+    const name = document.createElement("span");
+    name.className = "name"; name.textContent = text;
+    label.append(input, name);
+    if (extra) { const b = document.createElement("span"); b.className = "bars"; b.textContent = extra; label.append(b); }
+    li.append(label); ul.append(li);
+  };
+  nets.forEach((n, i) => add(String(i), n.ssid, (n.secure ? "\u{1F512} " : "") + bars(n.signal)));
+  add("other", "Other network (enter its name)");
+  const first = ul.querySelector("input");
+  if (first) { first.checked = true; pick(); }
+}
+
+function pick() {
+  const v = document.querySelector("input[name=net]:checked");
+  const other = !v || v.value === "other";
+  $("other").hidden = !other;
+}
+
+async function refresh() {
+  let s;
+  try { s = await api("/api/state"); } catch (e) { return; }
+  if (!s.authenticated) { show("s-code"); return; }
+  if (s.state === "connecting" || s.state === "connected") {
+    show("s-wait");
+    $("wait-title").textContent = (s.state === "connected" ? "Connected to " : "Connecting to ") + s.network + ".";
+    return;
+  }
+  show("s-net");
+  if (!nets.length && s.networks) listNetworks(s.networks);
+  else if (!$("nets").children.length) listNetworks([]);
+  $("last-error").hidden = !s.error;
+  $("last-error").textContent = s.error || "";
+  $("fallback").textContent = s.fallback_in ? "Without changes the device goes back to its saved network in about " +
+    Math.ceil(s.fallback_in / 60) + " min." : "";
+  if (!$("zones").children.length) {
+    try {
+      for (const z of await api("/api/timezones")) { const o = document.createElement("option"); o.value = z; $("zones").append(o); }
+    } catch (e) { /* the field still works without suggestions */ }
+  }
+}
+
+$("f-code").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("code-msg").textContent = "";
+  try {
+    const r = await api("/api/code", { code: $("code").value.trim() });
+    if (r.ok) { $("code").value = ""; await refresh(); } else { $("code-msg").textContent = r.error; }
+  } catch (err) { $("code-msg").textContent = "No answer from the device."; }
+});
+
+$("show").addEventListener("change", () => { $("psk").type = $("show").checked ? "text" : "password"; });
+
+$("f-net").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = document.querySelector("input[name=net]:checked");
+  const other = !v || v.value === "other";
+  const ssid = other ? $("ssid").value : nets[Number(v.value)].ssid;
+  const body = { ssid, psk: $("psk").value, hidden: other && $("hidden-net").checked,
+                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value };
+  $("net-msg").textContent = "";
+  $("go").disabled = true;
+  try {
+    const r = await api("/api/connect", body);
+    if (r.ok) {
+      show("s-wait");
+      $("wait-title").textContent = "Connecting to " + ssid + ".";
+    } else {
+      $("net-msg").textContent = r.error;
+    }
+  } catch (err) {
+    $("net-msg").textContent = "No answer from the device.";
+  }
+  $("go").disabled = false;
+});
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

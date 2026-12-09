@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
-# Checks on every push and pull request: shell scripts (shellcheck), no private data in the repository, and the
+# Checks on every push and pull request: shell scripts (shellcheck), no private data in the repository, the unit tests
+# of the Wi-Fi setup (image/tests), and the
 # TAS5782M driver builds for the postmarketOS 7.1.3 kernel exactly as in driver/tas5782m/README.md (with the optional
 # modules, the q6asm audio stream modules of driver/q6asm and the camera DTB of driver/s5kc505a). The image itself cannot be built here: it needs kernel parts taken
 # from a device.
@@ -36,6 +37,16 @@ jobs:
           # optional repository secret: extra literal patterns, one per line (host names, SSIDs, serial numbers)
           PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
         run: .github/scripts/check-private.sh
+
+  setup-tests:
+    name: Wi-Fi setup (unit tests, no Wi-Fi)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools for the QR code test
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qrencode zbar-tools
+      - name: Tests
+        run: python3 -B -m unittest discover -s image/tests -v
 
   driver:
     name: Kernel modules for 7.1.3-msm8953 (TAS5782M, VCNL4000, venus, q6asm, poweroff, S5KC505A) and camera DTB
