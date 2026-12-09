@@ -31,13 +31,21 @@ fi
 i=0
 until grep -q cd18781y /proc/asound/cards 2>/dev/null; do
     i=$((i + 1))
-    if [ $i -gt 60 ]; then
+    if [ $i -gt 300 ]; then
         echo "sound card cd-18781y missing after 30 s (module: $module)" >&2
         exit 1
     fi
-    sleep 0.5
+    sleep 0.1
 done
-sleep 1
+# the card is listed a moment before its controls can be set: wait for the two this script needs (at most 3 s)
+# instead of a fixed second
+i=0
+until amixer -c 0 cget name='TX1 Digital Volume' > /dev/null 2>&1 &&
+    amixer -c 0 sget 'Speaker Amp Master' > /dev/null 2>&1; do
+    i=$((i + 1))
+    [ $i -le 30 ] || { echo "mixer controls not there after 3 s, going on" >&2; break; }
+    sleep 0.1
+done
 # UCM boot sequence (gain of the digital microphones), then verb and devices
 alsaucm -c hw:0 set _boot '' || echo "alsaucm _boot failed" >&2
 alsaucm -c hw:0 set _verb HiFi set _enadev Speaker set _enadev Microphone || echo "alsaucm failed" >&2

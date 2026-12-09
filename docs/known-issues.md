@@ -42,14 +42,19 @@
 
 ## Boot
 
-- **Boot time**: about 14 s (`systemd-analyze`). Up to v0.3 the postmarketOS initramfs lost 10 s waiting for
+- **Boot time**: about 11 s (`systemd-analyze`) since v0.6, about 14 s in v0.4 and v0.5. Up to v0.3 the postmarketOS initramfs lost 10 s waiting for
   `/dev/fb0`, which cannot appear there (no modules in it); since v0.4 `deviceinfo_no_framebuffer=true` on the
   kernel command line skips the wait, with no change to the initramfs ([boot.md](boot.md#kernel-command-line)). The
   largest pieces left are in files the image takes as they are: ~2 s before the initramfs's udev starts (it ends at
-  `random: crng init done`), `check_keys` (~1 s, a `sleep 1`), the sub-partition mapping (~1 s), and
-  `msm-firmware-loader.service` (2.5 s, ordered before udev, so hardware probing waits for it). Not planned yet;
-  timeline in [boot.md](boot.md#boot-time).
-- **Open: one slow boot (85 s), seen once and not reproduced** (about ten boots since the framebuffer-wait fix, all
+  `random: crng init done`), `check_keys` (~1 s, a `sleep 1`) and the sub-partition mapping (~1 s): all in the initramfs, not planned yet.
+  The 2.5 s of `msm-firmware-loader.service` are 0.3 s since v0.6. Timeline in [boot.md](boot.md#boot-time).
+- **Open: a slow boot now and then** (85 s once in v0.4, 62 s once in seven boots on 2026-12-09). The second one
+  has the same signature as the first, described below: normal up to ~1 s of kernel time, then everything bound by
+  the CPU many times slower (`Run /init` at 30 s instead of 0.9 s), and full speed again at `remoteproc0: adsp is
+  available` (59 s). It started in the kernel, before userspace, so the v0.6 boot changes are not involved; the boot
+  report recorded it (CPU benchmark 17-46 ms against 17-25 ms, frequencies as usual). The device ends up working
+  normally either way. The first one:
+- **One slow boot (85 s), seen once** (about ten boots since the framebuffer-wait fix, all
   13.1-14.1 s). Compared with the journals of normal boots (kernel timestamps), it is identical up to ~0.95 s; from
   there the CPU was slow: steps bound by the CPU took 18-27 times longer, those bound by I/O ~1.5 times, and only in
   that boot systemd logged more than a second of CPU time for trivial units (`modprobe@configfs.service: Consumed
@@ -76,7 +81,9 @@
   not tried yet.
 - `kernel.panic` is 0 and there is no watchdog device: after a kernel panic the device stays stopped until the power
   is cut.
-- Harmless messages: `Failed to set OPP config` on cpu0, `psci: failed to set PC mode`.
+- Harmless messages: `Failed to set OPP config` on cpu0, `psci: failed to set PC mode`. Now and then (one boot in
+  seven with v0.6, where udev starts earlier; reported on FT8201 units too) two `WARNING: drivers/clk/qcom/clk-rcg2.c:136`
+  with `pclk0_clk_src: rcg didn't update its configuration` while the panel driver probes: the display comes up as usual.
 - **Suspend works** (`systemctl suspend`, s2idle, the only mode the kernel offers): screen off, under 0.5 W at the
   wall (a smart plug with 1 W resolution reads 0 W, against ~1 W idle with the screen on), Wi-Fi off. **Vol+ and Vol−
   wake it** within a second or two, and so does an RTC alarm (`rtcwake -m freeze -s <seconds>`); Wi-Fi reconnects by
@@ -104,7 +111,7 @@
   `gmem_key_init()` counted the depth/stencil buffer's MSAA samples twice (`layout.cpp` already includes them), so
   with 4x MSAA even the smallest bin did not fit in GMEM and `calc_nbins()` kept adding bins forever: the thread spun
   at 100 %, the page hung. Seen with WebKit's GPU 2D canvas, WebGL and, with WPE 2.54, some ordinary Home Assistant
-  dashboards; in every Mesa up to 26.3.0 and in Mesa's main branch. Root cause found by lzl51230
+  dashboards; in every Mesa up to 26.3.2 and in Mesa's main branch (checked 2026-12-09). Root cause found by lzl51230
   ([rickx/ubuntu-thinksmart#5](https://github.com/rickx/ubuntu-thinksmart/pull/5)). On the device, a 1280x800 FBO
   with 4x MSAA and Z24S8: 60 frames in 0.5 s with the patch, a hang without. **From v0.5 on, drop
   `FD_MESA_DEBUG=sysmem`** wherever you set it. On older images (`26.3.0-1` and earlier) it is still the workaround
@@ -162,7 +169,7 @@
 
 ## Not done yet
 
-- The last seconds of boot time (entropy wait, `check_keys`, sub-partition mapping, `msm-firmware-loader`): they need
-  changes to the initramfs or to the firmware loader ([Boot](#boot)).
+- The initramfs part of the boot time (entropy wait, `check_keys`, sub-partition mapping): it needs changes to the
+  initramfs ([Boot](#boot)).
 - Camera sensor tuning ([Camera](#camera)).
 - A newer kernel (the image is frozen on 7.1.3).

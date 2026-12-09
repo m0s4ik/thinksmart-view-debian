@@ -53,7 +53,7 @@ host keys, so your ssh client does not complain after a reflash) as long as you 
 ## What is in the image
 
 Debian `minbase` with systemd, NetworkManager, OpenSSH, nftables, ALSA (with the ThinkSmart UCM profile), Python 3
-with venv, DejaVu fonts, a reduced Mesa for the GPU (package `mesa-freedreno`, Mesa 26.3.0 behind Debian's
+with venv, DejaVu fonts, a reduced Mesa for the GPU (package `mesa-freedreno`, Mesa 26.3.2 behind Debian's
 libglvnd, no LLVM: [docs/kernel.md](../docs/kernel.md#mesa)); the kernel, modules (including `snd-soc-tas5782m` and,
 when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt `q6asm` and `q6asm-dai`), firmware and `msm-firmware-loader`. Details in
 [docs/boot.md](../docs/boot.md).
@@ -240,6 +240,17 @@ and the AirPlay runtime are off too).
 - `apt upgrade` is fine: Debian packages do not touch `/boot` or the 7.1.3 modules.
 
 ## Upgrading without reflashing
+
+### From v0.5 to v0.6
+
+Three files, no reboot needed for the first, one reboot for the other two:
+
+- the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.2-1_arm64.deb` (from `build-mesa.sh` or
+  the CI artifact), then restart the programs that draw;
+- `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` and `image/rootfs/usr/local/sbin/thinksmart-audio` to
+  `/usr/local/sbin/` (mode 755), keeping the old ones. The firmware loader runs before udev and Wi-Fi needs its
+  firmware: with a broken copy the device boots without network. Check it with `sh -n` and reboot when someone can
+  reach the device.
 
 ### From v0.4 to v0.5
 

@@ -69,6 +69,16 @@ v0.4).</sub>
 Not yet: camera tuning. `poweroff` does not stay off with the power supply plugged in (use suspend, or `systemctl
 halt` before unplugging). See [known issues](docs/known-issues.md).
 
+## Coming in v0.6
+
+On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a written image).
+
+- **Faster boot, 14 s → 11 s**: the firmware loader makes the same links with about 60 processes instead of 500
+  (2.4 s → 0.3 s before udev can start), and the audio setup waits for the mixer controls instead of a fixed second.
+- **`mesa-freedreno` 26.3.2-1**: Mesa 26.3.2 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
+  with our GMEM patch, which Mesa's main branch still needs.
+- The front camera's device tree patch states its licence (BSD-3-Clause).
+
 ## What's new in v0.5
 
 Tested on one device, as a written `WEB=1 AIRPLAY=1 CAMERA=1` image of this code
@@ -160,12 +170,13 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Mesa 26.3 in `/usr` with the Wayland platform; optional web layer (WPE WebKit 2.54)
 - [x] Suspend, woken by the volume keys
 - [x] Hardware video decoder (Venus); optional AirPlay runtime
-- [x] Mesa 26.3.0 final (v0.3)
+- [x] Mesa 26.3.0 final (v0.3), 26.3.2 (v0.6)
 - [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
 - [ ] The GMEM fix proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
-- [ ] Faster boot, the last seconds (entropy wait, `check_keys`, `msm-firmware-loader`)
+- [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
+- [ ] Faster boot, the initramfs part (entropy wait, `check_keys`, sub-partition mapping)
 - [x] Front camera (S5KC505A), optional (`CAMERA=1`): raw frames, upright frames through libcamera 0.7 on the GPU,
   full size (v0.4)
 - [x] Playback that restarts after a stop or an underrun, and dmix: rebuilt q6asm modules, optional (v0.5)
@@ -207,7 +218,8 @@ Copyright (C) 2026 Andrea Mattera.
   the front camera's device tree change: the licence of the kernel's device tree file it applies to.
 - [`kernel/config-7.1.3-msm8953`](kernel/config-7.1.3-msm8953) is the kernel configuration of the postmarketOS
   package `linux-postmarketos-qcom-msm8953` (GPL-2.0).
-- `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` is an unmodified copy from postmarketOS under the MIT license.
+- `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` is based on postmarketOS's msm-firmware-loader and stays under
+  its MIT license (rewritten in v0.6 to start fewer processes, same result).
 - **Built images** also contain third-party components under their own licenses: Debian packages, Mesa (MIT and
   others), the postmarketOS kernel, initramfs, firmware and UCM profiles. The firmware is proprietary and the image
   holds your secrets (Wi-Fi password, ssh host keys): **do not redistribute built images**.

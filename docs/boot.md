@@ -44,7 +44,8 @@ A broken `append` line (a lost UUID, a cut line) means the initramfs does not fi
 
 ## Boot time
 
-`systemd-analyze` on a device: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
+`systemd-analyze` on a device, since v0.6: `Startup finished in 5.562s (kernel) + 5.383s (userspace) = 10.946s`
+(10.9-11.7 s over six boots). Up to v0.5: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
 `deviceinfo_no_framebuffer=true` (13.1-14.1 s over about ten boots; the first boot of a freshly written `CAMERA=1`
 image: `5.979s + 7.111s = 13.091s`); `16.396s + 7.813s = 24.210s` before it (v0.3 and earlier). "kernel" includes the
 initramfs. Where the time of a boot before the change went, from the kernel's timestamps:
@@ -57,9 +58,12 @@ initramfs. Where the time of a boot before the change went, from the kernel's ti
 | `check_keys` (a `sleep 1`) | ~1.0 s |
 | sub-partitions mapped (`kpartx`) and found (`blkid`) | ~1.0 s |
 | resize check and `e2fsck` of the root | 0.33 s |
-| userspace: `msm-firmware-loader.service`, ordered before udev (about 500 forks for 157 modem blobs), so every hardware probe waits for it | 2.5 s |
+| userspace: `msm-firmware-loader.service`, ordered before udev (about 500 forks for 157 modem blobs), so every hardware probe waits for it (0.3 s since v0.6) | 2.5 s |
 
-The remaining seconds need changes to the initramfs or to the firmware loader and are not done
+Since v0.6 the firmware loader is our own version of the postmarketOS script: the same links (compared on a device,
+link for link), made with the shell's builtins and one `ln` per directory, about 60 processes and 0.3 s. The audio
+setup, which the applications wait for, no longer sleeps a fixed second after the card appears: it waits for the mixer
+controls it sets (1.3 s instead of 3.1 s). The remaining seconds need changes to the initramfs and are not done
 ([known-issues.md](known-issues.md#boot)).
 
 ## Boot report
@@ -122,7 +126,8 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
   input chain, with `$LAN_V4`/`$LAN_V6`; see the README in that directory), so they bring their ports with them
   instead of the image's configuration.
 - **mDNS**: `avahi-daemon` answers for `<hostname>.local` and lets applications announce services (AirPlay, …).
-- **Firmware**: `msm-firmware-loader` (copied from postmarketOS 1.5.0, MIT) runs before udev, mounts `modem` and
+- **Firmware**: `msm-firmware-loader` (based on postmarketOS 1.5.0's, MIT; since v0.6 rewritten to start far fewer
+  processes) runs before udev, mounts `modem` and
   `persist` read-only and points the kernel firmware path at their blobs (audio DSP, Wi-Fi, venus).
 - **Video decoder**: with `venus-core.ko` in the parts, the kernel package's `venus-core` is replaced by the rebuilt
   one ([driver/venus](../driver/venus/README.md)); udev loads it and `/dev/video*` appear (`qcom-venus-decoder`,
