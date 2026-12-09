@@ -15,7 +15,9 @@ built into the image with a [customization script](#customization) or installed 
   see their own instructions). Without git metadata (a tarball, or a git worktree mounted in a container without its
   main repository's `.git`) the image says `repository: unknown`.
 - The device files in `image/parts/` ([docs/kernel.md](../docs/kernel.md)): `boot.tar`, `modules-7.1.3-msm8953.tar`,
-  `firmware.tar`, `ucm.tar` (with `fetch-parts.sh` from a device running postmarketOS 7.1.3),
+  `firmware.tar`, `ucm.tar` (with `fetch-parts.sh` from a device running postmarketOS 7.1.3, or with
+  `fetch-parts-mirror.sh` from the postmarketOS package mirror, no device needed: see
+  [docs/kernel.md](../docs/kernel.md#without-a-device)),
   `snd-soc-tas5782m.ko` ([driver/tas5782m](../driver/tas5782m/README.md)) and
   `mesa-freedreno_<version>_arm64.deb` (with `build-mesa.sh`, dependencies at the top of the script).
   Optional: `vcnl4000.ko` ([driver/vcnl4000](../driver/vcnl4000/README.md)), `venus-core.ko`
@@ -38,17 +40,20 @@ apparent), `.img.gz` and `.sha256`. The chroot is rebuilt from scratch every tim
 `$WORK_DIR/cache/`, together with the identities that stay the same across builds (partition UUIDs, `machine-id`, ssh
 host keys, so your ssh client does not complain after a reflash) as long as you keep that directory.
 
-**The image contains your Wi-Fi PSK, the root password hash and the ssh host keys**: do not share it.
+**The image contains your Wi-Fi PSK, the root password hash and the ssh host keys**: do not share it. A
+[generic image](#generic-image) (`GENERIC=1`) contains none of them.
 
 | File | What it does |
 |---|---|
 | `build.sh` | debootstrap, packages, configuration, kernel/modules/firmware/UCM, services, optional customization, image (sfdisk, loop, mkfs, copy), `verify.sh`, compressed copy. A trap unmounts everything if it stops halfway |
 | `verify.sh` | read-only checks of the finished image (see below) |
 | `fetch-parts.sh` | copies kernel, initramfs, DTBs, modules, firmware and UCM from a device running postmarketOS 7.1.3 |
+| `fetch-parts-mirror.sh` | makes the same files without a device: pinned postmarketOS packages, initramfs generated with mkinitfs ([docs/kernel.md](../docs/kernel.md#without-a-device)) |
 | `build-mesa.sh` | builds the reduced Mesa package `mesa-freedreno` (cross-compiles on x86_64; see [docs/kernel.md](../docs/kernel.md#mesa)) |
 | `build-wpe.sh` | optional: backports WPE WebKit 2.54 to Debian 13 in a Docker container on a fast arm64 machine, for the web layer |
 | `config.env.example` | all settings, with comments |
 | `rootfs/` | files copied as they are into the image (`*.in` are templates) |
+| `rootfs-generic/` | files added only to a generic image (`GENERIC=1`): the first-boot units for the ssh host keys and the host name |
 
 ## What is in the image
 
@@ -178,6 +183,48 @@ GStreamer, 19 packages and 27 MB (304 → 323, 777 → 804 MB). It does not incl
 and more (+24 and +93 packages; no Mesa). An application that needs them installs them
 ([driver/s5kc505a](../driver/s5kc505a/README.md#libcamera)).
 
+## Generic image
+
+`GENERIC=1` in `config.env` builds an image for **any** ThinkSmart View, with nothing of the person who builds it:
+the kind of image that could one day be built by CI and downloaded. **Not tested on a device yet.** What changes:
+
+| | Your own image | `GENERIC=1` |
+|---|---|---|
+| Wi-Fi | one NetworkManager profile with your SSID and PSK | **no profile**; `WIFI_SSID`, `WIFI_PSK`, `WIFI_MAC` must be empty |
+| ssh | your key in `/root/.ssh/authorized_keys` | **no key**: sshd runs, but it accepts keys only (`PasswordAuthentication no`), so nobody can log in until a key is put there |
+| root password | yours, or locked | locked (`ROOT_PASSWORD` must be empty) |
+| ssh host keys | kept in `$WORK_DIR/cache/ssh` across builds | **none**; `thinksmart-ssh-keygen.service` runs `ssh-keygen -A` before sshd, on the device |
+| `/etc/machine-id` | kept in the cache | **`uninitialized`**: systemd makes it at the first boot (machine-id(5)); `systemd-firstboot` is masked, so it never waits for answers on the console |
+| host name | `DEVICE_HOSTNAME` | `DEVICE_HOSTNAME` if set; empty: **`thinksmart-xxxxxx`** from the last three bytes of the Wi-Fi MAC, set by `thinksmart-hostname.service` at the first boot (before NetworkManager and avahi), then kept in `/etc/hostname` |
+| partition UUIDs | kept in the cache | new for every build, the same on every device written with that image (see below) |
+| file name, mode | `thinksmart-debian-YYYYMMDD.img`, 0600 | `thinksmart-debian-generic-YYYYMMDD.img`, 0644 |
+
+`build.sh` refuses a generic build with any of those settings filled in rather than ignoring them. `verify.sh` then
+checks that nothing personal is inside: no NetworkManager profile and no PSK or password in its files, no
+`authorized_keys`, root locked, no ssh host keys, machine-id `uninitialized`, no `random-seed`, `credential.secret` or
+NetworkManager `secret_key`, no private key anywhere in `/etc`, `/root`, `/var` and `/boot`, and the first-boot units
+enabled.
+
+Why sshd stays on: with keys only and no key, it is closed in practice (the firewall lets the LAN reach port 22 and
+sshd only shows its version), and the setup service, or someone at the device with a USB keyboard, just has to drop a
+key in place; no unit has to be switched on later.
+
+**Getting it on the network needs a setup service that is not in this version**: `thinksmart-setup` (a separate piece
+of work) will open a setup access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the
+network, and optionally an ssh public key and a host name. The generic image leaves exactly that state: no profile,
+an empty `/root/.ssh` (0700), no `/etc/hostname` unless one was configured. Until then a generic image is only
+useful with a `CUSTOMIZE` script that brings its own way in, or for checking what such an image contains.
+
+Shared partition UUIDs: every device written with the same generic image has the same `pmOS_boot`/`pmOS_root` UUIDs.
+That is harmless here: each device has one such disk, and the initramfs only looks at the device's own eMMC. Making
+them unique would mean rewriting `extlinux.conf`, `fstab` and both file systems on the device at the first boot,
+where a power cut halfway leaves a device that does not boot: not worth it.
+
+`SYSTEM_SECTORS` needs no per-device value: rickx's `apply-ubuntu-gpt.sh` writes a fixed layout
+(`partitions/ubuntu_layout.sfdisk`, `system` = 14280671 sectors from sector 923648) on every device, the default of
+`build.sh`. A smaller image would also work in principle (the initramfs grows the root partition and file system to
+the end of `system` at boot), but that path is not tested.
+
 ## Customization
 
 Set `CUSTOMIZE=/path/to/script.sh` in `config.env` to add an application to the image. The script is **sourced** by
@@ -229,7 +276,8 @@ the camera DTB, `cma=128M` once on the `append` line and after `deviceinfo_no_fr
 rule (`udevadm verify`), groups `video` and `render`, `ldd` of libcamera (with `libEGL.so.1` and `libGLESv2.so.2`
 resolved for the GPU debayer), the IPA and the GStreamer plugin and `gst-inspect-1.0 libcamerasrc` (0.7) through
 qemu; without it, `fdtdir /`, no `cma=`, no backports source or `dma_heap` rule (and no GStreamer when the web layer
-and the AirPlay runtime are off too).
+and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-version`. Generic image: the checks of
+[Generic image](#generic-image) instead of the key, host key, machine-id and Wi-Fi profile checks.
 
 ## After the first boot
 

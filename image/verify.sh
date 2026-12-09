@@ -16,6 +16,9 @@
 # Headless boot: dmsetup and the device-mapper udev rules, /boot nofail (fstab generator of the image), and a test
 # device-mapper on p1 (read-only, removed at the end) run through `udevadm test` with the rules of the image and an
 # empty udev database, as after switch_root from the postmarketOS initramfs.
+# Generic image (GENERIC=1, "image: generic" in /etc/thinksmart-version): no secrets or identities inside (no Wi-Fi
+# profile or PSK, no authorized_keys, root locked, no ssh host keys, machine-id "uninitialized", no private key or PSK
+# anywhere in /etc, /root or /var), and the first-boot units that make them on the device.
 # Prints no secrets (of the Wi-Fi profile it only checks that a PSK is present).
 set -u
 # Tools of the build machine (build.sh installs the packages): without them the checks below would fail one by one
@@ -385,25 +388,60 @@ echo "  NetworkManager-wait-online: $(enabled NetworkManager-wait-online)"
 echo "  getty@tty1: $(enabled getty@tty1) (login on the screen)"
 
 echo "-- system"
-echo "  hostname $(cat "$V/etc/hostname")"
-grep -q "^127.0.1.1[[:space:]]*$(cat "$V/etc/hostname")\$" "$V/etc/hosts" && ok "/etc/hosts" || no "/etc/hosts"
-grep -Eq '^[0-9a-f]{32}$' "$V/etc/machine-id" && ok "machine-id" || no "machine-id"
+GENERIC=0
+grep -q '^image: generic' "$V/etc/thinksmart-version" 2>/dev/null && GENERIC=1
+if [ -e "$V/etc/hostname" ]; then
+    echo "  hostname $(cat "$V/etc/hostname")"
+    grep -q "^127.0.1.1[[:space:]]*$(cat "$V/etc/hostname")\$" "$V/etc/hosts" && ok "/etc/hosts" || no "/etc/hosts"
+elif [ "$GENERIC" = 1 ]; then
+    st=$(enabled thinksmart-hostname); [ "$st" = enabled ] && ok "no /etc/hostname: thinksmart-hostname (from the Wi-Fi MAC) at the first boot" || no "no /etc/hostname and thinksmart-hostname $st"
+    ! grep -q '^127\.0\.1\.1' "$V/etc/hosts" && ok "/etc/hosts without 127.0.1.1 (added at the first boot)" || no "/etc/hosts has a 127.0.1.1 line"
+    check "thinksmart-hostname script (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-hostname"
+else
+    no "no /etc/hostname"
+fi
 echo "  time zone $(readlink "$V/etc/localtime")"
-grep -q '^ssh-' "$V/root/.ssh/authorized_keys" && [ "$(stat -c %a "$V/root/.ssh/authorized_keys")" = 600 ] \
-    && ok "root authorized_keys ($(grep -c '^ssh-' "$V/root/.ssh/authorized_keys") keys)" || no "authorized_keys"
 awk -F: '$1=="root"{exit !($2 ~ /^(\$|!)/)}' "$V/etc/shadow" && ok "root password set or locked" || no "root without password"
 grep -q '^PasswordAuthentication no' "$V/etc/ssh/sshd_config.d/thinksmart.conf" && ok "ssh without passwords" || no "sshd"
-check "ssh host keys" test -s "$V/etc/ssh/ssh_host_ed25519_key"
 WP=$V/etc/NetworkManager/system-connections/wifi.nmconnection
-[ "$(stat -c '%a %U' "$WP")" = "600 root" ] && ok "Wi-Fi profile 0600 root" || no "permissions of the Wi-Fi profile"
-grep -q '^ssid=.' "$WP" && grep -q '^psk=.' "$WP" && grep -q '^autoconnect-retries=0$' "$WP" \
-    && ok "Wi-Fi profile: SSID and PSK present, infinite retries$(grep -q '^cloned-mac-address=' "$WP" && echo ', fixed MAC')" || no "Wi-Fi profile"
+if [ "$GENERIC" = 1 ]; then
+    echo "-- generic image: nothing of the builder, identities made on the device"
+    [ "$(cat "$V/etc/machine-id")" = uninitialized ] && ok "machine-id \"uninitialized\" (made at the first boot)" || no "machine-id is not \"uninitialized\""
+    st=$(enabled systemd-firstboot); [ "$st" = masked ] && ok "systemd-firstboot: masked (no prompts on a device without keyboard)" || no "systemd-firstboot: $st"
+    [ ! -s "$V/root/.ssh/authorized_keys" ] && ok "no root authorized_keys" || no "root authorized_keys present"
+    awk -F: '$1=="root"{exit !($2 ~ /^[!*]/)}' "$V/etc/shadow" && ok "root password locked" || no "root password set"
+    [ -z "$(ls "$V"/etc/ssh/ssh_host_* 2>/dev/null)" ] && ok "no ssh host keys" || no "ssh host keys in the image"
+    st=$(enabled thinksmart-ssh-keygen); [ "$st" = enabled ] && ok "thinksmart-ssh-keygen: $st (host keys before ssh starts)" || no "thinksmart-ssh-keygen: $st"
+    grep -q '^ExecStart=/usr/bin/ssh-keygen -A$' "$V/etc/systemd/system/thinksmart-ssh-keygen.service" && grep -q '^Before=ssh.service' "$V/etc/systemd/system/thinksmart-ssh-keygen.service" \
+        && ok "thinksmart-ssh-keygen.service: ssh-keygen -A before ssh.service" || no "thinksmart-ssh-keygen.service"
+    [ -z "$(ls -A "$V/etc/NetworkManager/system-connections" 2>/dev/null)" ] && ok "no NetworkManager connection profile (Wi-Fi set up on the device)" || no "NetworkManager connection profiles present"
+    for f in var/lib/systemd/random-seed var/lib/systemd/credential.secret var/lib/NetworkManager/secret_key; do
+        [ ! -e "$V/$f" ] && ok "no /$f" || no "/$f in the image"
+    done
+    # nothing secret anywhere it could hide: private keys, Wi-Fi PSKs (file names only, never the contents)
+    keys=$(grep -rlsIE 'BEGIN ([A-Z]+ )?PRIVATE KEY|OPENSSH PRIVATE' "$V/etc" "$V/root" "$V/var" "$V/boot" 2>/dev/null | sed "s|^$V||")
+    [ -z "$keys" ] && ok "no private key in /etc, /root, /var, /boot" || no "private keys: $keys"
+    psk=$(grep -rlsE '^[[:space:]]*(psk|wep-key[0-9]|password)=.' "$V/etc/NetworkManager" "$V/etc/wpa_supplicant" "$V/var/lib/NetworkManager" 2>/dev/null | sed "s|^$V||")
+    [ -z "$psk" ] && ok "no Wi-Fi PSK or password in NetworkManager or wpa_supplicant files" || no "Wi-Fi secrets: $psk"
+    [ ! -e "$V/etc/NetworkManager/system-connections/wifi.nmconnection" ] && ok "no wifi.nmconnection" || no "wifi.nmconnection present"
+    case "$(stat -c %a "$V/root/.ssh" 2>/dev/null)" in 700) ok "/root/.ssh 0700 (for a key added later)" ;; *) no "/root/.ssh missing or not 0700" ;; esac
+else
+    grep -Eq '^[0-9a-f]{32}$' "$V/etc/machine-id" && ok "machine-id" || no "machine-id"
+    grep -q '^ssh-' "$V/root/.ssh/authorized_keys" && [ "$(stat -c %a "$V/root/.ssh/authorized_keys")" = 600 ] \
+        && ok "root authorized_keys ($(grep -c '^ssh-' "$V/root/.ssh/authorized_keys") keys)" || no "authorized_keys"
+    check "ssh host keys" test -s "$V/etc/ssh/ssh_host_ed25519_key"
+    [ "$(stat -c '%a %U' "$WP")" = "600 root" ] && ok "Wi-Fi profile 0600 root" || no "permissions of the Wi-Fi profile"
+    grep -q '^ssid=.' "$WP" && grep -q '^psk=.' "$WP" && grep -q '^autoconnect-retries=0$' "$WP" \
+        && ok "Wi-Fi profile: SSID and PSK present, infinite retries$(grep -q '^cloned-mac-address=' "$WP" && echo ', fixed MAC')" || no "Wi-Fi profile"
+fi
 grep -q '^wifi.scan-rand-mac-address=no' "$V/etc/NetworkManager/conf.d/thinksmart.conf" && ok "scans without random MAC" || no "NM conf"
 grep -q '^Storage=persistent' "$V/etc/systemd/journald.conf.d/thinksmart.conf" && ok "journal on disk" || no "journald"
 nft -c -f "$V/etc/nftables.conf" >/dev/null 2>&1 && ok "nftables.conf valid (nft -c)" || no "nftables.conf"
 grep -q '^[[:space:]]*include "/etc/nftables.d/\*.nft"' "$V/etc/nftables.conf" && test -d "$V/etc/nftables.d" \
     && ok "nftables.d: applications' rules included" || no "nftables.d"
 check "/etc/thinksmart-version" test -s "$V/etc/thinksmart-version"
+grep -Eq '^initramfs: postmarketOS [0-9]' "$V/etc/thinksmart-version" && ok "$(grep '^initramfs:' "$V/etc/thinksmart-version")" \
+    || no "initramfs version unknown in /etc/thinksmart-version"
 grep -q "^VOLUME=" "$V/etc/default/thinksmart-audio" && ok "/etc/default/thinksmart-audio" || no "/etc/default/thinksmart-audio"
 check "thinksmart-audio script" test -x "$V/usr/local/sbin/thinksmart-audio"
 check "thinksmart-light script" test -x "$V/usr/local/sbin/thinksmart-light"

@@ -10,8 +10,9 @@
 # Runs on any Debian/Ubuntu x86_64 or arm64 machine as root (debootstrap + qemu-user-static, installed if missing).
 # It never touches the device: repartitioning and flashing over EDL are separate steps (docs/flashing.md).
 #
-# Inputs:  config.env (see config.env.example: Wi-Fi, ssh key, root password, ...)
-#          $PARTS_DIR  device files (docs/kernel.md): boot.tar, modules-7.1.3-msm8953.tar, firmware.tar, ucm.tar,
+# Inputs:  config.env (see config.env.example: Wi-Fi, ssh key, root password, ...; GENERIC=1: none of them)
+#          $PARTS_DIR  device files (docs/kernel.md): boot.tar, modules-7.1.3-msm8953.tar, firmware.tar, ucm.tar
+#                      (fetch-parts.sh from a device, or fetch-parts-mirror.sh without one),
 #                      snd-soc-tas5782m.ko
 #                      mesa-freedreno_<ver>_arm64.deb (image/build-mesa.sh)
 #                      vcnl4000.ko (optional, light sensor: driver/vcnl4000)
@@ -22,6 +23,8 @@
 #          AIRPLAY=1 needs nothing in PARTS_DIR (Debian packages only; venus-core.ko for screen mirroring)
 #          image/rootfs/ of this repository, and optionally the CUSTOMIZE script
 # Output:  $WORK_DIR/out/thinksmart-debian-YYYYMMDD.img (sparse) + .img.gz + .sha256
+#          (GENERIC=1: thinksmart-debian-generic-YYYYMMDD.img: no Wi-Fi profile, ssh key, password, host keys or
+#          machine-id; those are made on the device at the first boot, see image/README.md)
 #          (AIRPLAY=1: also gstreamer1.0-plugins-bad-airplay_<ver>_arm64.deb, see image/README.md)
 #
 # Image = the whole "system" partition after apply-ubuntu-gpt.sh ($SYSTEM_SECTORS sectors) with an MBR inside:
@@ -36,7 +39,9 @@ CONFIG=${1:-$REPO/image/config.env}
 # shellcheck disable=SC1090
 . "$CONFIG"
 
-DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-thinksmart}
+GENERIC=${GENERIC:-0}
+# GENERIC=1: an empty DEVICE_HOSTNAME means thinksmart-xxxxxx from the Wi-Fi MAC address at the first boot
+if [ "$GENERIC" = 1 ]; then DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-}; else DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-thinksmart}; fi
 TIMEZONE=${TIMEZONE:-Etc/UTC}
 WIFI_COUNTRY=${WIFI_COUNTRY:-}
 WIFI_MAC=${WIFI_MAC:-}
@@ -58,6 +63,7 @@ R=$W/chroot
 M=$W/mnt
 OUT=$W/out
 FS=$REPO/image/rootfs
+FS_GENERIC=$REPO/image/rootfs-generic
 KVER=7.1.3-msm8953
 P1_START=2048; P1_SECTORS=497664
 P2_START=499712
@@ -138,6 +144,14 @@ in_chroot() {
     chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive SKIP_CYTHON=1 PIP_DISABLE_PIP_VERSION_CHECK=1 "$@"
 }
+initrd_version() {  # INITRAMFS_PKG_VERSION of a postmarketOS initramfs (gzip or zstd cpio), empty if unknown
+    local magic
+    magic=$(od -An -N4 -tx1 "$1" | tr -d ' ')
+    case "$magic" in
+        1f8b*)    gzip -dc "$1" ;;
+        28b52ffd) zstd -dcq "$1" ;;
+    esac 2>/dev/null | cpio -i --quiet --to-stdout init 2>/dev/null | sed -n 's/^INITRAMFS_PKG_VERSION="\(.*\)"$/\1/p' | head -n1
+}
 install_file() {  # install_file SRC DEST: keeps the executable bit
     mkdir -p "$(dirname "$2")"
     if [ -x "$1" ]; then install -m 0755 "$1" "$2"; else install -m 0644 "$1" "$2"; fi
@@ -201,8 +215,20 @@ elif [ -s "$P/q6asm.ko" ] || [ -s "$P/q6asm-dai.ko" ]; then
     echo "only one of $P/q6asm.ko and q6asm-dai.ko: the two are built and installed together (driver/q6asm)" >&2
     exit 1
 fi
-[ -n "${WIFI_SSID:-}" ] && [ -n "${WIFI_PSK:-}" ] || { echo "WIFI_SSID and WIFI_PSK are required" >&2; exit 1; }
-[ -s "${SSH_AUTHORIZED_KEYS_FILE:-}" ] || { echo "SSH_AUTHORIZED_KEYS_FILE (${SSH_AUTHORIZED_KEYS_FILE:-}) missing or empty" >&2; exit 1; }
+case "$GENERIC" in
+    0|"")
+        GENERIC=0
+        [ -n "${WIFI_SSID:-}" ] && [ -n "${WIFI_PSK:-}" ] || { echo "WIFI_SSID and WIFI_PSK are required" >&2; exit 1; }
+        [ -s "${SSH_AUTHORIZED_KEYS_FILE:-}" ] || { echo "SSH_AUTHORIZED_KEYS_FILE (${SSH_AUTHORIZED_KEYS_FILE:-}) missing or empty" >&2; exit 1; } ;;
+    1)
+        # an image for any device: nothing of the person who builds it. Refuse the settings that would put a secret
+        # or a personal value inside, rather than silently ignoring them.
+        for v in WIFI_SSID WIFI_PSK WIFI_MAC SSH_AUTHORIZED_KEYS_FILE ROOT_PASSWORD; do
+            [ -z "${!v:-}" ] || { echo "GENERIC=1: $v must be empty (the image is for any device: no secrets inside)" >&2; exit 1; }
+        done
+        [ -d "$FS_GENERIC" ] || { echo "missing $FS_GENERIC" >&2; exit 1; } ;;
+    *)  echo "GENERIC must be 0 or 1" >&2; exit 1 ;;
+esac
 if [ -n "$CUSTOMIZE" ]; then
     CUSTOMIZE=$(cd "$(dirname "$CUSTOMIZE")" && pwd)/$(basename "$CUSTOMIZE")
     [ -r "$CUSTOMIZE" ] || { echo "CUSTOMIZE script $CUSTOMIZE not found" >&2; exit 1; }
@@ -213,7 +239,8 @@ step "host packages"
 missing=
 # systemd, udev, dmsetup and nftables: for verify.sh (systemctl --root, udevadm verify/test, the test device-mapper,
 # nft -c), which runs at the end; git: the commit in /etc/thinksmart-version
-for p in debootstrap qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs systemd udev dmsetup nftables git; do
+# zstd and cpio: the version of the initramfs in /etc/thinksmart-version
+for p in debootstrap qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs systemd udev dmsetup nftables git zstd cpio; do
     dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'install ok installed' || missing="$missing $p"
 done
 if [ -n "$missing" ]; then
@@ -228,10 +255,17 @@ if [ "$(uname -m)" != aarch64 ]; then
 fi
 
 # --- identities kept between builds (the device keeps its ssh host keys after a reflash) ---------------------------
-[ -s "$C/uuid-boot" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-boot"
-[ -s "$C/uuid-root" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-root"
-[ -s "$C/machine-id" ] || tr -d '-' < /proc/sys/kernel/random/uuid > "$C/machine-id"
-BOOT_UUID=$(cat "$C/uuid-boot"); ROOT_UUID=$(cat "$C/uuid-root")
+if [ "$GENERIC" = 1 ]; then
+    # nothing from the cache: the file system UUIDs are new for every generic build (and the same on every device
+    # written with it: harmless, each device has one such disk; changing them on the device would mean rewriting
+    # extlinux.conf, fstab and both file systems at once). No machine-id or host keys at all (first boot).
+    BOOT_UUID=$(cat /proc/sys/kernel/random/uuid); ROOT_UUID=$(cat /proc/sys/kernel/random/uuid)
+else
+    [ -s "$C/uuid-boot" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-boot"
+    [ -s "$C/uuid-root" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-root"
+    [ -s "$C/machine-id" ] || tr -d '-' < /proc/sys/kernel/random/uuid > "$C/machine-id"
+    BOOT_UUID=$(cat "$C/uuid-boot"); ROOT_UUID=$(cat "$C/uuid-root")
+fi
 
 # --- debootstrap ----------------------------------------------------------------------------------------------------
 step "new chroot (debootstrap trixie arm64 minbase)"
@@ -328,6 +362,7 @@ umount "$R/var/cache/apt/archives"
 # --- configuration files -------------------------------------------------------------------------------------------
 step "configuration"
 (cd "$FS" && find . -type f ! -name '*.in' | while read -r f; do install_file "$f" "$R/${f#./}"; done)
+[ "$GENERIC" = 0 ] || (cd "$FS_GENERIC" && find . -type f | while read -r f; do install_file "$f" "$R/${f#./}"; done)
 sed -e "s/@BOOT_UUID@/$BOOT_UUID/; s/@ROOT_UUID@/$ROOT_UUID/" "$FS/etc/fstab.in" > "$R/etc/fstab"
 sed -e "s|@LAN_V4@|{ $LAN_V4 }|; s|@LAN_V6@|{ $LAN_V6 }|; s|@LAN_TCP_PORTS@|{ $(echo "$LAN_TCP_PORTS" | sed 's/[ ,]\{1,\}/, /g') }|g" "$FS/etc/nftables.conf.in" > "$R/etc/nftables.conf"
 chmod 0755 "$R/etc/nftables.conf"
@@ -339,12 +374,28 @@ ln -sf /dev/null "$R/etc/systemd/system-generators/systemd-gpt-auto-generator"
 [ -e "$R/usr/share/zoneinfo/$TIMEZONE" ] || { echo "unknown TIMEZONE $TIMEZONE" >&2; exit 1; }
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" "$R/etc/localtime"
 echo "$TIMEZONE" > "$R/etc/timezone"
-echo "$DEVICE_HOSTNAME" > "$R/etc/hostname"
-printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' \
-    "$DEVICE_HOSTNAME" > "$R/etc/hosts"
+if [ -n "$DEVICE_HOSTNAME" ]; then
+    echo "$DEVICE_HOSTNAME" > "$R/etc/hostname"
+    printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' \
+        "$DEVICE_HOSTNAME" > "$R/etc/hosts"
+else
+    # GENERIC=1 without a name: thinksmart-hostname.service names the device at the first boot and adds 127.0.1.1
+    rm -f "$R/etc/hostname"
+    printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' > "$R/etc/hosts"
+fi
 [ -z "$WIFI_COUNTRY" ] || printf '# Wi-Fi regulatory domain (without it cfg80211 uses the restrictive "world" domain)\noptions cfg80211 ieee80211_regdom=%s\n' \
     "$WIFI_COUNTRY" > "$R/etc/modprobe.d/wifi-country.conf"
-install -m 0444 "$C/machine-id" "$R/etc/machine-id"
+if [ "$GENERIC" = 1 ]; then
+    # "uninitialized": systemd makes this device's machine-id at the first boot and treats that boot as the first one
+    # (machine-id(5)). systemd-firstboot would then ask for a locale, keymap and root password on the console of a
+    # device without a keyboard: masked.
+    printf 'uninitialized\n' > "$R/etc/machine-id"; chmod 0444 "$R/etc/machine-id"
+    in_chroot systemctl mask systemd-firstboot.service
+    # anything else made once per machine at install time must not be shared by every device
+    rm -f "$R/var/lib/systemd/random-seed" "$R/var/lib/systemd/credential.secret" "$R/var/lib/NetworkManager/secret_key"
+else
+    install -m 0444 "$C/machine-id" "$R/etc/machine-id"
+fi
 mkdir -p "$R/var/lib/dbus"; ln -sf /etc/machine-id "$R/var/lib/dbus/machine-id"
 
 # root: ssh with key only; password for the console, or locked
@@ -354,12 +405,16 @@ else
     in_chroot passwd -l root >/dev/null
 fi
 install -d -m 0700 "$R/root/.ssh"
-install -m 0600 "$SSH_AUTHORIZED_KEYS_FILE" "$R/root/.ssh/authorized_keys"
+# GENERIC=1: no key. sshd runs but accepts only keys (sshd_config.d/thinksmart.conf), so nobody can log in until the
+# setup service (thinksmart-setup) or someone at the device puts a key in /root/.ssh/authorized_keys
+[ "$GENERIC" = 1 ] || install -m 0600 "$SSH_AUTHORIZED_KEYS_FILE" "$R/root/.ssh/authorized_keys"
 # /var/lib/thinksmart/volume: speaker volume restored at boot by thinksmart-audio (applications may write it)
 mkdir -p "$R/var/lib/thinksmart"
 
-# ssh host keys: the same at every build
-if ls "$C"/ssh/ssh_host_*_key >/dev/null 2>&1; then
+# ssh host keys: the same at every build; GENERIC=1: none, made on the device (thinksmart-ssh-keygen.service)
+if [ "$GENERIC" = 1 ]; then
+    rm -f "$R"/etc/ssh/ssh_host_*
+elif ls "$C"/ssh/ssh_host_*_key >/dev/null 2>&1; then
     rm -f "$R"/etc/ssh/ssh_host_*
     cp -p "$C"/ssh/ssh_host_* "$R/etc/ssh/"
 else
@@ -367,8 +422,9 @@ else
     cp -p "$R"/etc/ssh/ssh_host_* "$C/ssh/"
 fi
 
-# Wi-Fi: NetworkManager profile (written from the environment, never on a command line or in a log)
-WIFI_SSID=$WIFI_SSID WIFI_PSK=$WIFI_PSK WIFI_MAC=$WIFI_MAC python3 - "$R/etc/NetworkManager/system-connections/wifi.nmconnection" <<'PY'
+# Wi-Fi: NetworkManager profile (written from the environment, never on a command line or in a log). GENERIC=1: none;
+# without a Wi-Fi profile the setup service (thinksmart-setup, a separate piece of work) opens a setup access point
+[ "$GENERIC" = 1 ] || WIFI_SSID=$WIFI_SSID WIFI_PSK=$WIFI_PSK WIFI_MAC=$WIFI_MAC python3 - "$R/etc/NetworkManager/system-connections/wifi.nmconnection" <<'PY'
 import os, sys, uuid
 
 def keyfile(s):
@@ -487,6 +543,10 @@ step "services"
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader \
     thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+if [ "$GENERIC" = 1 ]; then
+    in_chroot systemctl enable thinksmart-ssh-keygen.service
+    [ -n "$DEVICE_HOSTNAME" ] || in_chroot systemctl enable thinksmart-hostname.service
+fi
 # mixer state is set by thinksmart-audio only: alsactl must not restore a saved volume (or 0) afterwards
 in_chroot systemctl mask alsa-restore.service alsa-state.service
 
@@ -521,6 +581,9 @@ AirPlay runtime: $([ "$AIRPLAY" = 1 ] && in_chroot dpkg-query -W -f='GStreamer $
 ${EXTRA:-customization: none}
 UUID: boot $BOOT_UUID  root $ROOT_UUID
 EOF
+INITRD_VERSION=$(initrd_version "$R/boot/initramfs")
+echo "initramfs: postmarketOS ${INITRD_VERSION:-unknown}$([ -s "$P/parts-mirror.txt" ] && echo ', kernel parts from the package mirror (fetch-parts-mirror.sh)')" >> "$R/etc/thinksmart-version"
+[ "$GENERIC" = 0 ] || echo "image: generic (no Wi-Fi profile, ssh key, password, host keys or machine-id: made at the first boot)" >> "$R/etc/thinksmart-version"
 [ "$Q6ASM" = 0 ] || echo "audio: q6asm and q6asm-dai rebuilt (driver/q6asm)" >> "$R/etc/thinksmart-version"
 [ "$CAMERA" = 0 ] || echo "camera: s5kc505a, fdt /$CAMERA_DTB and $CAMERA_CMA (extlinux.conf.nocamera: without them), libcamera $(in_chroot dpkg-query -W -f='${Version}' libcamera0.7) (trixie-backports), /dev/dma_heap for group video" >> "$R/etc/thinksmart-version"
 rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"
@@ -534,6 +597,7 @@ mkdir -p "$R/tmp" "$R/run"; chmod 1777 "$R/tmp"
 # --- image ---------------------------------------------------------------------------------------------------------
 step "image ($SYSTEM_SECTORS sectors)"
 NAME=thinksmart-debian-$TODAY.img
+[ "$GENERIC" = 0 ] || NAME=thinksmart-debian-generic-$TODAY.img
 IMG=$OUT/$NAME
 rm -f "$IMG"
 truncate -s $((SYSTEM_SECTORS * 512)) "$IMG"
@@ -567,8 +631,8 @@ bash "$REPO/image/verify.sh" "$IMG" "$SYSTEM_SECTORS"
 step "compressed copy"
 pigz -c -6 "$IMG" > "$IMG.gz.tmp"
 mv "$IMG.gz.tmp" "$IMG.gz"
-# contains the Wi-Fi PSK, the root password hash and the ssh host keys: root only
-chmod 0600 "$IMG" "$IMG.gz"
+# contains the Wi-Fi PSK, the root password hash and the ssh host keys: root only (a generic image has none of them)
+if [ "$GENERIC" = 1 ]; then chmod 0644 "$IMG" "$IMG.gz"; else chmod 0600 "$IMG" "$IMG.gz"; fi
 (cd "$OUT" && sha256sum "$NAME" "$NAME.gz" > "$NAME.sha256")
 echo "image:  $IMG ($(du -h --apparent-size "$IMG" | cut -f1), $(du -h "$IMG" | cut -f1) on disk)"
 echo "copy:   $IMG.gz ($(du -h "$IMG.gz" | cut -f1))"
