@@ -112,6 +112,11 @@ machine:
 ./image/fetch-parts.sh pmos@<device-ip>
 ```
 
+Without the bootstrap, `sudo ./image/fetch-parts-mirror.sh` makes the same files from the postmarketOS package
+mirror; the kernel, modules, firmware and UCM are the same files byte for byte, but the initramfs is a newer
+postmarketOS version that **has not booted on a device yet** ([kernel.md](kernel.md#without-a-device)). The tested
+way is the bootstrap.
+
 Build `snd-soc-tas5782m.ko` as described in [driver/tas5782m/README.md](../driver/tas5782m/README.md) and copy it to
 `image/parts/` (optional: `vcnl4000.ko` for the light sensor, [driver/vcnl4000/README.md](../driver/vcnl4000/README.md),
 `venus-core.ko` for the hardware video decoder, [driver/venus/README.md](../driver/venus/README.md), and, v0.5,

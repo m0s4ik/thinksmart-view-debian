@@ -78,6 +78,16 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
 - **`mesa-freedreno` 26.3.2-1**: Mesa 26.3.2 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
   with our GMEM patch, which Mesa's main branch still needs.
 - The front camera's device tree patch states its licence (BSD-3-Clause).
+- **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
+  from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
+  initramfs, which is a newer postmarketOS version (3.12): **not booted on a device yet**
+  ([docs/kernel.md](docs/kernel.md#without-a-device)).
+- **Generic image** (`GENERIC=1`): no Wi-Fi profile, ssh key, password, host keys or machine-id inside; host keys,
+  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It needs a first-boot setup service to
+  join a network, which is not written yet. **Not tested on a device**
+  ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a 3-day test artifact.
+- [Licences of a built image](docs/redistribution.md): what each component allows, and what an image that could be
+  redistributed would have to leave out. Built images are still not to be redistributed.
 
 ## What's new in v0.5
 
@@ -154,7 +164,8 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 |---|---|
 | [Installation guide](docs/install.md) | from a sealed device to Debian over ssh, step by step |
 | [Flashing over EDL](docs/flashing.md) | backup, lk2nd, repartitioning, writing the image, going back |
-| [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from |
+| [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
+| [Licences of a built image](docs/redistribution.md) | each component's licence, and what a redistributable image would leave out (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |
 | [Hardware](docs/hardware.md) | panel, audio, Wi-Fi, sensors, keys, camera |
 | [Known issues](docs/known-issues.md) | what does not work (yet) |
@@ -174,6 +185,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
 - [ ] The GMEM fix proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
+- [ ] Generic image (`GENERIC=1`, v0.6: built, not tested on a device) with a first-boot setup service for Wi-Fi
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
 - [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
 - [ ] Faster boot, the initramfs part (entropy wait, `check_keys`, sub-partition mapping)
@@ -222,6 +234,7 @@ Copyright (C) 2026 Andrea Mattera.
   its MIT license (rewritten in v0.6 to start fewer processes, same result).
 - **Built images** also contain third-party components under their own licenses: Debian packages, Mesa (MIT and
   others), the postmarketOS kernel, initramfs, firmware and UCM profiles. The firmware is proprietary and the image
-  holds your secrets (Wi-Fi password, ssh host keys): **do not redistribute built images**.
+  holds your secrets (Wi-Fi password, ssh host keys): **do not redistribute built images**. What each component
+  allows is in [docs/redistribution.md](docs/redistribution.md).
 
 This project is not affiliated with or endorsed by Lenovo. Lenovo and ThinkSmart are trademarks of their owner.
