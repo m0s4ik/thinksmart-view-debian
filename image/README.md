@@ -68,9 +68,9 @@ when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt
   work without options. Playback is converted to 16 bit (24-bit playback is silent on this card).
 - **Network**: one Wi-Fi profile from `config.env`; firewall open only to `LAN_TCP_PORTS` (default 22) and mDNS from
   your LAN, plus what applications add in `/etc/nftables.d/`; `<hostname>.local` through avahi.
-- **Wi-Fi setup** (v0.6, not tested on a device yet): without a saved Wi-Fi network at boot, or on demand
+- **Wi-Fi setup** (v0.6, its steps not tried on a device yet): without a saved Wi-Fi network at boot, or on demand
   (`systemctl start thinksmart-setup`), an open network `thinksmart-setup-xxxxxx` with a page on `http://10.42.0.1/`
-  where a phone enters the code shown on the screen and picks the real network
+  where a phone or a computer enters the code shown on the screen, then sets network, login and applications
   ([docs/wifi-setup.md](../docs/wifi-setup.md)). With a profile from `config.env` it only reads the keyfiles at boot.
 - **Access**: `ssh root@<device>` with your key; optional root password for a login on the screen with a USB keyboard.
 
@@ -218,9 +218,9 @@ way in** (a user with a password, or with SSH keys), which is why the setup page
 log in.
 
 **Getting it on the network**: `thinksmart-setup` ([docs/wifi-setup.md](../docs/wifi-setup.md)) opens a setup
-access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the network, a login
+access point when NetworkManager has no Wi-Fi profile, so that a phone or a computer can give it the network, a login
 (user name with password or SSH keys) and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
-no `/etc/hostname` unless one was configured. The setup is tested on a device that already had a network; a generic
+no `/etc/hostname` unless one was configured. The steps of the setup are covered by unit tests; a generic
 image itself has not been booted on a device.
 
 Shared partition UUIDs: every device written with the same generic image has the same `pmOS_boot`/`pmOS_root` UUIDs.
@@ -271,8 +271,8 @@ in a mount namespace with the image's rules and an empty `/run/udev` (it must ge
 (TAS5782M, ath10k, accelerometer, `q6asm-dai` with its dependencies); the q6asm modules: the kernel package's (a
 `skip` line) or both rebuilt, with their vermagic and alias; firmware; UCM; enabled and masked services, the boot report (`sh -n`,
 `Type=simple`); the Wi-Fi setup (its files, `thinksmart-setup-boot` enabled and the service itself without
-`[Install]`, `qrencode` and `dnsmasq-base`, the empty `setup` chain of `nftables.conf` and its jump, the Python syntax
-and an example screen with its QR code rendered through qemu, and whether the boot check starts it: only without a
+`[Install]`, `qrencode`, `iw` and `dnsmasq-base`, the empty `setup` chain of `nftables.conf` and its jump, the rules the
+service loads, the Python syntax and example screens with the QR code rendered through qemu, and whether the boot check starts it: only without a
 Wi-Fi profile); keys, Wi-Fi profile (without printing the PSK), `nft -c`; inside the image: Python with venv and the ALSA pcms `speaker` and `default`. GPU: the
 `mesa-freedreno` package, libglvnd's dispatchers and Mesa's vendor file, what the package provides, libgbm's backend
 path, no Debian Mesa or LLVM, `libEGL.so.1` loading Mesa through libglvnd (gbm and wayland platforms) and `ldd` of the
@@ -307,9 +307,10 @@ Three files, no reboot needed for the first, one reboot for the other two, and t
 - the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.3-1_arm64.deb` (from `build-mesa.sh` or
   the CI artifact), then restart the programs that draw;
 - the Wi-Fi setup (optional, [docs/wifi-setup.md](../docs/wifi-setup.md)): `apt install --no-install-recommends
-  qrencode dnsmasq-base`; copy `thinksmart-setup` and `thinksmart-setup-needed` to `/usr/local/sbin/` (755),
-  `index.html` to `/usr/local/share/thinksmart-setup/`, `etc/default/thinksmart-setup`,
-  `etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` and the two `thinksmart-setup*.service` units from
+  qrencode dnsmasq-base iw sudo`; copy `thinksmart-setup`, `thinksmart-setup-needed` and `thinksmart-app-install` to
+  `/usr/local/sbin/` (755), `index.html` to `/usr/local/share/thinksmart-setup/`, `etc/default/thinksmart-setup`,
+  `etc/thinksmart-setup/`, `etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` and the units
+  `thinksmart-setup.service`, `thinksmart-setup-boot.service` and `thinksmart-app-install.service` from
   `image/rootfs/`, then `systemctl daemon-reload && systemctl enable thinksmart-setup-boot`. The `setup` chain of
   `nftables.conf` is optional (the service adds it at run time when it is missing). Nothing starts while a Wi-Fi
   profile is saved;

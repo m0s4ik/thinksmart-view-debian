@@ -47,6 +47,19 @@ class Watch(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
+    def test_a_setup_cut_short_before_the_login_comes_back(self):
+        """thinksmart-setup-needed: a network is saved, but nobody can log in yet."""
+        mark = os.path.join(self.d, "unfinished")
+
+        def needed():
+            return subprocess.run(["sh", os.path.join(os.path.dirname(WATCH), "thinksmart-setup-needed")], text=True,
+                                  env=dict(os.environ, SETUP_UNFINISHED=mark), capture_output=True)
+        self.assertNotIn("did not get to a login", needed().stdout)
+        with open(mark, "w"):
+            pass
+        self.assertEqual((needed().returncode, needed().stdout),
+                         (0, "the last setup did not get to a login: starting the Wi-Fi setup\n"))
+
     def test_starts_after_ten_minutes_without_a_network(self):
         self.assertEqual(self.run_at(1000), "")
         self.assertEqual(self.run_at(1000 + 599), "")

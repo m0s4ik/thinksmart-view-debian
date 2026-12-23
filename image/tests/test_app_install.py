@@ -48,6 +48,7 @@ class Base(unittest.TestCase):
         self.apps_dir = os.path.join(d, "apps.d")
         os.mkdir(self.apps_dir)
         ai.WORK, ai.LOG_DIR, ai.STATUS = os.path.join(d, "work"), d, os.path.join(d, "run/status")
+        ai.INFO = os.path.join(d, "run/info.json")
 
     def write(self, app_id, app):
         path = os.path.join(self.apps_dir, app_id + ".json")
@@ -67,7 +68,7 @@ class AppsDir(Base):
         bad = {"no-run": dict(APP, run=[]), "abs-run": dict(APP, run=["/bin/sh", "-c", "x"]),
                "up-run": dict(APP, run=["./../x"]), "repo": dict(APP, repo="https://example.org/x"),
                "asset": dict(APP, asset="../x.tar.gz"), "http": dict(APP, url="http://example.org/"),
-               "noname": dict(APP, name=""), "broken": "{", "Upper": APP}
+               "noname": dict(APP, name=""), "icon": dict(APP, icon="../x.png"), "broken": "{", "Upper": APP}
         for k, v in bad.items():
             self.write(k, v)
         self.assertEqual([a["id"] for a in ai.load_apps(self.apps_dir)], ["example"])
@@ -96,6 +97,28 @@ class Release(Base):
         http["assets"][0]["browser_download_url"] = "http://example.org/x"
         with self.assertRaises(ai.Failed):
             ai.pick_release(app, http)
+
+    def test_info_for_the_page_is_kept_for_an_hour(self):
+        app = ai.load_app(self.write("example", APP))
+        broken = dict(app, id="broken", repo="someone/broken")
+        release = self.release(["example-1.0-arm64.tar.gz", "SHA256SUMS"])
+        release["assets"][0]["size"] = 1234
+        asked = []
+
+        def get(url, timeout=0):
+            asked.append(url)
+            if "broken" in url:
+                raise ai.Failed("HTTP 503")
+            return json.dumps(release).encode()
+        want = {"example": {"version": "v1.0", "size": 1234}}
+        self.assertEqual(ai.release_info([app, broken], get, lambda: 1000), want)       # the broken one is left out
+        self.assertEqual(ai.release_info([app], get, lambda: 1000 + ai.INFO_KEEP_S - 1), want)
+        self.assertEqual(len(asked), 2)                                                 # answered from the file
+        ai.release_info([app], get, lambda: 1000 + ai.INFO_KEEP_S)
+        self.assertEqual(len(asked), 3)
+        with open(ai.INFO, "w") as f:
+            f.write("junk")
+        self.assertEqual(ai.release_info([app], get, lambda: 1000), want)
 
     def test_sums(self):
         h = "a" * 64
@@ -130,14 +153,14 @@ class Install(Base):
         name = "example-1.0-arm64.tar.gz"
         good = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
         release = {"tag_name": "v1.0", "assets": [
-            {"name": name, "browser_download_url": "https://example.org/dl/" + name},
+            {"name": name, "browser_download_url": "https://example.org/dl/" + name, "size": len(data)},
             {"name": "SHA256SUMS", "browser_download_url": "https://example.org/dl/SHA256SUMS"}]}
         answers = {ai.API.format(repo="someone/example"): json.dumps(release).encode(),
                    "https://example.org/dl/" + name: data,
                    "https://example.org/dl/SHA256SUMS": good if sums is None else sums}
         left = [fail_first]
 
-        def get(url, dest=None, limit=0, timeout=0):
+        def get(url, dest=None, limit=0, timeout=0, progress=None):
             if left[0]:
                 left[0] -= 1
                 raise ai.Failed(f"{url}: temporary failure in name resolution")
@@ -145,6 +168,8 @@ class Install(Base):
                 return answers[url]
             with open(dest, "wb") as f:
                 f.write(answers[url])
+            progress(len(answers[url]) // 2)
+            progress(len(answers[url]))
             return len(answers[url])
         return get
 
@@ -156,11 +181,15 @@ class Install(Base):
         os.environ["MARK"] = mark
         self.addCleanup(os.environ.pop, "MARK")
         steps, waits = [], []
-        version = ai.install(self.app(), steps.append, get=self.world(fail_first=2), sleep=waits.append)
+        version = ai.install(self.app(), lambda *a: steps.append(a), get=self.world(fail_first=2), sleep=waits.append)
         self.assertEqual(version, "v1.0")
         with open(mark) as f:
             self.assertEqual(f.read(), "installed --yes\n")
-        self.assertEqual(len(steps), 3)
+        self.assertEqual([s for s, _ in steps], ["looking for the latest release"] + ["downloading v1.0"] * 3 +
+                         ["checking sha256", "installing v1.0, a few minutes"])
+        percents = [p for _, p in steps]
+        self.assertEqual(percents, sorted(percents))
+        self.assertLess(percents[1], percents[2])                     # the download moves the bar
         self.assertEqual(waits, [5, 10])
         self.assertFalse(os.path.exists(ai.WORK + "/example"))
 
@@ -185,16 +214,19 @@ class Install(Base):
         done = []
 
         def do(a, status):
-            status("Downloading")
+            status("downloading", 7)
             with open(ai.STATUS) as f:
                 done.append(json.load(f))
             if a["id"] == "bad":
                 raise ai.Failed("HTTP 503")
+            return "v1.0"
         failures = ai.install_all(["example", "bad", "unknown"], [app, dict(app, id="bad", name="Bad")], do)
-        self.assertEqual(done[0], {"done": False, "app": "Example", "step": "Downloading", "failures": []})
+        self.assertEqual(done[0], {"done": False, "app": "Example", "step": "downloading", "percent": 7, "failures": [],
+                                   "installed": []})
         self.assertEqual(failures, [("Bad", "HTTP 503"), ("unknown", "not an application of this image")])
         with open(ai.STATUS) as f:
-            self.assertEqual(json.load(f), {"done": True, "app": "", "step": "",
+            self.assertEqual(json.load(f), {"done": True, "app": "", "step": "", "percent": None,
+                                            "installed": [["Example", "v1.0"]],
                                             "failures": [["Bad", "HTTP 503"], ["unknown", "not an application of this image"]]})
 
     def test_usage(self):

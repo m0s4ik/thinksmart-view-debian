@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
-"""Tests of image/rootfs/usr/local/sbin/thinksmart-setup without Wi-Fi: validation, the code, the state machine with a
-fake system, the web server end to end on localhost, the screen (QR decoded with zbarimg when it is installed).
+"""Tests of image/rootfs/usr/local/sbin/thinksmart-setup without Wi-Fi: validation, the code, the wizard with a fake
+system, the commands given to iw, nmcli and nft, the web server end to end on localhost, the screen (QR decoded with zbarimg when it is installed).
 
     python3 -m unittest discover -s image/tests -v
 """
@@ -14,12 +14,14 @@ import json
 import os
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "image/rootfs/usr/local/sbin/thinksmart-setup")
@@ -34,7 +36,7 @@ ts.log = lambda msg: None      # quiet tests
 
 # MAC addresses built from parts (the private data check flags MAC-shaped literals)
 OLD_MAC = ":".join(["02", "11", "22", "33", "44", "55"])
-DEV_MAC = ":".join(["02", "00", "00", "a1", "b2", "c3"])
+DEV_MAC = ":".join(["00", "00", "5e", "a1", "b2", "c3"])
 
 ZONES = {"Europe/Berlin", "Europe/Rome", "America/New_York", "Etc/UTC"}
 
@@ -56,16 +58,32 @@ class Clock:
         self.t += s
 
 
+HOME = {"uuid": "u-home", "ssid": "Home", "address": "198.51.100.7"}
+SAVED = [{"uuid": "u1", "name": "wifi", "ssid": "Old", "mac": OLD_MAC}]
+ALFRED = {"id": "home-companion", "name": "home-companion", "description": "A butler", "url": "", "icon": "x.jpg",
+          "installed": False, "ticked": True}
+GOOD_LOGIN = {"username": "alex", "how": "password", "password": "correct horse"}
+
+
 class FakeSystem:
-    def __init__(self, profiles=(), join_results=(), ap_failures=0):
+    def __init__(self, profiles=(), join_results=(), ap_failures=0, current=None, no_way_in=False, apps=()):
         self.profiles = [dict(p) for p in profiles]
         self.join_results = list(join_results)
         self.ap_failures = ap_failures
+        self.current = current
+        self.no_way_in = no_way_in
+        self.apps_list = [dict(a) for a in apps]
         self.calls = []
-        self.ap = False
-        self.fw = False
+        self.ap = self.fw = False
         self.alive = True
-        self.no_way_in = False
+        self.unfinished = False
+        self.install_states = []
+        self.fail = {}                      # method name -> exceptions to raise, one per call
+        self.names = {"alex": [ssh_key(), ssh_key("ssh-rsa")], "empty": []}
+
+    def _trip(self, what):
+        if self.fail.get(what):
+            raise self.fail[what].pop(0)
 
     def wifi_device(self):
         return "wlan0"
@@ -76,45 +94,86 @@ class FakeSystem:
     def client_profiles(self):
         return list(self.profiles)
 
-    def scan(self, iface):
-        assert not self.ap, "scan while the radio is an access point"
-        self.calls.append("scan")
-        return [{"ssid": "Home", "signal": 80, "secure": True}]
+    def connection(self, iface):
+        return dict(self.current) if self.current else None
 
-    def ap_up(self, iface, ssid):
-        self.calls.append("ap_up")
+    def reconnect(self, con_uuid):
+        self.calls.append(("reconnect", con_uuid))
+
+    def scan(self, iface):
+        self.calls.append("scan")
+        self._trip("scan")
+        return [{"ssid": "Home", "signal": 80, "secure": True}, {"ssid": "Cafe", "signal": 40, "secure": False}]
+
+    def ap_up(self, iface, ssid, channel):
+        self.calls.append(("ap_up", channel))
+        assert self.fw, "access point before its firewall rules"
         if self.ap_failures:
             self.ap_failures -= 1
-            raise ts.SystemError_("The setup network did not start: boom")
+            raise ts.SystemError_("boom")
         self.ap = True
 
     def ap_down(self):
         self.calls.append("ap_down")
-        assert not self.fw, "firewall still open when the access point goes down"
         self.ap = False
 
-    def firewall(self, iface):
-        self.calls.append("fw_open" if iface else "fw_close")
-        assert not iface or self.ap, "firewall opened without the access point"
-        self.fw = bool(iface)
+    def firewall(self, on):
+        self.calls.append("fw_open" if on else "fw_close")
+        assert on or not self.ap, "firewall rules gone while the access point is up"
+        self.fw = on
+
+    def ap_alive(self):
+        return self.alive
 
     def join(self, iface, req, mac=""):
-        assert not self.ap and not self.fw
-        self.calls.append(("join", req["ssid"], mac))
+        assert self.ap and self.fw, "the access point must stay up while a network is tried"
+        self.calls.append(("join", req["ssid"], req["psk"], mac))
+        self._trip("join")
         ok, reason = self.join_results.pop(0)
+        if ok:
+            self.current = dict(HOME, ssid=req["ssid"])
+            self.profiles.append({"uuid": "u-new", "name": req["ssid"], "ssid": req["ssid"], "mac": ""})
         return ok, reason
 
-    def address(self, iface):
-        return "198.51.100.7"
+    def mark_unfinished(self, on):
+        self.unfinished = on
 
-    def restore(self, iface):
-        self.calls.append("restore")
+    def needs_login(self):
+        return self.no_way_in
+
+    def check_account(self, name):
+        if name == "daemon":
+            raise ts.Invalid("username", "User name: daemon is a system account, choose another.")
+
+    def add_account(self, name, password):
+        self.calls.append(("account", name, password))
+        self._trip("add_account")
+        self.no_way_in = False
 
     def add_ssh_key(self, key, user="root"):
-        self.calls.append(("ssh", key) if user == "root" else ("ssh", key, user))
+        self.calls.append(("ssh", key, user))
+
+    def wait_clock(self):
+        pass
+
+    def github_keys(self, name):
+        self.calls.append(("github", name))
+        self._trip("github")
+        if name not in self.names:
+            raise ts.SystemError_(f'there is no GitHub user "{name}".')
+        if not self.names[name]:
+            raise ts.SystemError_(f"{name} has no SSH keys on GitHub (github.com/settings/keys).")
+        return self.names[name]
+
+    def hostname(self):
+        return "thinksmart-a1b2c3"
+
+    def timezone(self):
+        return "Etc/UTC"
 
     def set_hostname(self, name):
         self.calls.append(("hostname", name))
+        self._trip("set_hostname")
 
     def set_timezone(self, tz):
         self.calls.append(("timezone", tz))
@@ -122,51 +181,58 @@ class FakeSystem:
     def timezones(self):
         return set(ZONES)
 
-    def ap_alive(self):
-        return self.alive
-
-    def needs_login(self):
-        return self.no_way_in
-
-    def add_account(self, name, password):
-        self.calls.append(("account", name, bool(password)))
-
-    def github_keys(self, name):
-        self.calls.append(("github", name))
-        if name == "nobody-here":
-            raise ts.SystemError_(f"GitHub has no user {name}.")
-        return [ssh_key()]
-
-    def forget(self, ssid):
-        self.calls.append(("forget", ssid))
-
-    apps_list = ()
-    install_fails = False
-    install_states = ()
-
     def apps(self):
         return [dict(a) for a in self.apps_list]
 
-    def install_apps(self, ids):
-        self.calls.append(("install", tuple(ids)))
-        if self.install_fails:
-            raise ts.SystemError_("The installation did not start: no such unit")
-        self._install = list(self.install_states)
+    def apps_info(self):
+        return {"home-companion": {"version": "v0.6.0", "size": 132000000}}
+
+    def install_app(self, app_id):
+        self.calls.append(("install", app_id))
+        self._trip("install")
 
     def install_status(self):
-        return self._install.pop(0) if len(self._install) > 1 else self._install[0]
+        base = {"running": False, "app": "", "step": "", "percent": None, "failure": "", "version": ""}
+        return dict(base, **(self.install_states.pop(0) if self.install_states else {"version": "v0.6.0"}))
 
 
-def make(profiles=(), join_results=(), ap_failures=0):
+class Later:
+    """Stands for the threads of the slow jobs: run() does what was started."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def __call__(self, fn, *args):
+        self.jobs.append((fn, args))
+
+    def run(self):
+        while self.jobs:
+            fn, args = self.jobs.pop(0)
+            fn(*args)
+
+
+def make(later=None, **kw):
     clock = Clock()
-    system = FakeSystem(profiles, join_results, ap_failures)
+    system = FakeSystem(**kw)
     states = []
-    ctl = ts.Controller(system, states.append, clock=clock, wall=lambda: 1_800_000_000 + clock.t,
-                        sleep=clock.sleep, fallback_s=900)
+    ctl = ts.Controller(system, states.append, clock=clock, wall=lambda: 1_800_000_000 + clock.t, sleep=clock.sleep,
+                        fallback_s=900, spawn=later or (lambda fn, *a: fn(*a)))
     return ctl, system, clock, states
 
 
-SAVED = [{"uuid": "u1", "name": "wifi", "ssid": "Old", "mac": OLD_MAC}]
+def opened(later=None, **kw):
+    """A setup whose page is open: (ctl, system, clock, states, do), do(action, **data) -> (ok, error)."""
+    ctl, system, clock, states = make(later, **kw)
+    ctl.start()
+    if later:
+        later.run()
+    token = ctl.check_code(ctl.code)[1]
+
+    def do(action, **data):
+        return ctl.act(action, token, data)
+    do.token = token
+    do.status = lambda: ctl.status(token)
+    return ctl, system, clock, states, do
 
 
 class Validation(unittest.TestCase):
@@ -220,14 +286,41 @@ class Validation(unittest.TestCase):
             with self.assertRaises(ts.Invalid):
                 ts.valid_timezone(bad, ZONES)
 
-    def test_request(self):
-        r = ts.validate_request({"ssid": "Home", "psk": "12345678", "hidden": True}, ZONES)
-        self.assertEqual(r, {"ssid": "Home", "psk": "12345678", "hidden": True, "ssh_key": "", "hostname": "",
-                             "timezone": "", "username": "", "password": "", "github": "", "apps": []})
-        self.assertFalse(ts.validate_request({"ssid": "Home", "hidden": "yes"}, ZONES)["hidden"])
-        for bad in ([], {"ssid": 5}, {"ssid": "Home", "psk": ["x"]}):
+    def test_wifi_form(self):
+        self.assertEqual(ts.validate_wifi({"ssid": "Home", "psk": "12345678", "hidden": True}),
+                         {"ssid": "Home", "psk": "12345678", "hidden": True})
+        self.assertFalse(ts.validate_wifi({"ssid": "Home", "hidden": "yes"})["hidden"])
+        for bad in ({}, {"ssid": 5}, {"ssid": "Home", "psk": ["x"]}, {"ssid": "Home", "psk": "short"}):
             with self.assertRaises(ts.Invalid):
-                ts.validate_request(bad, ZONES)
+                ts.validate_wifi(bad)
+
+    def test_login_form(self):
+        r = ts.validate_login({"username": " Alex ", "how": "password", "password": "12345678", "github": "octocat"})
+        self.assertEqual(r, {"username": "alex", "how": "password", "password": "12345678", "github": "", "ssh_key": ""})
+        r = ts.validate_login({"username": "alex", "how": "github", "github": "@octocat", "password": "12345678"})
+        self.assertEqual((r["github"], r["password"]), ("octocat", ""))              # only what `how` names counts
+        self.assertEqual(ts.validate_login({"username": "alex", "how": "key", "ssh_key": ssh_key()})["ssh_key"], ssh_key())
+        for data, field in (({}, "username"), ({"username": "root", "how": "password", "password": "12345678"}, "username"),
+                            ({"username": "Alex Rossi", "how": "password", "password": "12345678"}, "username"),
+                            ({"username": "alex"}, "how"), ({"username": "alex", "how": "password"}, "password"),
+                            ({"username": "alex", "how": "password", "password": "short"}, "password"),
+                            ({"username": "alex", "how": "github", "github": "a b"}, "github"),
+                            ({"username": "alex", "how": "github", "github": "../x"}, "github"),
+                            ({"username": "alex", "how": "github"}, "github"),
+                            ({"username": "alex", "how": "key", "ssh_key": "ssh-rsa junk"}, "ssh_key"),
+                            ({"username": "alex", "how": "key"}, "ssh_key")):
+            with self.subTest(data):
+                with self.assertRaises(ts.Invalid) as e:
+                    ts.validate_login(data)
+                self.assertEqual(e.exception.field, field)
+        self.assertEqual(ts.parse_keys("junk\n" + ssh_key() + "\n\nssh-rsa notbase64!\n"), [ssh_key()])
+
+    def test_finish_form(self):
+        self.assertEqual(ts.validate_finish({"apps": ["b"], "hostname": "Kitchen", "timezone": "Europe/Rome"}, ZONES,
+                                            ["a", "b"]), {"apps": ["b"], "hostname": "kitchen", "timezone": "Europe/Rome"})
+        for bad in ({"apps": ["c"]}, {"apps": "a"}, {"apps": [1]}, {"hostname": "a_b"}, {"timezone": "Mars/Base"}):
+            with self.assertRaises(ts.Invalid):
+                ts.validate_finish(bad, ZONES, ["a", "b"])
 
 
 class Formats(unittest.TestCase):
@@ -255,8 +348,8 @@ class Formats(unittest.TestCase):
         self.assertIn("ssid=Cafe\n", open_text)
         self.assertNotIn("wifi-security", open_text)
         self.assertNotIn("hidden", open_text)
-        ap = ts.ap_keyfile("thinksmart-setup-a1b2c3", "u", "wlan0")
-        for line in ("mode=ap", "method=shared", "address1=10.42.0.1/24", "autoconnect=false"):
+        ap = ts.ap_keyfile("thinksmart-setup-a1b2c3", "u", channel=1)
+        for line in ("interface-name=ap0", "mode=ap", "band=bg", "channel=1", "method=shared", "address1=10.42.0.1/24", "autoconnect=false"):
             self.assertIn(line + "\n", ap)
 
     def test_names_that_would_read_back_wrong(self):
@@ -282,6 +375,58 @@ class Formats(unittest.TestCase):
         self.assertEqual(ts.refine_reason(found, "Home", seen=True, has_password=False), found)   # open network
         other = "Joined Home but got no address from it (DHCP)."
         self.assertEqual(ts.refine_reason(other, "Home", seen=True, has_password=True), other)
+
+    def test_mac_of_the_access_point(self):
+        """Never the client's own (the kernel refuses it), always locally administered."""
+        def mac(first):
+            return ":".join([first, "00", "5e", "a1", "b2", "c3"])
+        self.assertEqual(ts.ap_mac(mac("00")), mac("02"))
+        self.assertEqual(ts.ap_mac(mac("A4").upper()), mac("a6"))
+        self.assertEqual(ts.ap_mac(mac("02")), mac("06"))                    # a client with a made-up address
+        self.assertEqual(ts.ap_mac(mac("00"), [mac("02").upper(), ""]), mac("06"))    # a saved profile will use it
+        for bad in ("", "00", "zz:" + mac("00")[3:]):
+            with self.assertRaises(ts.SystemError_):
+                ts.ap_mac(bad)
+
+    def test_characters_of_the_console_font(self):
+        self.assertEqual(ts.in_font(ts.CHECK, {0x2713: 1, 0x221a: 2}), ts.CHECK)
+        self.assertEqual(ts.in_font(ts.CHECK, {0x221a: 2}), "\u221a")         # the kernel's built-in font
+        self.assertEqual(ts.in_font(ts.CHECK, {}), "x")
+        self.assertEqual(ts.in_font("\u00e9", {}), "?")
+        self.assertEqual("".join(map(ts.one_cell, "a\u00e9\u4e2d\U0001f3e0\x1b\u0301")), "a\u00e9????")
+        scr = ts.Screen(4, 1)
+        scr.text(0, 0, ts.CHECK)
+        self.assertIn("x", scr.ansi())
+        self.assertIn(ts.CHECK, scr.ansi({0x2713: 1}))
+
+    def test_only_the_changed_part_is_drawn(self):
+        """What Framebuffer.draw writes in parts is the same picture as drawing it whole, for both ways to turn."""
+        glyphs = [[(g * 7 + r * 3) % 16 for r in range(4)] for g in range(256)]
+        for rotate in (1, 3):
+            with tempfile.TemporaryFile() as whole, tempfile.TemporaryFile() as parts:
+                def fb(f):
+                    d = ts.Framebuffer.__new__(ts.Framebuffer)
+                    d.fd, d.rotate, d.cells, d.unimap, d.font = f.fileno(), rotate, None, {}, (4, 4, glyphs)
+                    d.width, d.height, d.pw, d.ph, d.stride = 40, 24, 24, 40, 24 * 4 + 8      # a panel with padding
+                    os.ftruncate(d.fd, d.stride * d.ph)
+                    return d
+                a, b = fb(whole), fb(parts)
+                one, two = ts.Screen(10, 6), ts.Screen(10, 6)
+                one.text(1, 1, "[|] ab")
+                two.text(1, 1, "[/] ab")
+                two.text(3, 4, "xy", bg=ts.WHITE)
+                b.draw(one)
+                written = []
+                real = os.pwrite
+                ts.os.pwrite = lambda fd, data, at: (written.append(len(data)), real(fd, data, at))[1]
+                try:
+                    b.draw(two)
+                    b.draw(two)                                             # nothing changed: nothing written
+                finally:
+                    ts.os.pwrite = real
+                self.assertLess(sum(written), 40 * 24 * 4 / 3)
+                a.draw(two)
+                self.assertEqual(os.pread(a.fd, 1 << 16, 0), os.pread(b.fd, 1 << 16, 0), rotate)
 
     def test_pixels_turned_for_the_stand(self):
         """Framebuffer drawing: cells -> pixels with a font, then the panel's own row order."""
@@ -367,240 +512,652 @@ class Code(unittest.TestCase):
     def test_codes_are_random(self):
         self.assertGreater(len({ts.Controller._new_code() for _ in range(50)}), 40)
 
-    def test_submit_needs_session(self):
-        self.assertEqual(self.ctl.submit("nope", {"ssid": "Home", "psk": "12345678"}),
-                         (False, "Enter the code from the screen first."))
+    def test_actions_need_a_session(self):
+        for name in ts.Controller.ACTIONS:
+            self.assertEqual(self.ctl.act(name, "nope", {}), (False, ts.Controller.NO_SESSION))
+        self.assertEqual(self.ctl.timezones("nope"), [])
         _, token = self.ctl.check_code(self.ctl.code)
-        ok, msg = self.ctl.submit(token, {"ssid": "Home", "psk": "short"})
-        self.assertFalse(ok)
-        self.assertIn("Password", msg)
-        self.assertTrue(self.ctl.submit(token, {"ssid": "Home", "psk": "12345678"})[0])
-        self.assertEqual(self.ctl.submit(token, {"ssid": "Home", "psk": "12345678"}), (False, "Busy, wait a moment."))
+        for name in ("status", "start", "_do_scan", ""):
+            self.assertEqual(self.ctl.act(name, token, {}), (False, "Bad request."))
+        self.assertEqual(self.ctl.act("scan", token, []), (False, "Bad request."))
 
 
-class StateMachine(unittest.TestCase):
-    def submit(self, ctl, **form):
-        _, token = ctl.check_code(ctl.code)
-        ok, msg = ctl.submit(token, dict({"ssid": "Home", "psk": "12345678"}, **form))
-        self.assertTrue(ok, msg)
-
-    def test_no_profile_ap_then_connected(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        ctl.start()
-        self.assertEqual(ctl.phase, "waiting")
-        self.assertEqual(system.calls[:3], ["scan", "ap_up", "fw_open"])
-        st = states[-1]
-        self.assertEqual(st["ssid"], "thinksmart-setup-a1b2c3")
-        self.assertEqual(st["address"], "10.42.0.1")
-        self.assertEqual(st["wifi_qr"], "WIFI:T:nopass;S:thinksmart-setup-a1b2c3;;")
-        self.assertIsNone(st["fallback_at"])                         # nothing to go back to: stays up
-        clock.t += 3600
+class Wizard(unittest.TestCase):
+    def test_all_steps_in_order(self):
+        ctl, system, clock, states, do = opened(join_results=[(True, "")], no_way_in=True, apps=[ALFRED])
+        self.assertEqual(system.calls[:3], ["fw_open", ("ap_up", 6), "scan"])
+        self.assertEqual(states[0]["state"], "starting")
+        first = next(s for s in states if s["state"] == "waiting")
+        self.assertEqual((first["step"], first["ssid"], first["url"], first["wifi_qr"], first["closes_at"]),
+                         ("code", "thinksmart-setup-a1b2c3", "http://10.42.0.1/",
+                          "WIFI:T:nopass;S:thinksmart-setup-a1b2c3;;", None))
+        s = do.status()
+        self.assertEqual((s["step"], s["wifi"]["networks"][0]["ssid"], s["login"]["required"]), ("wifi", "Home", True))
+        # no step before its turn
+        for action, data in (("login", GOOD_LOGIN), ("finish", {}), ("retry", {}), ("skip", {}), ("github", {"name": "alex"})):
+            self.assertFalse(do(action, **data)[0], action)
+        self.assertEqual(do("wifi", ssid="Home", psk="12345678"), (True, ""))
+        s = do.status()
+        self.assertEqual((s["step"], s["wifi"]["state"], s["wifi"]["ssid"]), ("login", "ok", "Home"))
+        self.assertTrue(system.unfinished)                          # saved, but nobody can log in: a reboot comes back here
+        self.assertFalse(do("finish", apps=[])[0])
+        self.assertEqual(do("login", **GOOD_LOGIN), (True, ""))
+        self.assertNotIn(("account", "alex", "correct horse"), system.calls)          # nothing is applied before the end
+        s = do.status()
+        self.assertEqual((s["step"], s["apps"][0]["version"], s["apps"][0]["size"], s["apps"][0]["icon"]),
+                         ("apps", "v0.6.0", 132000000, True))
+        self.assertEqual((s["hostname"], s["timezone"]), ("thinksmart-a1b2c3", "Etc/UTC"))
+        system.install_states = [{"running": True}, {"running": True, "app": "home-companion", "step": "downloading v0.6.0",
+                                                     "percent": 38}, {"version": "v0.6.0"}]
+        system.calls.clear()
+        self.assertEqual(do("finish", apps=["home-companion"], hostname="Kitchen", timezone="Europe/Rome"), (True, ""))
+        self.assertEqual(system.calls, [("account", "alex", "correct horse"), ("hostname", "kitchen"),
+                                        ("timezone", "Europe/Rome"), ("install", "home-companion")])
+        self.assertFalse(system.unfinished)
+        s = do.status()
+        self.assertEqual((s["state"], s["step"], s["hostname"], s["address"]), ("ready", "finish", "kitchen", "198.51.100.7"))
+        self.assertEqual([(i["label"], i["state"], i["text"]) for i in s["checklist"]],
+                         [("wifi", "done", "Home"), ("login", "done", "alex, password"), ("name", "done", "kitchen"),
+                          ("time zone", "done", "Europe/Rome"), ("apps", "done", "home-companion 0.6.0")])
+        shown = [(i["text"], i["detail"], i["percent"]) for st in states for i in st["checklist"] if i["state"] == "active"]
+        for want in (("trying Home", "", None), ("creating alex", "", None), ("home-companion", "starting", None),
+                     ("home-companion", "downloading v0.6.0", 38)):
+            self.assertIn(want, shown)
+        # the setup network stays for a minute, then everything goes
+        clock.t += ts.READY_SHOW_S - 1
         self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "waiting")
-        self.submit(ctl, ssh_key=ssh_key(), hostname="Kitchen", timezone="Europe/Rome")
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "connected")
-        self.assertEqual(system.calls[3:], [("ssh", ssh_key()), ("hostname", "kitchen"),
-                                            ("timezone", "Europe/Rome"), "fw_close", "ap_down",
-                                            ("join", "Home", "")])
-        self.assertEqual(states[-1]["state"], "connected")
-        self.assertEqual(states[-1]["network_address"], "198.51.100.7")
-        self.assertEqual(states[-1]["code"], "")                      # no code once the access point is gone
-        self.assertIn("connecting", [s["state"] for s in states])
-        self.assertTrue(ctl.step())
-        clock.t += ts.CONNECTED_SHOW_S
+        clock.t += 1
         self.assertFalse(ctl.step())
         ctl.leave()
-        self.assertNotIn("restore", system.calls)
+        self.assertEqual(system.calls[-2:], ["ap_down", "fw_close"])
+        self.assertFalse(system.ap or system.fw)
+        self.assertNotIn("reconnect", [c[0] for c in system.calls])
 
-    def test_connect_fails_then_ap_again_with_reason(self):
-        ctl, system, clock, states = make(profiles=SAVED, join_results=[(False, "Could not join Home: wrong password"),
-                                                                        (True, "")])
-        ctl.start()
-        clock.t += 600
-        self.submit(ctl)
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "waiting")
-        self.assertEqual(ctl.error, "Could not join Home: wrong password")
-        self.assertEqual(states[-1]["error"], "Could not join Home: wrong password")
-        self.assertEqual(system.calls[3:], ["fw_close", "ap_down", ("join", "Home", OLD_MAC), "scan",
-                                            "ap_up", "fw_open"])
+    def test_wrong_password_keeps_the_page_and_the_step(self):
+        ctl, system, clock, states, do = opened(
+            join_results=[(False, "Network Home was not found. Check the name."), (True, "")], profiles=SAVED,
+            current={"uuid": "u1", "ssid": "Old", "address": "203.0.113.5"})
+        do("wifi", ssid="Home", psk="wrong-one")
+        s = do.status()
+        self.assertEqual((s["state"], s["step"], s["wifi"]["state"], s["wifi"]["ssid"]), ("active", "wifi", "error", "Home"))
+        self.assertIn("this password is wrong", s["wifi"]["error"])
+        self.assertEqual(s["wifi"]["current"], "Old")
         self.assertTrue(system.ap and system.fw)
-        # the time limit starts again; the session stays valid with the same code
-        self.assertEqual(ctl.deadline, clock.t + 900)
-        token = next(iter(ctl.sessions))
-        self.assertEqual(ctl.status(token)["error"], "Could not join Home: wrong password")
-        self.assertTrue(ctl.submit(token, {"ssid": "Home", "psk": "87654321"})[0])
-        ctl.step()
-        self.assertEqual(ctl.phase, "connected")
-        self.assertEqual(ctl.error, "")
+        self.assertEqual(system.calls[-2:], [("join", "Home", "wrong-one", OLD_MAC), ("reconnect", "u1")])
+        self.assertEqual([c for c in system.calls if c[0] == "ap_up" or c == "ap_down"], [("ap_up", 6)])
+        line = states[-1]["checklist"][1]
+        self.assertEqual((line["label"], line["state"], line["error"]), ("wifi", "error", s["wifi"]["error"]))
+        do("wifi", ssid="Home", psk="right-one")
+        self.assertEqual(do.status()["step"], "login")
+        self.assertFalse(system.unfinished)                         # somebody can log in: nothing to come back for
 
-    def test_saved_network_fallback_after_15_minutes(self):
-        ctl, system, clock, states = make(profiles=SAVED)
+    def test_while_a_network_is_tried(self):
+        later = Later()
+        ctl, system, clock, states, do = opened(later, join_results=[(True, "")], profiles=SAVED)
+        do("wifi", ssid="Home", psk="12345678")
+        s = do.status()
+        self.assertEqual((s["step"], s["wifi"]["state"]), ("wifi", "trying"))
+        self.assertFalse(do("wifi", ssid="Cafe")[0])
+        self.assertFalse(do("scan")[0])
+        self.assertIsNone(ctl.deadline)                             # never closed in the middle of it
+        ticks = []
+        ctl.show = lambda st, matrix, tick: ticks.append(tick)
+        ctl.step()
+        ctl.step()
+        self.assertEqual(ticks, [1, 2])                             # the mark turns on the screen
+        later.run()
+        self.assertEqual(do.status()["step"], "login")
+        ctl.step()
+        self.assertEqual(ticks[-1], 2)                              # nothing is going on: nothing is drawn again
+
+    def test_unexpected_error_while_joining(self):
+        ctl, system, clock, states, do = opened(join_results=[(True, "")])
+        system.fail["join"] = [RuntimeError("boom")]
+        do("wifi", ssid="Home", psk="12345678")
+        s = do.status()
+        self.assertEqual((s["step"], s["wifi"]["state"]), ("wifi", "error"))
+        self.assertIn("boom", s["wifi"]["error"])
+        self.assertTrue(do("wifi", ssid="Home", psk="12345678")[0])
+
+    def test_wifi_form_is_checked_first(self):
+        ctl, system, clock, states, do = opened(join_results=[(True, "")])
+        for data, word in (({"ssid": "Home", "psk": "short"}, "8 to 63"), ({"ssid": "Home", "psk": ""}, "Enter the password"),
+                           ({"ssid": ""}, "Network name")):
+            ok, msg = do("wifi", **data)
+            self.assertFalse(ok)
+            self.assertIn(word, msg)
+        self.assertEqual(do.status()["wifi"]["state"], "idle")
+        self.assertTrue(do("wifi", ssid="Cafe", psk="")[0])           # an open network
+        self.assertEqual(do.status()["step"], "login")
+
+    def test_already_connected_keep_or_change(self):
+        for keep in (True, False):
+            ctl, system, clock, states, do = opened(profiles=SAVED, current=HOME, join_results=[(True, "")])
+            self.assertEqual(do.status()["wifi"]["current"], "Home")
+            self.assertIn("connected to Home", states[-1]["checklist"][1]["text"])
+            if keep:
+                self.assertEqual(do("keep"), (True, ""))
+                self.assertFalse([c for c in system.calls if c[0] == "join"])
+            else:
+                self.assertEqual(do("wifi", ssid="Cafe", psk=""), (True, ""))
+            s = do.status()
+            self.assertEqual((s["step"], s["wifi"]["ssid"]), ("login", "Home" if keep else "Cafe"))
+        ctl, system, clock, states, do = opened()
+        self.assertFalse(do("keep")[0])                               # nothing to keep
+
+    def test_search_again(self):
+        later = Later()
+        ctl, system, clock, states, do = opened(later)
+        self.assertTrue(do("scan")[0])
+        self.assertTrue(do("scan")[0])                                # one at a time
+        self.assertEqual(len(later.jobs), 1)
+        self.assertEqual((do.status()["wifi"]["scanning"], do.status()["wifi"]["networks"]), (True, []))
+        system.fail["scan"] = [OSError("no")]
+        later.run()
+        self.assertEqual((do.status()["wifi"]["scanning"], do.status()["wifi"]["networks"]), (False, []))
+        do("scan")
+        later.run()
+        self.assertEqual(len(do.status()["wifi"]["networks"]), 2)
+
+    def at_login(self, later=None, **kw):
+        out = opened(later, profiles=SAVED, current=HOME, **kw)
+        out[4]("keep")
+        if later:
+            later.run()
+        return out
+
+    def test_github_names_are_checked_live(self):
+        ctl, system, clock, states, do = self.at_login()
+        do("github", name="nobody")
+        g = do.status()["github"]
+        self.assertEqual((g["state"], g["error"], g["retry"]), ("error", 'there is no GitHub user "nobody".', False))
+        self.assertEqual(do("login", username="alex", how="github", github="nobody"), (False, "Wait for the GitHub check."))
+        do("github", name="empty")
+        self.assertIn("no SSH keys", do.status()["github"]["error"])
+        system.fail["github"] = [ts.TryAgain("the device's clock is not set yet")]
+        do("github", name="alex")
+        g = do.status()["github"]
+        self.assertEqual((g["state"], g["retry"]), ("error", True))
+        self.assertNotIn("no GitHub user", g["error"])
+        do("github", name="@Alex".replace("A", "a"))
+        g = do.status()["github"]
+        self.assertEqual((g["name"], g["state"], g["keys"]), ("alex", "ok", 2))
+        n = len(system.calls)
+        do("github", name="alex")                                     # known: GitHub is not asked again
+        self.assertEqual(len(system.calls), n)
+        self.assertEqual(do("login", username="alex", how="github", github="alex"), (True, ""))
+        do("finish")
+        self.assertIn(("ssh", ssh_key("ssh-rsa"), "alex"), system.calls)
+        self.assertIn(("account", "alex", ""), system.calls)
+        self.assertEqual(do.status()["checklist"][1]["text"], "alex, 2 keys")
+
+    def test_github_only_the_last_name_counts(self):
+        later = Later()
+        ctl, system, clock, states, do = self.at_login(later)
+        for name in ("al", "ale", "alex"):
+            do("github", name=name)
+        self.assertEqual(len(later.jobs), 1)
+        self.assertEqual(do.status()["github"]["state"], "checking")
+        real = system.github_keys
+
+        def slow(name):                                             # the person goes on typing during the question
+            system.github_keys = real
+            do("github", name="empty")
+            return real(name)
+        system.github_keys = slow
+        later.run()
+        self.assertEqual([c for c in system.calls if c[0] == "github"], [("github", "alex"), ("github", "empty")])
+        self.assertEqual((do.status()["github"]["name"], do.status()["github"]["state"]), ("empty", "error"))
+
+    def test_github_checks_are_limited(self):
+        ctl, system, clock, states, do = self.at_login()
+        for i in range(ts.GITHUB_CHECKS[0]):
+            self.assertTrue(do("github", name=f"user{i}")[0])
+        self.assertIn("Too many", do("github", name="one-more")[1])
+        for bad in ("a/b", "a b", "../x", "x" * 40, "a%2fb", ""):
+            self.assertFalse(do("github", name=bad)[0], bad)
+        clock.t += ts.GITHUB_CHECKS[1]
+        self.assertTrue(do("github", name="one-more")[0])
+        self.assertEqual(len([c for c in system.calls if c[0] == "github"]), ts.GITHUB_CHECKS[0] + 1)
+
+    def test_login_is_mandatory_only_when_nobody_can_enter(self):
+        ctl, system, clock, states, do = self.at_login()
+        self.assertFalse(do.status()["login"]["required"])
+        self.assertTrue(do("login", skip=True)[0])
+        do("finish")
+        self.assertEqual([i["text"] for i in do.status()["checklist"]], ["Home", "as before"])
+        self.assertFalse([c for c in system.calls if c[0] in ("account", "ssh", "hostname", "timezone", "install")])
+        ctl, system, clock, states, do = self.at_login(no_way_in=True)
+        ok, msg = do("login", skip=True)
+        self.assertFalse(ok)
+        self.assertIn("a user is needed", msg)
+        self.assertIn("system account", do("login", username="daemon", how="password", password="12345678")[1])
+        self.assertEqual(do.status()["step"], "login")
+
+    def test_pasted_key(self):
+        ctl, system, clock, states, do = self.at_login()
+        self.assertTrue(do("login", username="alex", how="key", ssh_key=ssh_key())[0])
+        do("finish", hostname="thinksmart-a1b2c3", timezone="Etc/UTC")      # as they are: nothing to do
+        self.assertEqual([c[0] for c in system.calls if c[0] in ("account", "ssh", "hostname", "timezone")], ["account", "ssh"])
+        self.assertEqual(do.status()["checklist"][1]["text"], "alex, 1 key")
+
+    def test_back(self):
+        ctl, system, clock, states, do = self.at_login()
+        do("login", **GOOD_LOGIN)
+        do("back")
+        s = do.status()
+        self.assertEqual((s["step"], s["login"]["username"], s["login"]["how"]), ("login", "alex", "password"))
+        do("back")
+        self.assertEqual(do.status()["step"], "wifi")
+        self.assertFalse(do("back")[0])
+        do("keep")
+        self.assertEqual(do.status()["step"], "login")
+
+    def test_a_failed_part_is_said_and_retried_alone(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        do("login", **GOOD_LOGIN)
+        system.fail["set_hostname"] = [ts.SystemError_("Host name: failed")]
+        system.install_states = [{"failure": "HTTP 503"}, {"version": "v0.6.0"}]
+        do("finish", hostname="kitchen", apps=["home-companion"])
+        s = do.status()
+        self.assertEqual((s["state"], s["skippable"]), ("failed", True))
+        self.assertEqual([(i["label"], i["state"], i["error"]) for i in s["checklist"][1:]],
+                         [("login", "done", ""), ("name", "error", "Host name: failed"), ("apps", "pending", "")])
+        self.assertEqual(states[-1]["state"], "failed")
+        self.assertIsNotNone(states[-1]["closes_at"])
+        self.assertTrue(do("retry")[0])
+        s = do.status()
+        self.assertEqual([(i["label"], i["state"], i["error"]) for i in s["checklist"][2:]],
+                         [("name", "done", ""), ("apps", "error", "HTTP 503")])
+        self.assertTrue(do("retry")[0])
+        self.assertEqual(do.status()["state"], "ready")
+        self.assertEqual([c[0] for c in system.calls if c[0] in ("account", "hostname", "install")],
+                         ["account", "hostname", "hostname", "install", "install"])
+        self.assertFalse(do("retry")[0])
+
+    def test_an_application_can_be_left_out_and_it_shows(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        do("login", skip=True)
+        system.fail["install"] = [ts.SystemError_("the installation did not start: no such unit")]
+        do("finish", apps=["home-companion"])
+        self.assertIn("did not start", do.status()["checklist"][-1]["error"])
+        self.assertTrue(do("skip")[0])
+        s = do.status()
+        self.assertEqual((s["state"], s["checklist"][-1]["state"], s["checklist"][-1]["text"]),
+                         ("ready", "skipped", "home-companion: not done"))
+
+    def test_an_installer_that_never_starts(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        do("login", skip=True)
+        system.install_states = [{"running": True}] * 500
+        do("finish", apps=["home-companion"])
+        self.assertIn("did not start", do.status()["checklist"][-1]["error"])
+
+    def test_a_failed_login_can_be_changed_but_not_left_out(self):
+        ctl, system, clock, states, do = self.at_login(no_way_in=True)
+        do("login", **GOOD_LOGIN)
+        system.fail["add_account"] = [ts.SystemError_("User: useradd failed")]
+        do("finish")
+        s = do.status()
+        self.assertEqual((s["state"], s["skippable"], s["checklist"][-1]["error"]), ("failed", False, "User: useradd failed"))
+        self.assertFalse(do("skip")[0])
+        self.assertIsNone(ctl.deadline)                               # closing now would leave it closed for good
+        self.assertTrue(do("back")[0])
+        self.assertEqual((do.status()["state"], do.status()["step"]), ("active", "login"))
+        do("login", username="sam", how="password", password="12345678")
+        do("finish")
+        self.assertEqual(do.status()["state"], "ready")
+        self.assertIn(("account", "sam", "12345678"), system.calls)
+
+    def test_only_listed_and_not_installed_applications(self):
+        for apps, asked in (([ALFRED], ["something-else"]), ([dict(ALFRED, installed=True)], ["home-companion"])):
+            ctl, system, clock, states, do = self.at_login(apps=apps)
+            do("login", skip=True)
+            self.assertEqual(do("finish", apps=asked), (False, "Bad request."))
+            self.assertEqual(do.status()["step"], "apps")
+            self.assertIn("Host name", do("finish", hostname="a_b")[1])
+
+    def test_a_page_opened_again_goes_on_where_it_was(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        do("login", **GOOD_LOGIN)
+        self.assertEqual(ctl.status("another browser"), {"state": "active", "authenticated": False,
+                                                         "ssid": "thinksmart-setup-a1b2c3"})
+        ok, other = ctl.check_code(ctl.code)                          # the code is still on the screen
+        self.assertTrue(ok)
+        self.assertIn(ctl.code, ts.render(states[-1], 160, 50).plain())
+        s = ctl.status(other)
+        self.assertEqual(s, do.status())
+        self.assertEqual((s["step"], s["wifi"]["ssid"], s["login"]["username"]), ("apps", "Home", "alex"))
+
+    def test_nothing_secret_leaves_the_program(self):
+        lines = []
+        old, ts.log = ts.log, lines.append
+        try:
+            ctl, system, clock, states, do = opened(join_results=[(True, "")], no_way_in=True)
+            do("wifi", ssid="Home", psk="wifi-secret")
+            do("login", username="alex", how="key", ssh_key=ssh_key())
+            do("back")
+            do("login", username="alex", how="password", password="login-secret")
+            seen = [do.status()]
+            do("finish")
+            text = json.dumps(states + seen + [do.status()]) + "\n".join(lines)
+        finally:
+            ts.log = old
+        self.assertIn("'Home'", text)
+        for secret in ("wifi-secret", "login-secret", ssh_key().split()[1], do.token):
+            self.assertNotIn(secret, text)
+        self.assertNotIn(ctl.code, "\n".join(lines))
+
+    def test_state_file_fields(self):
+        ctl, system, clock, states, do = opened()
+        self.assertEqual(set(states[-1]), {"version", "state", "step", "ssid", "address", "url", "wifi_qr", "code", "error",
+                                           "checklist", "network", "network_address", "hostname", "username", "closes_at",
+                                           "updated"})
+        self.assertEqual((states[0]["state"], states[0]["code"], states[0]["version"]), ("starting", "", 2))
+
+
+class Service(unittest.TestCase):
+    """The access point, the time limit, the end."""
+
+    def test_time_limit_with_a_saved_network(self):
+        ctl, system, clock, states = make(profiles=SAVED, current=HOME)
         ctl.start()
-        self.assertEqual(states[-1]["fallback_at"], int(1_800_000_000 + clock.t + 900))
+        self.assertEqual(states[-1]["closes_at"], int(1_800_000_000 + clock.t + 900))
+        clock.t += 800
+        _, token = ctl.check_code(ctl.code)                           # whatever is done starts it again
+        clock.t += 800
+        self.assertTrue(ctl.act("keep", token, {})[0])
         clock.t += 899
         self.assertTrue(ctl.step())
         clock.t += 1
         self.assertFalse(ctl.step())
-        self.assertEqual(system.calls[-3:], ["fw_close", "ap_down", "restore"])
-        self.assertFalse(system.ap or system.fw)
-
-    def test_right_code_extends_the_time_limit(self):
-        ctl, system, clock, states = make(profiles=SAVED)
-        ctl.start()
-        clock.t += 800
-        ctl.check_code(ctl.code)
-        clock.t += 800
-        self.assertTrue(ctl.step())
-        clock.t += 100
-        self.assertFalse(ctl.step())
-
-    def test_stop_on_demand_restores(self):
-        ctl, system, clock, states = make(profiles=SAVED)
-        ctl.start()
         ctl.leave()
-        self.assertEqual(system.calls[-3:], ["fw_close", "ap_down", "restore"])
-        self.assertFalse(ctl.step())
+        self.assertEqual(system.calls[-2:], ["ap_down", "fw_close"])
+        self.assertFalse([c for c in system.calls if c[0] == "reconnect"])       # it never left its network
 
-    def test_ap_fails_without_saved_network_retries(self):
-        ctl, system, clock, states = make(ap_failures=4)
-        ctl.start()
-        self.assertEqual(ctl.phase, "error")
-        self.assertIn("did not start", states[-1]["error"])
-        self.assertEqual(system.calls.count("ap_up"), 3)
-        self.assertTrue(ctl.step())                                  # not yet
-        self.assertEqual(system.calls.count("ap_up"), 3)
-        clock.t += ts.RETRY_S
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "waiting")
-        self.assertEqual(ctl.error, "")                              # it did start: the old reason is gone
+    def test_mark_of_an_unfinished_setup(self):
+        for no_way_in in (True, False):                               # kept until there is a login
+            ctl, system, clock, states = make(profiles=SAVED, no_way_in=no_way_in)
+            system.unfinished = True
+            ctl.start()
+            self.assertEqual(system.unfinished, no_way_in)
 
-    def test_access_point_gone_is_started_again(self):
+    def test_no_time_limit_while_closing_would_lock_everybody_out(self):
+        for kw in ({}, {"profiles": SAVED, "current": HOME, "no_way_in": True}):
+            ctl, system, clock, states = make(**kw)
+            ctl.start()
+            self.assertIsNone(states[-1]["closes_at"])
+            clock.t += 36000
+            self.assertTrue(ctl.step())
+
+    def test_saved_network_comes_back_before_anybody_opened_the_page(self):
         ctl, system, clock, states = make(profiles=SAVED)
         ctl.start()
-        deadline = ctl.deadline
         clock.t += ts.AP_CHECK_S
         self.assertTrue(ctl.step())
-        self.assertEqual(system.calls.count("ap_up"), 1)             # alive: left alone
+        system.current = dict(HOME)
+        clock.t += ts.AP_CHECK_S
+        self.assertFalse(ctl.step())
+        ctl, system, clock, states, do = opened(profiles=SAVED)       # somebody is at the page: it goes on
+        system.current = dict(HOME)
+        clock.t += ts.AP_CHECK_S
+        self.assertTrue(ctl.step())
+        self.assertEqual(do.status()["wifi"]["current"], "Home")
+        ctl, system, clock, states = make(profiles=SAVED, current=HOME)       # started on purpose while connected
+        ctl.start()
+        clock.t += ts.AP_CHECK_S
+        self.assertTrue(ctl.step())
+
+    def test_access_point_that_does_not_start_is_said_and_retried(self):
+        ctl, system, clock, states = make(ap_failures=4)
+        ctl.start()
+        self.assertEqual((states[-1]["state"], states[-1]["error"]), ("error", "The setup network did not start: boom"))
+        self.assertEqual([c for c in system.calls if c[0] == "ap_up"], [("ap_up", 6), ("ap_up", 1), ("ap_up", 6)])
+        self.assertFalse(system.fw)
+        self.assertEqual(ctl.check_code(ctl.code), (False, "The setup network is not ready."))
+        self.assertIn("! The setup network did not start: boom", ts.render(states[-1], 160, 50).plain())
+        self.assertTrue(ctl.step())                                   # not yet
+        self.assertEqual(len([c for c in system.calls if c[0] == "ap_up"]), 3)
+        clock.t += ts.RETRY_S
+        self.assertTrue(ctl.step())
+        self.assertEqual((states[-1]["state"], states[-1]["error"]), ("waiting", ""))
+
+    def test_access_point_gone_is_started_again_where_it_was(self):
+        ctl, system, clock, states, do = opened(profiles=SAVED, current=HOME)
+        do("keep")
+        deadline = ctl.deadline
+        clock.t += ts.AP_CHECK_S
+        ctl.step()
+        self.assertEqual(len([c for c in system.calls if c[0] == "ap_up"]), 1)     # alive: left alone
         system.alive = False
         clock.t += ts.AP_CHECK_S
         self.assertTrue(ctl.step())
-        self.assertEqual(system.calls.count("ap_up"), 2)
-        self.assertEqual((ctl.phase, ctl.deadline), ("waiting", deadline))
+        self.assertEqual(system.calls[-4:], ["ap_down", "fw_close", "fw_open", ("ap_up", 6)])
+        self.assertEqual((do.status()["step"], ctl.deadline), ("login", deadline))
 
-    def test_no_second_request_while_the_first_is_applied(self):
-        ctl, system, clock, states = make(join_results=[(False, "no")])
-        ctl.start()
-        _, token = ctl.check_code(ctl.code)
-        seen = []
-        system.set_hostname = lambda name: seen.append(ctl.submit(token, {"ssid": "b", "psk": "12345678"}))
-        self.submit(ctl, hostname="kitchen")
-        ctl.step()
-        self.assertEqual(seen, [(False, "Busy, wait a moment.")])
-
-    def test_unexpected_error_brings_the_access_point_back(self):
-        ctl, system, clock, states = make()
-        ctl.start()
-
-        def boom(*a, **k):
-            raise RuntimeError("boom")
-        system.join = boom
-        self.submit(ctl)
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "waiting")
-        self.assertIn("boom", ctl.error)
-        self.assertEqual(system.calls[-2:], ["ap_up", "fw_open"])
-
-    def test_a_device_nobody_can_enter_asks_for_a_key(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        system.no_way_in = True
-        ctl.start()
-        _, token = ctl.check_code(ctl.code)
-        self.assertTrue(ctl.status(token)["login_required"])
-        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678"})
-        self.assertFalse(ok)
-        self.assertIn("user name", msg)
-        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678", "username": "andrea", "password": "12345678"})
-        self.assertTrue(ok, msg)
-
-    def test_account_with_password_like_a_raspberry_pi(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        system.no_way_in = True
-        ctl.start()
-        self.submit(ctl, username="Andrea", password="correct horse")
-        ctl.step()
-        self.assertEqual(ctl.phase, "connected")
-        self.assertEqual(system.calls[3], ("account", "andrea", True))
-
-    def test_keys_from_github_go_to_the_user(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        ctl.start()
-        self.submit(ctl, username="andrea", github="@octocat")
-        ctl.step()
-        self.assertEqual(ctl.phase, "connected")
-        self.assertEqual(system.calls[3], ("account", "andrea", False))
-        self.assertEqual(system.calls[-2:], [("github", "octocat"), ("ssh", ssh_key(), "andrea")])
-
-    def test_github_keys_missing_is_a_failed_setup(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        ctl.start()
-        self.submit(ctl, username="andrea", github="nobody-here")
-        ctl.step()
-        self.assertEqual(ctl.phase, "waiting")                       # the access point is back, with the reason
-        self.assertIn("GitHub has no user", ctl.error)
-        self.assertIn(("forget", "Home"), system.calls)
-
-    def test_account_rules(self):
-        ok = {"ssid": "Home", "psk": "12345678"}
-        for extra, field in (({"username": "andrea"}, "password"), ({"password": "12345678"}, "username"),
-                             ({"github": "octocat"}, "username"), ({"username": "root", "password": "12345678"}, "username"),
-                             ({"username": "Andrea Rossi", "password": "12345678"}, "username"),
-                             ({"username": "andrea", "password": "short"}, "password"),
-                             ({"username": "andrea", "github": "a b"}, "github")):
-            with self.subTest(extra):
-                with self.assertRaises(ts.Invalid) as e:
-                    ts.validate_request(dict(ok, **extra), ZONES)
-                self.assertEqual(e.exception.field, field)
-        r = ts.validate_request(dict(ok, username="andrea", ssh_key=ssh_key()), ZONES)
-        self.assertEqual((r["username"], r["password"]), ("andrea", ""))
-        self.assertEqual(ts.parse_keys("junk\n" + ssh_key() + "\n\nssh-rsa notbase64!\n"), [ssh_key()])
-
-    def test_ap_fails_with_saved_network_gives_up(self):
-        ctl, system, clock, states = make(profiles=SAVED, ap_failures=3)
-        ctl.start()
-        self.assertEqual(ctl.phase, "stopped")
-        self.assertEqual(system.calls[-1], "restore")
+    def test_stopped_in_the_middle(self):
+        later = Later()
+        ctl, system, clock, states, do = opened(later, join_results=[(True, "")])
+        do("wifi", ssid="Home", psk="12345678")
+        ctl.leave()
+        self.assertFalse(system.ap or system.fw)
+        n = len(states)
+        system.ap = system.fw = True                                  # (the fake's own checks)
+        later.run()                                                   # a thread that ends after the service
+        self.assertEqual(len(states), n)                              # does not write the state file again
         self.assertFalse(ctl.step())
 
-    def test_extras_failing_keep_the_ap(self):
-        ctl, system, clock, states = make(join_results=[(True, "")])
 
-        def boom(name):
-            raise ts.SystemError_("Host name: failed")
-        system.set_hostname = boom
-        ctl.start()
-        self.submit(ctl, hostname="kitchen")
-        ctl.step()
-        self.assertEqual(ctl.phase, "waiting")
-        self.assertEqual(ctl.error, "Host name: failed")
-        self.assertTrue(system.ap and system.fw)
+class Commands(unittest.TestCase):
+    """What NmSystem asks iw, ip, nmcli and nft for."""
 
-    def test_state_fields(self):
-        ctl, system, clock, states = make()
-        ctl.start()
-        self.assertEqual(set(states[-1]), {"version", "state", "ssid", "address", "url", "wifi_qr", "code", "error",
-                                           "network", "network_address", "fallback_at", "updated", "app", "step",
-                                           "install_error"})
-        self.assertEqual(states[0]["state"], "starting")
-        self.assertEqual(states[0]["code"], "")
+    def system(self, answers=(), mac=DEV_MAC):
+        s = ts.NmSystem()
+        s.ran, s.stdin = [], []
+
+        def run(*cmd, timeout=30, input_=None):
+            s.ran.append(" ".join(cmd))
+            if input_:
+                s.stdin.append(input_)
+            for start, answer in answers:
+                if s.ran[-1].startswith(start):
+                    if isinstance(answer, list):
+                        answer = answer.pop(0) if len(answer) > 1 else answer[0]
+                    return answer if isinstance(answer, tuple) else (0, answer, "")
+            return 0, "", ""
+        s.run = run
+        s.mac = lambda iface: mac
+        s._load = lambda name, text: s.stdin.append(text)
+        sleep, exists = ts.time.sleep, ts.os.path.exists
+        self.addCleanup(setattr, ts.time, "sleep", sleep)
+        self.addCleanup(setattr, ts.os.path, "exists", exists)
+        ts.time.sleep = lambda t: s.ran.append(f"sleep {t}")
+        s.ap_there = False
+        ts.os.path.exists = lambda p: s.ap_there if p == "/sys/class/net/ap0" else exists(p)
+        return s
+
+    def test_access_point_on_its_own_interface(self):
+        s = self.system([("nmcli -t -f DEVICE,STATE", ["wlan0:connected\n", "wlan0:connected\nap0:unavailable\n",
+                                                       "wlan0:connected\nap0:disconnected\n"])])
+        s.ap_up("wlan0", "thinksmart-setup-a1b2c3", 6)
+        want = ts.ap_mac(DEV_MAC)
+        self.assertNotEqual(want, DEV_MAC)
+        order = [f"iw dev wlan0 interface add ap0 type __ap addr {want}", "ip link set ap0 up",
+                 "nmcli device set ap0 autoconnect no", "nmcli --wait 30 connection up id thinksmart-setup-ap"]
+        at = [s.ran.index(c) for c in order]
+        self.assertEqual(at, sorted(at))
+        self.assertEqual(s.ran.count("sleep 1"), 2)                   # as long as it takes, not longer
+        self.assertIn("interface-name=ap0", s.stdin[-1])
+        self.assertFalse([c for c in s.ran if "wlan0" in c and not c.startswith("iw dev wlan0 interface add")])
+
+    def test_access_point_failures(self):
+        s = self.system([("iw dev wlan0", (240, "", "command failed: Device or resource busy (-16)"))])
+        with self.assertRaisesRegex(ts.SystemError_, "second Wi-Fi interface.*busy"):
+            s.ap_up("wlan0", "x", 6)
+        s = self.system([("nmcli -t -f DEVICE,STATE", "ap0:unavailable\n")])
+        with self.assertRaisesRegex(ts.SystemError_, "does not take ap0"):
+            s.ap_up("wlan0", "x", 6)
+        s = self.system([("ip link", (2, "", "RTNETLINK answers: Name not unique on network"))])
+        with self.assertRaisesRegex(ts.SystemError_, "Name not unique"):
+            s.ap_up("wlan0", "x", 6)
+
+    def test_cleanup_leaves_nothing(self):
+        s = self.system()
+        s.ap_there = True
+        old, ts.NmSystem = ts.NmSystem, lambda: s
+        run_dir, ts.RUN_DIR = ts.RUN_DIR, "/nonexistent"
+        try:
+            self.assertEqual(ts.cmd_cleanup([]), 0)
+        finally:
+            ts.NmSystem, ts.RUN_DIR = old, run_dir
+        for c in ("nmcli connection delete id thinksmart-setup-ap", "iw dev ap0 del", "nft flush chain inet filter setup",
+                  "nft delete table inet thinksmart_setup", "nmcli connection delete id thinksmart-setup-try"):
+            self.assertIn(c, s.ran)
+        self.assertLess(s.ran.index("iw dev ap0 del"), s.ran.index("nft flush chain inet filter setup"))
+
+    def test_the_network_it_is_on(self):
+        s = self.system([("nmcli -t -f GENERAL.STATE", "GENERAL.STATE:100 (connected)\nGENERAL.CON-UUID:u-1\n"
+                          "IP4.ADDRESS[1]:198.51.100.7/24\nIP4.ADDRESS[2]:198.51.100.8/24\n"),
+                         ("nmcli -g 802-11-wireless.ssid", "My\\:Net\n")])
+        self.assertEqual(s.connection("wlan0"), {"uuid": "u-1", "ssid": "My:Net", "address": "198.51.100.7"})
+        s = self.system([("nmcli -t -f GENERAL.STATE", "GENERAL.STATE:30 (disconnected)\nGENERAL.CON-UUID:\n")])
+        self.assertIsNone(s.connection("wlan0"))
+        s = self.system([("nmcli -t -f DEVICE,TYPE", "ap0:wifi\nwlan0:wifi\np2p-dev-wlan0:wifi-p2p\n")])
+        self.assertEqual(s.wifi_device(), "wlan0")
+
+    def test_scan_refused_takes_the_last_one(self):
+        s = self.system([("nmcli -t -f SSID", [(1, "", "Error: Scanning not allowed immediately following previous scan."),
+                                               "Home:80:WPA2\n"])])
+        self.assertEqual([n["ssid"] for n in s.scan("wlan0")], ["Home"])
+
+    def github(self, *answers, synced=True):
+        """github_keys with a made-up opener."""
+        s = self.system()
+        s.clock_synced = lambda: synced
+        urls = []
+
+        class Opener:
+            def open(self, url, timeout):
+                urls.append(url)
+                a = answers[min(len(urls), len(answers)) - 1]
+                if isinstance(a, Exception):
+                    raise a
+
+                class Body:
+                    __enter__ = lambda b: b
+                    __exit__ = lambda b, *e: None
+                    read = lambda b, limit: a[:limit]
+                return Body()
+        self.addCleanup(setattr, ts.urllib.request, "build_opener", ts.urllib.request.build_opener)
+        ts.urllib.request.build_opener = lambda *h: Opener()
+        now = [0.0]
+        self.addCleanup(setattr, ts.time, "monotonic", ts.time.monotonic)
+        ts.time.monotonic = lambda: now.__setitem__(0, now[0] + 5) or now[0]
+        return s, urls
+
+    def test_github_answers(self):
+        def http(code):
+            return urllib.error.HTTPError("u", code, "x", {}, None)
+        s, urls = self.github(OSError("Temporary failure in name resolution"), (ssh_key() + "\n").encode())
+        self.assertEqual(s.github_keys("octocat"), [ssh_key()])
+        self.assertEqual(set(urls), {"https://github.com/octocat.keys"})
+        for answer, kind, text in ((http(404), ts.SystemError_, "there is no GitHub user"), (b"\n", ts.SystemError_, "no SSH keys"),
+                                   (http(301), ts.TryAgain, "cannot be reached"), (OSError("no route"), ts.TryAgain, "no route")):
+            s, _ = self.github(answer)
+            with self.assertRaisesRegex(ts.SystemError_, text) as e:
+                s.github_keys("octocat")
+            self.assertIs(type(e.exception), kind)
+        with self.assertRaises(ts.Invalid):
+            s.github_keys("a/../b")
+
+    def test_github_before_the_clock_is_set(self):
+        """Seen on a device: 47 minutes off until NTP answered, so GitHub's certificate was not valid yet."""
+        bad = urllib.error.URLError(ssl.SSLCertVerificationError("certificate is not yet valid"))
+        s, urls = self.github(bad, synced=False)
+        with self.assertRaisesRegex(ts.TryAgain, "clock is not set"):
+            s.github_keys("octocat")
+        self.assertEqual(s.ran.count("sleep 1"), ts.CLOCK_WAIT_S)
+        with self.assertRaises(ts.TryAgain):
+            s.github_keys("octocat")
+        self.assertEqual(s.ran.count("sleep 1"), ts.CLOCK_WAIT_S)     # waited once, not at every question
+        s, urls = self.github(bad, synced=True)
+        with self.assertRaisesRegex(ts.TryAgain, "cannot be reached"):
+            s.github_keys("octocat")
+
+    def test_no_redirects_are_followed(self):
+        self.assertIsNone(ts.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org/"))
+
+    def test_installer(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = ts.APPS_REQUEST, ts.APPS_STATUS
+            self.addCleanup(lambda: (setattr(ts, "APPS_REQUEST", old[0]), setattr(ts, "APPS_STATUS", old[1])))
+            ts.APPS_REQUEST, ts.APPS_STATUS = os.path.join(d, "lib/request"), os.path.join(d, "status")
+            s = self.system([("systemctl is-active", ["deactivating", "deactivating", "inactive"])])
+            s.install_app("home-companion")
+            with open(ts.APPS_REQUEST) as f:
+                self.assertEqual(f.read(), "home-companion\n")
+            self.assertEqual(s.ran.count("sleep 0.5"), 2)             # a start during the previous one's end is lost
+            self.assertTrue(s.ran[-1].startswith("systemctl start --no-block"))
+            self.assertTrue(s.install_status()["running"])            # asked, not taken yet
+            os.unlink(ts.APPS_REQUEST)
+            self.assertIn("stopped", s.install_status()["failure"])
+            for st, want in (({"done": False, "app": "a", "step": "downloading", "percent": 7}, ("", "", 7)),
+                             ({"done": True, "failures": [["a", "HTTP 503"]], "installed": []}, ("HTTP 503", "", None)),
+                             ({"done": True, "failures": [], "installed": [["a", "v1"]]}, ("", "v1", None))):
+                with open(ts.APPS_STATUS, "w") as f:
+                    json.dump(st, f)
+                r = self.system([("systemctl is-active", "active")]).install_status()
+                self.assertEqual((r["failure"], r["version"], r["percent"], r["running"]), want + (not st["done"],))
+
+
+def nft(rules):
+    """Loads the rules in a network namespace of our own; the resulting ruleset, or None where that is not possible."""
+    exe = shutil.which("nft") or shutil.which("nft", path="/usr/sbin:/sbin")
+    if not exe or not shutil.which("unshare") or subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode:
+        return None
+    r = subprocess.run(["unshare", "-rn", "sh", "-c", f"{exe} -f - && {exe} list ruleset"], input=rules, text=True,
+                       capture_output=True)
+    if "Operation not permitted" in r.stderr:
+        return None
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+class Firewall(unittest.TestCase):
+    BASE = """table inet filter {
+        chain setup { }
+        chain input { type filter hook input priority filter; policy drop; jump setup; }
+        chain forward { type filter hook forward priority filter; policy accept; }
+    }
+"""
+
+    def test_the_rules(self):
+        rules = ts.firewall_rules()
+        for line in ('iifname "ap0" udp dport 67 accept', 'iifname "ap0" ip daddr 10.42.0.1 udp dport 53 accept',
+                     'iifname "ap0" ip daddr 10.42.0.1 tcp dport { 53, 80 } accept'):
+            self.assertIn("add rule inet filter setup " + line, rules)
+        setup = [ln for ln in rules.splitlines() if ln.startswith("add rule inet filter setup")]
+        self.assertTrue(all('iifname "ap0"' in ln for ln in setup))
+        self.assertIn('iifname "ap0" drop', setup[-1])                # whatever is not listed
+        forward = rules[rules.index("chain forward"):rules.index("chain input")]
+        self.assertIn("hook forward", forward)
+        self.assertIn('iifname "ap0" drop', forward)
+        self.assertIn('oifname "ap0" drop', forward)
+        self.assertNotRegex(forward, r'"ap0"[^\n]* accept')
+
+    def test_nft_takes_them_twice(self):
+        out = nft(self.BASE + ts.firewall_rules() + ts.firewall_rules())
+        if out is None:
+            self.skipTest("nft or unprivileged namespaces not available")
+        self.assertEqual(out.count('iifname "ap0" drop'), 2)          # input and forward, not added up
+        self.assertIn('iifname != { "lo", "ap0" } drop', out.replace('{ "ap0", "lo" }', '{ "lo", "ap0" }'))
 
 
 class Web(unittest.TestCase):
     """The HTTP handler on localhost; the controller behind the same socket pair protocol as in the service."""
 
     def setUp(self):
-        self.ctl, self.sys, self.clock, _ = make()
+        self.ctl, self.sys, self.clock, _ = make(join_results=[(True, "")])
         self.ctl.start()
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.dead = threading.Event()
@@ -646,34 +1203,63 @@ class Web(unittest.TestCase):
         status, headers, body = self.req("GET", "/")
         self.assertEqual(status, 200)
         self.assertTrue(headers["Content-Type"].startswith("text/html"))
-        self.assertIn(b"Wi-Fi setup", body)
+        self.assertIn(b"<title>thinksmart-setup</title>", body)
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
-        self.assertNotIn(b"http://", body.replace(b"http://www.w3.org", b""))   # no external resources
+        self.assertNotIn(b"http://", body)                           # no external resources
+        self.assertNotIn(b"https://", body)
+        self.assertNotIn(b"demo", body)
         status, headers, _ = self.req("GET", "/hotspot-detect.html")
         self.assertEqual(status, 302)
         self.assertEqual(headers["Location"], "http://10.42.0.1/")
 
     def test_flow(self):
-        status, _, body = self.req("GET", "/api/state")
-        s = json.loads(body)
-        self.assertFalse(s["authenticated"])
-        self.assertNotIn("networks", s)
-        status, _, body = self.req("POST", "/api/connect", {"ssid": "Home", "psk": "12345678"})
-        self.assertEqual(status, 400)
+        s = json.loads(self.req("GET", "/api/state")[2])
+        self.assertEqual(set(s), {"state", "authenticated", "ssid"})
+        self.assertEqual(json.loads(self.req("GET", "/api/timezones")[2]), [])
+        for action in ts.Controller.ACTIONS:
+            self.assertEqual(self.req("POST", "/api/" + action, {})[0], 403, action)
         status, _, body = self.req("POST", "/api/code", {"code": "abc"})
         self.assertEqual((status, json.loads(body)["error"]), (403, "Wrong code."))
         cookie = self.login()
-        s = json.loads(self.req("GET", "/api/state", cookie=cookie)[2])
-        self.assertTrue(s["authenticated"])
-        self.assertEqual(s["networks"], [{"ssid": "Home", "signal": 80, "secure": True}])
-        self.assertIn("Europe/Rome", json.loads(self.req("GET", "/api/timezones")[2]))
-        status, _, body = self.req("POST", "/api/connect", {"ssid": "Home", "psk": "1234"}, cookie=cookie)
+
+        def state():
+            return json.loads(self.req("GET", "/api/state", cookie=cookie)[2])
+        self.assertEqual(state()["wifi"]["networks"][0], {"ssid": "Home", "signal": 80, "secure": True})
+        self.assertIn("Europe/Rome", json.loads(self.req("GET", "/api/timezones", cookie=cookie)[2]))
+        status, _, body = self.req("POST", "/api/wifi", {"ssid": "Home", "psk": "1234"}, cookie=cookie)
         self.assertEqual(status, 400)
         self.assertIn("Password", json.loads(body)["error"])
-        status, _, body = self.req("POST", "/api/connect", {"ssid": "Home", "psk": "12345678",
-                                                            "ssh_key": ssh_key()}, cookie=cookie)
-        self.assertEqual(status, 200, body)
-        self.assertEqual(self.ctl.pending["ssh_key"], ssh_key())
+        for action, data in (("wifi", {"ssid": "Home", "psk": "12345678"}), ("github", {"name": "alex"}),
+                             ("login", {"username": "alex", "how": "github", "github": "alex"}), ("finish", {"apps": []})):
+            status, _, body = self.req("POST", "/api/" + action, data, cookie=cookie)
+            self.assertEqual((status, json.loads(body)), (200, {"ok": True}), action)
+        self.assertEqual(state()["state"], "ready")
+        self.assertEqual(self.req("POST", "/api/nothing", {}, cookie=cookie)[0], 404)
+
+    def test_icons(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 100
+        with tempfile.TemporaryDirectory() as d:
+            files = {"good.png": png, "big.png": png + b"x" * ts.MAX_ICON, "text.png": b"<svg onload=x>", "loose.png": png,
+                     "photo.jpg": b"\xff\xd8\xff\xe0jfif"}
+            for name, body in files.items():
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(body)
+            os.symlink("/etc/passwd", os.path.join(d, "link.png"))
+            for app, icon in (("good", "good.png"), ("photo", "photo.jpg"), ("big", "big.png"), ("text", "text.png"),
+                              ("link", "link.png"), ("up", "../x.png"), ("none", None), ("gone", "gone.png")):
+                with open(os.path.join(d, app + ".json"), "w") as f:
+                    json.dump({"name": app, "icon": icon}, f)
+            old, ts.APPS_DIR = ts.APPS_DIR, d
+            self.addCleanup(setattr, ts, "APPS_DIR", old)
+            self.assertEqual(self.req("GET", "/icons/good")[0], 404)          # no session yet
+            cookie = self.login()
+            status, headers, body = self.req("GET", "/icons/good", cookie=cookie)
+            self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", png))
+            self.assertEqual(self.req("GET", "/icons/photo", cookie=cookie)[1]["Content-Type"], "image/jpeg")
+            for app in ("big", "text", "link", "up", "none", "gone", "loose", "loose.png"):
+                self.assertIn(self.req("GET", "/icons/" + app, cookie=cookie)[0], (302, 404), app)
+        real = os.path.join(ROOT, "image/rootfs/etc/thinksmart-setup/apps.d")
+        self.assertEqual(ts.read_icon("home-companion", real)[0], "image/jpeg")
 
     def test_other_names_are_sent_to_the_address(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -690,17 +1276,17 @@ class Web(unittest.TestCase):
 
     def test_rejects(self):
         cookie = self.login()
-        status, _, _ = self.req("POST", "/api/connect", raw=b"ssid=Home", ctype="application/x-www-form-urlencoded",
+        status, _, _ = self.req("POST", "/api/wifi", raw=b"ssid=Home", ctype="application/x-www-form-urlencoded",
                                 cookie=cookie)
         self.assertEqual(status, 415)                                # no plain form posts (CSRF)
-        status, _, _ = self.req("POST", "/api/connect", raw=b"{" * (ts.MAX_BODY + 1), cookie=cookie)
+        status, _, _ = self.req("POST", "/api/wifi", raw=b"{" * (ts.MAX_BODY + 1), cookie=cookie)
         self.assertEqual(status, 413)
-        status, _, _ = self.req("POST", "/api/connect", raw=b"{not json", cookie=cookie)
+        status, _, _ = self.req("POST", "/api/wifi", raw=b"{not json", cookie=cookie)
         self.assertEqual(status, 400)
-        status, _, _ = self.req("POST", "/api/connect", {"ssid": "Home", "psk": "12345678"},
+        status, _, _ = self.req("POST", "/api/wifi", {"ssid": "Home", "psk": "12345678"},
                                 cookie=cookie.replace("=", "=0"))
-        self.assertEqual(status, 400)
-        self.assertIsNone(self.ctl.pending)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.ctl.wifi["state"], "idle")
 
     def test_child_gone(self):
         self.rpc_ends[1].close()
@@ -712,30 +1298,40 @@ def has_qr_tools():
 
 
 class ScreenTest(unittest.TestCase):
-    def state(self, **kw):
-        ssid = "thinksmart-setup-a1b2c3"
-        st = {"state": "waiting", "ssid": ssid, "url": "http://10.42.0.1/", "wifi_qr": ts.wifi_qr(ssid),
-              "code": "482915", "error": "", "fallback_at": None}
-        st.update(kw)
-        return st
-
-    def test_text_layout(self):
+    def test_first_screen(self):
         matrix = [[(r + c) % 2 == 0 for c in range(33)] for r in range(33)]     # a version 4 sized pattern
         for cols, rows in ((160, 50), (100, 80)):
-            scr = ts.render(self.state(error="Network Home was not found."), cols, rows, matrix)
+            scr = ts.render(ts.example_states()["waiting"], cols, rows, matrix)
             text = scr.plain()
-            for s in ("thinksmart-setup-a1b2c3", "http://10.42.0.1/", "Network Home was not found."):
+            for s in ("Join the Wi-Fi", "thinksmart-setup-a1b2c3", "If no page opens", "http://10.42.0.1/", "Enter the code"):
                 self.assertIn(s, text, (cols, rows))
             self.assertLessEqual(max(len(line) for line in text.splitlines()), cols)
-            self.assertNotIn("\n" * 3 + "x", text)
-            ansi = scr.ansi()
-            self.assertNotIn(f"\033[{rows + 1};", ansi)
+            self.assertNotIn(f"\033[{rows + 1};", scr.ansi())
 
-    def test_other_states(self):
-        for st, needle in (("starting", "Starting"), ("connecting", "Connecting to Home"),
-                           ("connected", "Connected to Home"), ("error", "No Wi-Fi device")):
-            scr = ts.render({"state": st, "network": "Home", "error": "No Wi-Fi device."}, 160, 50)
-            self.assertIn(needle, scr.plain())
+    def test_checklist_screens(self):
+        states = ts.example_states()
+        want = {"starting": "Starting the setup network", "error": "! The setup network did not start",
+                "wifi": "[ ] wifi        waiting on the page", "wifi-connected": "connected to Home",
+                "wifi-trying": "[|] wifi        trying Home", "wifi-error": "[!] wifi        Home",
+                "login": "[ ] login       waiting on the page", "apps": "[\u2713] login       alex, 2 keys",
+                "finish-login": "[|] login       creating alex", "finish-apps": "38%", "failed": "HTTP 503",
+                "ready": "$ ssh alex@kitchen-display"}
+        self.assertEqual(set(states), set(want) | {"waiting"})
+        for name, needle in want.items():
+            for cols, rows in ((160, 50), (100, 80)):
+                text = ts.render(states[name], cols, rows).plain()
+                self.assertIn(needle, text, name)
+                self.assertNotIn("phone", text)
+                if name not in ("starting", "error"):
+                    self.assertIn("http://10.42.0.1/   code 482915", text.splitlines()[rows - 3])
+        self.assertIn("[/] wifi", ts.render(states["wifi-trying"], 160, 50, tick=1).plain())
+        self.assertIn("setup closes at 08:00", ts.render(states["failed"], 160, 50, clock=ts.time.gmtime).plain())
+
+    def test_render_command(self):
+        r = subprocess.run([sys.executable, "-B", SCRIPT, "render", "--plain", "--state", "login"], capture_output=True, text=True)
+        self.assertIn("waiting on the page", r.stdout)
+        r = subprocess.run([sys.executable, "-B", SCRIPT, "render", "--state", "x"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, "finish-apps" in r.stderr), (2, True))
 
     @unittest.skipUnless(has_qr_tools(), "qrencode and zbarimg not installed")
     def test_qr_decodes_at_console_size(self):
@@ -744,7 +1340,7 @@ class ScreenTest(unittest.TestCase):
         matrix = ts.qr_matrix(payload)
         self.assertIsNotNone(matrix)
         for cols, rows in ((160, 50), (100, 80)):
-            scr = ts.render(self.state(), cols, rows, matrix)
+            scr = ts.render(ts.example_states()["waiting"], cols, rows, matrix)
             w, h = cols * 8, rows * 16
             img = bytearray(w * h)
             for y, row in enumerate(scr.cells):
@@ -765,92 +1361,7 @@ class ScreenTest(unittest.TestCase):
             self.assertGreaterEqual(module_px * (len(matrix) + 4), 16 * 30)   # at least ~6 cm across on the panel
 
 
-ALFRED = {"id": "home-companion", "name": "home-companion", "description": "A butler", "url": "", "installed": False}
-
-
 class Applications(unittest.TestCase):
-    def start(self, system_setup=lambda s: None, **form):
-        ctl, system, clock, states = make(join_results=[(True, "")])
-        system.apps_list = [ALFRED]
-        system_setup(system)
-        ctl.start()
-        _, token = ctl.check_code(ctl.code)
-        ok, msg = ctl.submit(token, dict({"ssid": "Home", "psk": "12345678"}, **form))
-        return ctl, system, clock, states, token, ok, msg
-
-    def test_the_page_gets_the_list(self):
-        ctl, _, _, _, token, _, _ = self.start()
-        self.assertEqual(ctl.status(token)["apps"], [ALFRED])
-        self.assertNotIn("apps", ctl.status("someone else"))
-
-    def test_only_listed_and_not_installed_ones_can_be_asked(self):
-        *_, ok, msg = self.start(apps=["something-else"])
-        self.assertFalse(ok)
-        *_, ok, msg = self.start(apps="home-companion")
-        self.assertFalse(ok)
-        *_, ok, msg = self.start(lambda s: setattr(s, "apps_list", [dict(ALFRED, installed=True)]),
-                                 apps=["home-companion"])
-        self.assertFalse(ok)
-
-    def test_none_chosen_is_the_plain_setup(self):
-        ctl, system, clock, states, _, ok, _ = self.start()
-        self.assertTrue(ok)
-        ctl.step()
-        self.assertEqual(ctl.phase, "connected")
-        self.assertFalse([c for c in system.calls if c[0] == "install"])
-
-    def test_chosen_is_installed_after_the_join_and_the_service_ends_quietly(self):
-        steps = [(True, "home-companion", "Downloading v1"), (True, "home-companion", "Downloading v1"),
-                 (True, "home-companion", "Installing v1"), (False, "", "")]
-        ctl, system, clock, states, _, ok, _ = self.start(
-            lambda s: setattr(s, "install_states", [st + ([],) for st in steps]), apps=["home-companion"])
-        self.assertTrue(ok)
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "installing")
-        names = [c[0] if isinstance(c, tuple) else c for c in system.calls]
-        self.assertLess(names.index("join"), names.index("install"))
-        self.assertEqual(states[-1]["app"], "home-companion")
-        drawn = len(states)
-        alive = True
-        shown = []
-        while alive:
-            clock.t += 3
-            alive = ctl.step()
-            shown.append(states[-1]["step"])
-        self.assertEqual(ctl.phase, "installing")
-        self.assertEqual(len(states), drawn + 2)              # one drawing per change, none at the end
-        self.assertEqual(shown[-1], "Installing v1")
-
-    def test_a_failure_stays_on_the_screen(self):
-        ctl, system, clock, states, _, ok, _ = self.start(
-            lambda s: setattr(s, "install_states", [(False, "", "", [("home-companion", "HTTP 503")])]),
-            apps=["home-companion"])
-        ctl.step()
-        clock.t += 3
-        self.assertTrue(ctl.step())
-        self.assertEqual(ctl.phase, "connected")
-        self.assertIn("home-companion was not installed: HTTP 503", states[-1]["install_error"])
-        scr = ts.render(states[-1], 160, 50).plain()
-        self.assertIn("was not installed", scr)
-        clock.t += 60
-        self.assertTrue(ctl.step())
-        clock.t += 61
-        self.assertFalse(ctl.step())
-
-    def test_an_installer_that_does_not_start_is_said(self):
-        ctl, system, clock, states, _, ok, _ = self.start(lambda s: setattr(s, "install_fails", True),
-                                                          apps=["home-companion"])
-        ctl.step()
-        self.assertEqual(ctl.phase, "connected")
-        self.assertIn("did not start", states[-1]["install_error"])
-
-    def test_the_installing_screen(self):
-        st = {"state": "installing", "network": "Home", "network_address": "192.0.2.7", "app": "home-companion",
-              "step": "Downloading v1"}
-        scr = ts.render(st, 160, 50).plain()
-        for s in ("Connected to Home", "Installing home-companion", "Downloading v1...", "several minutes"):
-            self.assertIn(s, scr)
-
     def test_ticked_from_the_settings(self):
         with tempfile.TemporaryDirectory() as d:
             shutil.copy(os.path.join(ROOT, "image/rootfs/etc/thinksmart-setup/apps.d/home-companion.json"), d)

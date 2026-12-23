@@ -117,7 +117,7 @@ OpenSSH, nftables, avahi, ALSA utils + UCM, Python 3.13, DejaVu fonts, dmsetup. 
 OpenGL ES, no LLVM), the package `mesa-freedreno` in `/usr/lib/aarch64-linux-gnu`, behind Debian's libglvnd
 (`libegl1`, `libgles2`). Optional web layer (`WEB=1`): WPE WebKit 2.54 with bubblewrap. Optional AirPlay runtime
 (`AIRPLAY=1`): GStreamer base/good/libav plugins and two of the bad ones, libplist, avahi's dns_sd library. For the
-Wi-Fi setup: `qrencode` and `dnsmasq-base` (programs only, nothing runs). Journal on
+Wi-Fi setup: `qrencode`, `iw` and `dnsmasq-base` (programs only, nothing runs). Journal on
 disk (50 MB, kept across reboots). About 470 MB used on root without the optional layers, ~1.7 GB of RAM free.
 
 - **Users**: root only (ssh with keys only; optional password for the login on the screen). Applications create

@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 # Run every minute by thinksmart-setup-watch.timer: a device with a saved Wi-Fi network that has had no network at
 # all for OFFLINE_MINUTES (the router was replaced, the password changed, the device moved) starts the Wi-Fi setup
-# by itself. The setup gives up after FALLBACK_MINUTES without changes and goes back to the saved network, so the two
-# alternate: a router that was only switched off is found again, at worst FALLBACK_MINUTES after it comes back.
+# by itself. The setup leaves the Wi-Fi interface to NetworkManager, which goes on trying the saved network: when a
+# router that was only switched off is back and nobody has opened the page, the setup closes. It also closes after
+# FALLBACK_MINUTES without changes, and this script starts it again OFFLINE_MINUTES later.
 # OFFLINE_MINUTES=0 in /etc/default/thinksmart-setup turns this off. A device without any saved network is
 # thinksmart-setup-boot's business, not this script's.
 set -u

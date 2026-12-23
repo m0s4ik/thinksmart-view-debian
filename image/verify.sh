@@ -461,6 +461,7 @@ check "/etc/systemd/system/thinksmart-app-install.service" test -s "$V/etc/syste
 [ "$(enabled thinksmart-app-install)" != enabled ] && ok "thinksmart-app-install.service: only started by the setup" \
     || no "thinksmart-app-install.service enabled by itself"
 for f in /usr/local/share/thinksmart-setup/index.html /etc/default/thinksmart-setup \
+         /etc/thinksmart-setup/apps.d/home-companion.json /etc/thinksmart-setup/apps.d/home-companion.jpg \
          /etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf /etc/systemd/system/thinksmart-setup.service; do
     check "$f" test -s "$V$f"
 done
@@ -470,7 +471,7 @@ sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-s
 sh -n "$V/usr/local/sbin/thinksmart-setup-needed" 2>/dev/null && ok "thinksmart-setup-needed (sh -n)" || no "thinksmart-setup-needed (sh -n)"
 ! grep -q '^\[Install\]' "$V/etc/systemd/system/thinksmart-setup.service" && [ "$(enabled thinksmart-setup)" != enabled ] \
     && ok "thinksmart-setup.service only on demand or from thinksmart-setup-boot (no [Install])" || no "thinksmart-setup.service enabled by itself"
-for p in qrencode dnsmasq-base sudo; do
+for p in qrencode dnsmasq-base iw iproute2 sudo; do
     if installed $p; then ok "$p $(dpkgq -W -f='${Version}' $p)"; else no "$p not installed"; fi
 done
 [ -z "$(find "$V/usr/local/sbin" "$V/usr/local/share/thinksmart-setup" -name '__pycache__' 2>/dev/null)" ] \
@@ -517,6 +518,20 @@ echo "$out" | grep -q "^home-companion	not installed	" \
 out=$(inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-setup render --plain --cols 160 --rows 50 2>&1)
 echo "$out" | grep -q 'thinksmart-setup-a1b2c3' && echo "$out" | grep -q '##' \
     && ok "thinksmart-setup render: example screen with a QR code (qrencode works)" || { no "thinksmart-setup render"; echo "$out" | tail -3; }
+bad=
+for st in waiting wifi-error finish-apps failed ready; do
+    inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-setup render --plain --state $st 2>/dev/null | grep -q 'ThinkSmart View setup' || bad="$bad $st"
+done
+[ -z "$bad" ] && ok "thinksmart-setup render: the screens of the steps" || no "thinksmart-setup render:$bad"
+# the firewall rules the setup loads while its access point is up, on top of the image's own
+# (they flush and fill the chain setup and add a table that forwards nothing from or to ap0)
+{ cat "$V/etc/nftables.conf"
+  inside /usr/bin/python3 -B -c 'import importlib.machinery as m, importlib.util as u
+l = m.SourceFileLoader("ts", "/usr/local/sbin/thinksmart-setup"); t = u.module_from_spec(u.spec_from_loader("ts", l)); l.exec_module(t)
+print(t.firewall_rules())'; } > "$V/tmp/setup.nft" 2>/dev/null
+grep -q 'iifname "ap0" drop' "$V/tmp/setup.nft" && nft -c -f "$V/tmp/setup.nft" >/dev/null 2>&1 \
+    && ok "thinksmart-setup: firewall rules of the setup network valid (nft -c)" || no "thinksmart-setup: firewall rules"
+[ ! -e "$V/var/lib/thinksmart-setup/unfinished" ] && ok "no unfinished setup in the image" || no "/var/lib/thinksmart-setup/unfinished in the image"
 inside /bin/sh /usr/local/sbin/thinksmart-setup-needed >/dev/null 2>&1; st=$?
 if [ -f "$V/etc/NetworkManager/system-connections/wifi.nmconnection" ]; then
     [ $st = 1 ] && ok "Wi-Fi profile in the image: the Wi-Fi setup does not start at boot" || no "Wi-Fi profile in the image but thinksmart-setup-needed says $st"

@@ -13,7 +13,8 @@ define LAN_V6 = @LAN_V6@
 
 table inet filter {
 	# Wi-Fi setup (thinksmart-setup.service): empty, except while its access point is up; then DHCP, DNS and the
-	# setup page for that access point's clients, and nothing else from them (docs/wifi-setup.md#firewall)
+	# setup page for the clients of its interface ap0, and nothing else from them. The service also adds a table of
+	# its own, thinksmart_setup, that drops whatever would be forwarded from or to them (docs/wifi-setup.md#firewall)
 	chain setup {
 	}
 

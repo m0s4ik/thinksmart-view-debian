@@ -42,9 +42,9 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `AIRPLAY=1` in `config.env` | optional GStreamer runtime for an AirPlay receiver built on UxPlay (Debian packages only) |
 | `image/config.env.example` | every setting, with comments; copy to `image/config.env` |
 | `image/rootfs/` | files copied into the image |
-| `docs/wifi-setup.md` | Wi-Fi setup from a phone (v0.6): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
+| `docs/wifi-setup.md` | Wi-Fi setup, a web page in steps (v0.6; the steps are not tried on a device yet): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; `thinksmart-setup render --state NAME` prints its screens; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
 | `image/rootfs/usr/local/sbin/thinksmart-app-install` | installs the applications ticked in the Wi-Fi setup: latest GitHub release of what `/etc/thinksmart-setup/apps.d/*.json` lists, SHA-256 checked, its installer run as root (`docs/wifi-setup.md`, Applications); untested on a device |
-| `image/tools/setup-device-test.sh` | guarded test of the Wi-Fi setup on a device with a saved network (a watchdog brings the network back): only with the person at the device |
+| `image/tools/setup-device-test.sh` | guarded test of the Wi-Fi setup on a device with a saved network (a watchdog cleans up and brings the network back): only with the person at the device |
 | `driver/tas5782m/` | speaker driver (GPL-2.0-only), its build recipe and `install-module.sh` |
 | `driver/vcnl4000/` | optional light sensor module: recipe for the upstream driver, built out of tree |
 | `driver/venus/` | optional video decoder core: kernel source + `hfi_parser.patch`, built out of tree |
@@ -94,7 +94,7 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   moves on the script stops (keep its cache). Never swap in another kernel build: our modules need this exact one.
   Its initramfs (postmarketOS 3.12) has not booted on a device: tell the person, and keep the backup at hand.
 - A `GENERIC=1` image has no Wi-Fi profile, no ssh key and a locked root: the only way in is the account (user and
-  password, or SSH keys) made in the Wi-Fi setup from a phone (`docs/wifi-setup.md`). It has not been booted on a device: do not flash one as
+  password, or SSH keys) made in the Wi-Fi setup (`docs/wifi-setup.md`). It has not been booted on a device: do not flash one as
   someone's only system. `build.sh` refuses it with Wi-Fi, key or password settings filled in.
 - The USB-C port has no CC resistors: if EDL does not see the device, suggest a USB-A to USB-C cable.
 - Mesa lives in `/usr` as the package `mesa-freedreno`, which provides `libgbm1`, `libegl-mesa0` and `libglx-mesa0`:
@@ -119,9 +119,13 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - Writing lk2nd to `boot` (over EDL or with `dd` from Debian) is a bootloader change: if it does not boot, only EDL
   brings the device back. Take the copy of `boot` first and ask before writing and before rebooting
   ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd-prepared-not-tried-on-a-device)).
-- The Wi-Fi setup takes the device off its Wi-Fi: never start it (`systemctl start thinksmart-setup`) on a device
-  reached over Wi-Fi without the person's "yes"; use `image/tools/setup-device-test.sh`, which schedules the way
-  back first.
+- The Wi-Fi setup opens an **open** access point on its own interface, `ap0`, next to the Wi-Fi connection on `wlan0`,
+  which stays (measured on one device: an access point on channel 6 with the client on channel 44). Still do not start it
+  (`systemctl start thinksmart-setup`) on a device reached over Wi-Fi without the person's "yes": it takes the screen
+  if it is free, and joining another network from the page moves the device there. For tests use
+  `image/tools/setup-device-test.sh`, which schedules the way back first. `ap0` needs a MAC address other than
+  `wlan0`'s ("Name not unique on network" otherwise), and its clients must never be forwarded: keep the
+  `thinksmart_setup` table.
 - Do not offer Volume Up at power-on (the `recovery` partition) as a way back: tried once with a rescue image there,
   it did not boot. EDL is the tested way back; lk2nd's `fastboot boot` is not tried yet.
 - `verify.sh` needs `systemctl`, `udevadm`, `dmsetup` and `nft` on the build machine (`build.sh` installs them); run on

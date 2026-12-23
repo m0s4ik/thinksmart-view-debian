@@ -59,7 +59,7 @@ v0.4).</sub>
 | 📷 **Front camera (optional)** | Samsung S5KC505A with jethac's driver (plus flip controls) and a patched DTB: raw RAW10 frames up to 2608×1960 through V4L2, libcamera 0.7 with auto exposure and the GPU debayering, upright, ~14 fps at 2560×1600 (`CAMERA=1`, or [by hand](driver/s5kc505a/README.md#installing)) |
 | 🔊 **Speaker** | TAS5782M amplifier with the out-of-tree driver, hardware volume (`Speaker Amp Master`), 16-bit playback |
 | 🎙️ **Microphones** | two digital microphones, ready for wake word and speech recognition |
-| 📶 **Wi-Fi** | QCA9379 (ath10k), NetworkManager profile from the build config, or from a phone through the setup network (v0.6, [tested on one device](docs/wifi-setup.md)) |
+| 📶 **Wi-Fi** | QCA9379 (ath10k), NetworkManager profile from the build config, or from a web page through the setup network (v0.6, [what is tested](docs/wifi-setup.md)) |
 | 🧭 **Sensors and keys** | BMA253 accelerometer (rotation), VCNL4200 ambient light and proximity, Vol+ / Vol− keys, camera shutter switch |
 | 🔒 **Access** | ssh with keys only, nftables firewall open only to your LAN |
 | 🌙 **Suspend** | `systemctl suspend`: under 0.5 W, Vol+ / Vol− or an RTC alarm wake it |
@@ -89,16 +89,19 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   initramfs, which is a newer postmarketOS version (3.12): **not booted on a device yet**
   ([docs/kernel.md](docs/kernel.md#without-a-device)).
 - **Generic image** (`GENERIC=1`): no Wi-Fi profile, user, ssh key, password, host keys or machine-id inside; host keys,
-  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup from a phone (below). **Not tested on a device**
+  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup (below). **Not tested on a device**
   ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a test and keeps only its
   checksum.
 - [Licences of a built image](docs/redistribution.md): what each component allows, and what an image that could be
   redistributed would have to leave out. Built images are still not to be redistributed.
-- **Wi-Fi setup from a phone** (tested on one device with an iPhone): a device without a saved Wi-Fi network opens its own
-  network `thinksmart-setup-xxxxxx`; a phone joins it (QR code on the screen), enters the code shown on the screen at
-  `http://10.42.0.1/` and picks the real network and a login as on a Raspberry Pi (user name and password, or the SSH keys of a GitHub
-  account, or a pasted key), optionally a host name and time zone, and a tick box to install
-  [home-companion](https://github.com/m0s4ik/home-companion) (or your own application) once it is online. Also on demand
+- **Wi-Fi setup, step by step**: a device without a saved Wi-Fi network opens its own network
+  `thinksmart-setup-xxxxxx`; a phone or a computer joins it (QR code on the screen) and enters the code shown on the
+  screen at `http://10.42.0.1/`. Then one step at a time, each checked before the next: the real network, tried at once
+  while the page stays open; a login as on a Raspberry Pi (user name with a password, the SSH keys of a GitHub account,
+  looked up while you type, or a pasted key); a tick box to install
+  [home-companion](https://github.com/m0s4ik/home-companion) (or your own application), host name and time zone; then
+  the progress, on the page and on the screen. The two Wi-Fi roles at once were measured by hand on one device; **the
+  new steps themselves are covered by unit tests only so far**. Also on demand
   (`systemctl start thinksmart-setup`), by itself after 10 minutes without any network when the saved one stays
   away (new router, new password), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).
@@ -203,7 +206,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
 - [ ] The GMEM fix proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
-- [x] Wi-Fi setup from a phone at the first boot (v0.6)
+- [x] Wi-Fi setup from a web page at the first boot (v0.6)
 - [ ] Generic image (`GENERIC=1`, v0.6: built, not booted on a device)
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
 - [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)

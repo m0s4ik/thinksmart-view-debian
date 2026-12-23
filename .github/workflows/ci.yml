@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Tools for the QR code and the picture tests
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qrencode zbar-tools python3-pil
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qrencode zbar-tools python3-pil nftables
       - name: Tests
         run: python3 -B -m unittest discover -s image/tests -v
 
