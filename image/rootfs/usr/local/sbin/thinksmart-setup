@@ -79,6 +79,8 @@ MAX_ICON = 64 << 10
 GITHUB_CHECKS = (30, 300)           # at most 30 GitHub names checked in 300 s
 GITHUB_TIME_S = 40                  # one check, tries included
 CLOCK_WAIT_S = 20                   # for the time from the network, before the first TLS connection
+CLIENTS_CHECK_S = 3                 # is anybody on the access point? (the phone may have left it by itself)
+AWAY_CHECKS = 2                     # that many empty answers in a row: show how to get in again
 AP_CHECK_S = 10                     # while waiting: is the access point still there?
 NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
 MAX_TRIES = 5                       # wrong codes before a new one
@@ -721,6 +723,11 @@ class NmSystem:
         if rc:
             raise SystemError_("firewall: " + err.strip())
 
+    def ap_clients(self):
+        """How many devices are on the access point now (None: could not ask)."""
+        rc, out, _ = self.run("iw", "dev", AP_IF, "station", "dump")
+        return None if rc else sum(1 for line in out.splitlines() if line.startswith("Station "))
+
     def ap_alive(self):
         """The access point is still up and its firewall rules are still there (a reload of nftables removes them)."""
         rc, out, _ = self.run("nmcli", "-t", "-f", "NAME", "connection", "show", "--active")
@@ -1060,6 +1067,8 @@ def draw_first(scr, state, matrix):
             y = n + 2
     scr.text(x, y, "ThinkSmart View", fg=WHITE, bold=True)
     scr.text(x + 16, y, "setup", fg=MUTED)
+    if state.get("away"):
+        scr.text(x, y + 1, "Nobody is on the setup network. Join again: the page goes on where it was.", fg=WARN)
     y += 3
     for n, line, value, more in (
             ("1", "Join the Wi-Fi", state.get("ssid", ""), "or scan the code (no password)" if matrix else "(no password)"),
@@ -1111,7 +1120,7 @@ def render(state, cols, rows, matrix=None, clock=time.localtime, tick=0):
     of what is being done."""
     scr = Screen(cols, rows)
     st = state.get("state", "")
-    if st == "waiting":
+    if st == "waiting" or (state.get("away") and st in ("active", "failed")):
         draw_first(scr, state, matrix)
         x = 6 if cols >= 120 else 2
         foot = ""
@@ -1511,6 +1520,8 @@ class Controller:
         self.retry_at = None
         self.done_at = None
         self.checked_at = 0
+        self.clients_at = 0
+        self.away = 0
         self.matrix = None
         self.tick = 0
 
@@ -1930,6 +1941,7 @@ class Controller:
             "code": self.code if up else "",
             "error": self.ap_error,
             "checklist": self._checklist() if self.phase != "waiting" else [],
+            "away": self.away >= AWAY_CHECKS and self.phase in ("active", "failed"),
             "network": self.current["ssid"] if self.current else "",
             "network_address": self.current["address"] if self.current else "",
             "hostname": self.hostname,
@@ -2036,6 +2048,14 @@ class Controller:
                     return False
             finally:
                 self.radio.release()
+        if now - self.clients_at >= CLIENTS_CHECK_S:
+            self.clients_at = now
+            n = self.sys.ap_clients()
+            with self.lock:
+                was = self.away >= AWAY_CHECKS
+                self.away = self.away + 1 if n == 0 else 0
+                if was != (self.away >= AWAY_CHECKS) and self.phase in ("active", "failed"):
+                    self._publish()               # the way in again while nobody is there, the list when they are back
         with self.lock:
             if any(item["state"] == "active" for item in self._checklist()):
                 self.tick += 1

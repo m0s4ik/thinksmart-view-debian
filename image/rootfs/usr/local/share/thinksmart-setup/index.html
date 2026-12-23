@@ -11,7 +11,7 @@
  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--mono)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 var(--mono);overflow-x:hidden}
 header{position:sticky;top:0;background:var(--bg);display:flex;justify-content:space-between;align-items:center;
  padding:.7rem 1rem;border-bottom:1px solid var(--ln);color:var(--mu);font-size:12px}
 .st{display:flex;align-items:center;gap:4px}
@@ -27,7 +27,7 @@ label.f{display:flex;align-items:baseline;gap:.75rem;border-bottom:1px solid #3a
 label.f span{color:var(--mu);flex:none;width:5.2rem}
 label.f input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--hi);font:inherit;padding:0;caret-color:var(--ac);border-radius:0}
 label.f:focus-within{border-color:var(--ac)}label.f.bad{border-color:var(--er)}label.f.good{border-color:var(--ok)}
-textarea{width:100%;min-height:5.5rem;margin-top:.6rem;background:none;border:1px solid #3a424b;color:var(--hi);font:13px/1.4 var(--mono);padding:.5rem;border-radius:0}
+textarea{width:100%;min-height:5.5rem;margin-top:.6rem;background:none;border:1px solid #3a424b;color:var(--hi);font:16px/1.4 var(--mono);padding:.5rem;border-radius:0}
 button{display:block;width:100%;margin-top:1.1rem;padding:.8rem;border:1px solid #e6e9ed;border-radius:0;background:#e6e9ed;color:#000;font:700 15px var(--mono);cursor:pointer}
 button::before{content:"[ "}button::after{content:" ]"}
 button.sec{background:none;color:var(--fg);border-color:#4a525b;margin-top:.6rem}

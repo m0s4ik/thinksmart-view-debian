@@ -122,6 +122,9 @@ class FakeSystem:
         assert on or not self.ap, "firewall rules gone while the access point is up"
         self.fw = on
 
+    def ap_clients(self):
+        return getattr(self, "clients", 1)
+
     def ap_alive(self):
         return self.alive
 
@@ -848,10 +851,29 @@ class Wizard(unittest.TestCase):
             self.assertNotIn(secret, text)
         self.assertNotIn(ctl.code, "\n".join(lines))
 
+    def test_nobody_on_the_setup_network_shows_the_way_in_again(self):
+        ctl, system, clock, states, do = opened()
+        self.assertFalse(ctl.state()["away"])
+        system.clients = 0                                # the phone left the network by itself
+        for _ in range(4):
+            clock.t += 3
+            ctl.step()
+        st = ctl.state()
+        self.assertTrue(st["away"])
+        self.assertEqual(st["state"], "active")           # the step is kept: the page goes on where it was
+        text = ts.render(st, 160, 50).plain()
+        self.assertIn("Join again", text)
+        self.assertIn(ctl.code[:3], st["code"])
+        system.clients = 1
+        clock.t += 3
+        ctl.step()
+        self.assertFalse(ctl.state()["away"])
+        self.assertIn("page opened", ts.render(ctl.state(), 160, 50).plain())
+
     def test_state_file_fields(self):
         ctl, system, clock, states, do = opened()
         self.assertEqual(set(states[-1]), {"version", "state", "step", "ssid", "address", "url", "wifi_qr", "code", "error",
-                                           "checklist", "network", "network_address", "hostname", "username", "closes_at",
+                                           "checklist", "away", "network", "network_address", "hostname", "username", "closes_at",
                                            "updated"})
         self.assertEqual((states[0]["state"], states[0]["code"], states[0]["version"]), ("starting", "", 2))
 
