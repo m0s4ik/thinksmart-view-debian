@@ -218,12 +218,12 @@ $("keep").onclick=async()=>{const r=await post("keep");if(!r.ok)choosing=true;aw
 $("change").onclick=()=>{choosing=true;drawWifi()};
 $("wifi-back").onclick=$("login-back").onclick=$("fix").onclick=async()=>{await post("back");choosing=false;await refresh()};
 // login
-let ghSeq=0,ghOk=false,ghTouched=false;
+let ghSeq=0,ghOk=false;
 const how=()=>document.querySelector("input[name=how]:checked").value;
 function drawLogin(first){$("wifi-ok").textContent="✓ connected to "+S.wifi.ssid;$("login-skip").hidden=S.login.required;
  if(!first)return;const l=S.login;
  if(l.username&&!$("user").value){$("user").value=l.username;const h=document.querySelector("input[name=how][value="+l.how+"]");if(h)h.checked=true;
-  if(l.github){$("gh").value=l.github;ghTouched=true}}
+  if(l.github)$("gh").value=l.github}
  loginCheck();if(how()==="github")ghCheck();else if(!$("user").value)$("user").focus()}
 function loginCheck(){const u=$("user").value.trim(),uok=/^[a-z][a-z0-9_-]{0,30}$/.test(u)&&u!=="root";
  say("login-e","");
@@ -244,8 +244,8 @@ async function ghCheck(){const n=$("gh").value.trim().replace(/^@/,""),me=++ghSe
   if(g&&g.name===n&&g.state!=="checking")break;await wait(700);if(old())return}
  if(g.state==="ok"){ghOk=true;$("gh-f").className="f good";st.className="ok";st.textContent="✓ "+g.keys+(g.keys===1?" key":" keys")+" found for "+n;loginCheck();return}
  bad(g.error);if(g.retry){await wait(10000);if(!old())ghCheck()}}
-$("user").oninput=()=>{if(!ghTouched){$("gh").value=$("user").value.trim();if(how()==="github")ghCheck();else ghOk=false}loginCheck()};
-$("gh").oninput=()=>{ghTouched=true;ghCheck()};
+$("user").oninput=loginCheck;      // the GitHub name is never guessed from the user name: someone else's keys would get in
+$("gh").oninput=ghCheck;
 for(const r of document.querySelectorAll("input[name=how]"))r.onchange=()=>{loginCheck();if(how()==="github"&&!ghOk)ghCheck()};
 $("pw").oninput=$("key").oninput=loginCheck;
 $("login-go").onclick=async()=>{const b=$("login-go"),h=how();if(b.disabled)return;busy(b,"checking");
