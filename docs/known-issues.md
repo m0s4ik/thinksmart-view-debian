@@ -111,7 +111,7 @@
   `gmem_key_init()` counted the depth/stencil buffer's MSAA samples twice (`layout.cpp` already includes them), so
   with 4x MSAA even the smallest bin did not fit in GMEM and `calc_nbins()` kept adding bins forever: the thread spun
   at 100 %, the page hung. Seen with WebKit's GPU 2D canvas, WebGL and, with WPE 2.54, some ordinary Home Assistant
-  dashboards; in every Mesa up to 26.3.2 and in Mesa's main branch (checked 2026-12-09). Root cause found by lzl51230
+  dashboards; in every Mesa up to 26.3.3 (checked 2026-12-23) and in Mesa's main branch (checked 2026-12-09). Root cause found by lzl51230
   ([rickx/ubuntu-thinksmart#5](https://github.com/rickx/ubuntu-thinksmart/pull/5)). On the device, a 1280x800 FBO
   with 4x MSAA and Z24S8: 60 frames in 0.5 s with the patch, a hang without. **From v0.5 on, drop
   `FD_MESA_DEBUG=sysmem`** wherever you set it. On older images (`26.3.0-1` and earlier) it is still the workaround

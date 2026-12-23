@@ -58,7 +58,7 @@ host keys, so your ssh client does not complain after a reflash) as long as you 
 ## What is in the image
 
 Debian `minbase` with systemd, NetworkManager, OpenSSH, nftables, ALSA (with the ThinkSmart UCM profile), Python 3
-with venv, DejaVu fonts, a reduced Mesa for the GPU (package `mesa-freedreno`, Mesa 26.3.2 behind Debian's
+with venv, DejaVu fonts, a reduced Mesa for the GPU (package `mesa-freedreno`, Mesa 26.3.3 behind Debian's
 libglvnd, no LLVM: [docs/kernel.md](../docs/kernel.md#mesa)); the kernel, modules (including `snd-soc-tas5782m` and,
 when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt `q6asm` and `q6asm-dai`), firmware and `msm-firmware-loader`. Details in
 [docs/boot.md](../docs/boot.md).
@@ -300,7 +300,7 @@ and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-
 
 Three files, no reboot needed for the first, one reboot for the other two, and the optional Wi-Fi setup:
 
-- the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.2-1_arm64.deb` (from `build-mesa.sh` or
+- the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.3-1_arm64.deb` (from `build-mesa.sh` or
   the CI artifact), then restart the programs that draw;
 - the Wi-Fi setup (optional, [docs/wifi-setup.md](../docs/wifi-setup.md)): `apt install --no-install-recommends
   qrencode dnsmasq-base`; copy `thinksmart-setup` and `thinksmart-setup-needed` to `/usr/local/sbin/` (755),

@@ -61,7 +61,7 @@ the stock zap shader lives) does not survive repartitioning, which is why the za
   **BSD-3-Clause** per the package. OK; keep the notice.
 - **Our files** (`image/rootfs/`, `rootfs-generic/`, scripts): GPL-3.0-or-later; `msm-firmware-loader.sh` MIT.
   Source: this repository.
-- **`mesa-freedreno`** (our build of Mesa 26.3.2): MIT for the most part (some files under other permissive
+- **`mesa-freedreno`** (our build of Mesa 26.3.3): MIT for the most part (some files under other permissive
   licences: see Mesa's `docs/license.rst`). OK; ship the copyright file (the package has none yet: a gap to close
   before any publication) and, for good practice, the Mesa tarball and `image/mesa-patches/`.
 - **WPE WebKit backport** (`WEB=1` only): LGPL-2.1-or-later and BSD-2-Clause. LGPL needs the source of the shipped
