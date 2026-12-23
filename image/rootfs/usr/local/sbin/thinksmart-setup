@@ -256,6 +256,15 @@ def connect_reason(ssid, err):
     return f"Could not join {ssid}: {msg[:200]}"
 
 
+def refine_reason(reason, ssid, seen, has_password):
+    """NetworkManager reports a wrong WPA password as "network not found" (the access point drops the handshake
+    until the association times out: seen on a device). If the scan a moment earlier found the network and a
+    password was given, the password is the likely cause."""
+    if seen and has_password and "was not found" in reason:
+        return f"Could not join {ssid}: no answer from it. Most likely the password is wrong."
+    return reason
+
+
 def load_defaults(path=DEFAULTS):
     cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15"}
     try:
@@ -457,6 +466,12 @@ class NmSystem:
 
 BLACK, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE = range(8)
 DEFAULT = -1
+# One accent colour, the page's (index.html, dark scheme). On the framebuffer the colours are exactly the page's;
+# on a plain text console (ANSI colours only) the nearest ones.
+ACCENT = CYAN
+PALETTE = {DEFAULT: (0xe8, 0xea, 0xed), BLACK: (0, 0, 0), WHITE: (0xff, 0xff, 0xff), ACCENT: (0x58, 0xa6, 0xff),
+           RED: (0xff, 0x7b, 0x72), GREEN: (0x56, 0xd3, 0x64)}
+BACKGROUND = (0, 0, 0)
 
 # 3x5 digits for the code, one "pixel" = two cells side by side (8x16 font: square)
 DIGITS = {
@@ -559,7 +574,7 @@ def draw_code(scr, x, y, code):
         for r, bits in enumerate(DIGITS.get(d, DIGITS["0"])):
             for c, bit in enumerate(bits):
                 if bit == "#":
-                    scr.text(x + i * 8 + c * 2, y + r, "  ", bg=YELLOW)
+                    scr.text(x + i * 8 + c * 2, y + r, "  ", bg=ACCENT)
     return len(code) * 8 - 2, 5
 
 
@@ -569,12 +584,13 @@ def render(state, cols, rows, matrix=None, clock=time.localtime):
     st = state.get("state", "")
     if st in ("waiting", "error") and state.get("ssid"):
         qw = qh = 0
-        side = matrix is not None and cols >= (len(matrix) + 4) * 2 + 52
+        side = matrix is not None and cols >= (len(matrix) + 4) * 2 + 56
+        qx = 6 if side else 2                             # beside the text: a wider margin from the screen's edge
         if matrix is not None:
             qh = (len(matrix) + 4)
             top = max(0, (rows - qh) // 2) if side else 1
-            qw, qh = draw_qr(scr, 2, top, matrix)
-        x = 2 + qw + 4 if side else 2
+            qw, qh = draw_qr(scr, qx, top, matrix)
+        x = qx + qw + 4 if side else 2
         width = cols - x - 2
         y = max(1, (rows - 24) // 2) if side else (2 + qh + 1 if matrix is not None else 2)
         scr.text(x, y, "Wi-Fi setup", fg=WHITE, bold=True)
@@ -582,12 +598,12 @@ def render(state, cols, rows, matrix=None, clock=time.localtime):
         if state.get("error"):
             y = scr.wrap(x, y, state["error"], width, fg=RED, bold=True) + 1
         scr.text(x, y, "1. Join the Wi-Fi network", fg=WHITE)
-        scr.text(x + 3, y + 1, state["ssid"], fg=YELLOW, bold=True)
+        scr.text(x + 3, y + 1, state["ssid"], fg=ACCENT, bold=True)
         scr.text(x + 3, y + 2, ("(scan the code on the left: no password)" if side else
                                 "(scan the code above: no password)") if matrix else "(no password)", fg=WHITE)
         y += 4
         scr.text(x, y, "2. Open", fg=WHITE)
-        scr.text(x + 3, y + 1, state.get("url", ""), fg=YELLOW, bold=True)
+        scr.text(x + 3, y + 1, state.get("url", ""), fg=ACCENT, bold=True)
         y += 3
         if state.get("code"):
             scr.text(x, y, "3. Enter this code:", fg=WHITE)
@@ -605,7 +621,7 @@ def render(state, cols, rows, matrix=None, clock=time.localtime):
         lines = {
             "starting": [("Wi-Fi setup", WHITE, True), ("Starting the setup network...", WHITE, False)],
             "connecting": [("Wi-Fi setup", WHITE, True),
-                           (f"Connecting to {state.get('network', '')}...", YELLOW, True),
+                           (f"Connecting to {state.get('network', '')}...", ACCENT, True),
                            ("If it does not work, the setup network comes back with the reason.", WHITE, False)],
             "connected": [("Wi-Fi setup", WHITE, True), (f"Connected to {state.get('network', '')}", GREEN, True),
                           (f"Address: {state.get('network_address') or 'unknown'}", WHITE, False)],
@@ -647,11 +663,127 @@ def screen_taken():
     return False
 
 
+KDFONTOP, KD_FONT_OP_GET = 0x4B72, 1
+
+
+def console_font(tty_fd):
+    """The console's font -> (width, height, [glyph rows as ints, most significant bit = left pixel]); None if the
+    kernel does not give it. Glyph number = character code for ASCII in the kernel's fonts."""
+    import ctypes
+    count, pitch = 512, 4                                     # the kernel stores 32 rows of up to 32 pixels
+    buf = (ctypes.c_ubyte * (count * 32 * pitch))()
+    # struct console_font_op { unsigned op, flags, width, height, charcount; unsigned char *data; }
+    op = bytearray(struct.pack("IIIIIxxxxP", KD_FONT_OP_GET, 0, 32, 32, count, ctypes.addressof(buf)))
+    try:
+        fcntl.ioctl(tty_fd, KDFONTOP, op)
+    except OSError:
+        return None
+    _, _, width, height, count, _ = struct.unpack("IIIIIxxxxP", op)
+    if not (0 < width <= 32 and 0 < height <= 32 and count >= 128):
+        return None
+    per_row = (width + 7) // 8
+    raw = bytes(buf)
+    glyphs = []
+    for g in range(count):
+        base = g * 32 * per_row
+        glyphs.append([int.from_bytes(raw[base + r * per_row:base + (r + 1) * per_row], "big") >> (per_row * 8 - width)
+                       for r in range(height)])
+    return width, height, glyphs
+
+
+def rasterize(scr, font, width, height):
+    """The cells of a Screen as one byte per pixel (an index into the list of colours returned with it), width x
+    height, the grid starting at the top left. Bold is not drawn: thickening an 8-pixel font smears it (seen on a
+    device); the colours tell the lines apart."""
+    fw, fh, glyphs = font
+    colours = [BACKGROUND]
+    index = {}
+
+    def colour(c, back):
+        rgb = BACKGROUND if (back and c == DEFAULT) else PALETTE.get(c, PALETTE[DEFAULT])
+        if rgb not in index:
+            index[rgb] = len(colours) if rgb != BACKGROUND else 0
+            if rgb != BACKGROUND:
+                colours.append(rgb)
+        return index[rgb]
+
+    px = bytearray(width * height)
+    runs = {}
+    for cy, row in enumerate(scr.cells):
+        for cx, (ch, fg, _bold, bg) in enumerate(row):
+            if ch == " " and bg == DEFAULT:
+                continue
+            f, b = colour(fg, False), colour(bg, True)
+            x0, y0 = cx * fw, cy * fh
+            if x0 + fw > width or y0 + fh > height:
+                continue
+            for r, bits in enumerate(glyphs[ord(ch)] if ch != " " else [0] * fh):
+                key = (bits, f, b)
+                run = runs.get(key)
+                if run is None:
+                    run = runs[key] = bytes(f if bits >> (fw - 1 - i) & 1 else b for i in range(fw))
+                at = (y0 + r) * width + x0
+                px[at:at + fw] = run
+    return px, colours
+
+
+def turn(px, width, height, rotate):
+    """Pixels of a landscape picture (width x height, as the person sees the device on its stand) in the order of
+    the panel's own rows (height pixels per row, width rows). rotate 3: the panel's top is at the person's right
+    (the ThinkSmart View on its stand); 1: at the left."""
+    if rotate == 3:
+        return b"".join(px[x::width] for x in range(width - 1, -1, -1))
+    return b"".join(px[x::width][::-1] for x in range(width))
+
+
+class Framebuffer:
+    """Draws the screen's cells as pixels on /dev/fb0, turned for the stand. The kernel's text console cannot turn
+    on this device (CONFIG_FRAMEBUFFER_CONSOLE_ROTATION is off in its kernel; writing fbcon/rotate does nothing),
+    so the text is drawn here with the console's own font. The terminal stays a (cleared) text console."""
+
+    def __init__(self, tty_fd, rotate, dev="/dev/fb0", sysfs="/sys/class/graphics/fb0"):
+        with open(f"{sysfs}/virtual_size") as f:
+            self.pw, self.ph = (int(v) for v in f.read().strip().split(","))
+        with open(f"{sysfs}/bits_per_pixel") as f:
+            if int(f.read()) != 32:
+                raise OSError("framebuffer is not 32 bits per pixel")
+        with open(f"{sysfs}/stride") as f:
+            self.stride = int(f.read())
+        self.font = console_font(tty_fd)
+        if self.font is None:
+            raise OSError("no console font")
+        self.rotate = rotate
+        self.width, self.height = self.ph, self.pw            # the landscape picture
+        self.cols, self.rows = self.width // self.font[0], self.height // self.font[1]
+        self.fd = os.open(dev, os.O_RDWR)
+
+    def draw(self, scr):
+        px, colours = rasterize(scr, self.font, self.width, self.height)
+        panel = turn(px, self.width, self.height, self.rotate)
+        out = bytearray(len(panel) * 4)                       # XRGB8888, little endian: B, G, R, X
+        for channel in range(3):
+            out[channel::4] = panel.translate(bytes(c[2 - channel] for c in colours).ljust(256, b"\0"))
+        row = self.pw * 4
+        if self.stride == row:
+            os.pwrite(self.fd, out, 0)
+        else:
+            for y in range(self.ph):
+                os.pwrite(self.fd, out[y * row:(y + 1) * row], y * self.stride)
+
+    def close(self):
+        try:
+            os.pwrite(self.fd, bytes(self.stride * self.ph), 0)
+        except OSError:
+            pass
+        os.close(self.fd)
+
+
 class Console:
     """Draws on a free virtual terminal (CONSOLE_VT, default 8: logind starts gettys on 1-6 only), turned for the
-    landscape stand (CONSOLE_ROTATE, fbcon 0-3). CONSOLE=auto draws only if the screen is a text console: an
-    application that shows its own picture (DRM master, or KD_GRAPHICS) keeps it, and reads state.json instead.
-    CONSOLE=off: never."""
+    landscape stand (CONSOLE_ROTATE: 3 = the panel's top at the person's right, 1 = at the left; drawn as pixels
+    on the framebuffer, see Framebuffer; 0 or no framebuffer: plain text on the console, not turned).
+    CONSOLE=auto draws only if the screen is a text console: an application that shows its own picture (DRM
+    master, or KD_GRAPHICS) keeps it, and reads state.json instead. CONSOLE=off: never."""
 
     def __init__(self, cfg):
         self.mode = cfg.get("CONSOLE", "auto")
@@ -659,6 +791,7 @@ class Console:
         self.rotate = cfg.get("CONSOLE_ROTATE", "3")
         self.prev = None
         self.fd = None
+        self.fb = None
         self.last = None
 
     def _fg_vt(self):
@@ -696,12 +829,13 @@ class Console:
                     if self._fg_vt()[0] == self.vt:
                         break
                     time.sleep(0.05)
-            if self.rotate in ("0", "1", "2", "3") and self._fg_vt()[0] == self.vt:
+            if self.rotate in ("1", "3") and self._fg_vt()[0] == self.vt:
                 try:
-                    with open("/sys/class/graphics/fbcon/rotate", "w") as f:   # this console only
-                        f.write(self.rotate)
-                except OSError:
-                    pass
+                    os.write(self.fd, b"\033[0m\033[?25l\033[H\033[2J")   # an empty console under the pixels
+                    self.fb = Framebuffer(self.fd, int(self.rotate))
+                except (OSError, ValueError) as e:
+                    log(f"thinksmart-setup: no framebuffer ({e}), plain text on the console")
+                    self.fb = None
             return True
         except OSError as e:
             log(f"thinksmart-setup: no console ({e}), state.json only")
@@ -709,6 +843,8 @@ class Console:
             return False
 
     def size(self):
+        if self.fb is not None:
+            return self.fb.cols, self.fb.rows
         try:
             rows, cols = struct.unpack("HHHH", fcntl.ioctl(self.fd, 0x5413, b"\0" * 8))[:2]   # TIOCGWINSZ
             return cols, rows
@@ -723,10 +859,14 @@ class Console:
             self.mode = "off"
             return
         cols, rows = self.size()
-        data = render(state, cols, rows, matrix).ansi()
+        scr = render(state, cols, rows, matrix)
+        data = scr.ansi()
         if data != self.last:
             try:
-                os.write(self.fd, data.encode())
+                if self.fb is not None:
+                    self.fb.draw(scr)
+                else:
+                    os.write(self.fd, data.encode())
                 self.last = data
             except OSError:
                 pass
@@ -734,6 +874,9 @@ class Console:
     def close(self):
         if self.fd is None:
             return
+        if self.fb is not None:
+            self.fb.close()
+            self.fb = None
         try:
             os.write(self.fd, b"\033[0m\033[H\033[2J")
             # back to the console that was shown before, unless an application has taken the screen meanwhile
@@ -962,6 +1105,8 @@ class Controller:
             self._set(phase="connected", network_address=self.sys.address(self.iface),
                       done_at=self.clock() + CONNECTED_SHOW_S, deadline=None)
             return
+        reason = refine_reason(reason, req["ssid"], any(n["ssid"] == req["ssid"] for n in self.networks),
+                               bool(req["psk"]))
         log(f"thinksmart-setup: {reason}")
         self._set(network="")
         self._ap_up(reason)

@@ -5,10 +5,10 @@ without `WIFI_SSID`), it opens its own Wi-Fi network, and a phone gives it the r
 demand on a device that already has a network. An image built with `WIFI_SSID` behaves as before: the boot check
 finds the profile and nothing else runs.
 
-**Not tested on a device yet.** The logic is covered by unit tests without Wi-Fi (`image/tests/`), the firewall rules
-were loaded into a real nftables ruleset in a network namespace, the screen was rendered at the console's size and its
-QR code decoded. The access point itself, the page on a phone and the console on the panel need a device:
-[the guarded test](#testing-on-a-device).
+**Tested on one device** (Himax panel, an iPhone) with [the guarded test](#testing-on-a-device), on a device that
+already had a network: the QR code, the page, a wrong code, a wrong Wi-Fi password and the right one. Not tested: a
+first boot without any saved network (the generic image), Android phones, a hidden network, the optional settings.
+The logic is also covered by unit tests without Wi-Fi (`image/tests/`).
 
 The idea and the open network with a code on the screen come from
 [casdr/thinksmart-view-kiosk](https://github.com/casdr/thinksmart-view-kiosk) (MIT), which has the same setup for its
@@ -74,14 +74,18 @@ gesture for it runs `systemctl start thinksmart-setup`. Without an application, 
 ## On the screen
 
 The system has no graphical interface, so the instructions go to a text console: **virtual terminal 8** (logind
-starts login prompts only on 1-6), turned for the stand (fbcon rotation 3, counter-clockwise: the panel is 800×1280
-portrait, the device stands in landscape), which with the kernel's 8×16 font gives **160×50 characters** (100×80
-without the rotation). The service switches to it, and back to the previous terminal when it ends.
+starts login prompts only on 1-6), turned for the stand: the panel is 800×1280 portrait and the device stands in
+landscape. The kernel's console cannot turn here (`CONFIG_FRAMEBUFFER_CONSOLE_ROTATION` is off in the device's
+kernel, and writing `fbcon/rotate` does nothing), so the program draws the same grid of characters as pixels on
+`/dev/fb0`, turned, with the console's own 8×16 font: **160×50 characters**, about 0.3 s per screen. The colours are
+the page's (one blue accent, red for an error, green when connected). Without a framebuffer it falls back to plain
+text on the console, not turned (100×80). The service switches to the terminal, and back to the previous one when it
+ends.
 
 The QR code (`WIFI:T:nopass;S:thinksmart-setup-xxxxxx;;`, which phone cameras offer to join) comes from `qrencode`
 (version 4 at error correction M, 33 modules) and is drawn with two character cells per module, so each module is a
-16×16 pixel square: 37×37 modules with the quiet zone = 592 pixels, about 8 cm on the panel. Light modules use the
-console's white background (grey `#aaaaaa`), dark ones black; the unit test decodes this at both console sizes. The
+16×16 pixel square: 37×37 modules with the quiet zone = 592 pixels, about 8 cm on the panel. Light modules are white, dark ones black, with 48 pixels of margin from
+the screen's edge (on a plain text console: the console's white, grey `#aaaaaa`); the unit test decodes this at both console sizes. The
 code is drawn in large digits (3×5 blocks of 16×16 pixels). An example at 160×50 (`thinksmart-setup render --plain`;
 `#` = white cell: the QR code's light modules and quiet zone; `+` = coloured cell: its dark modules, the code's digits):
 
@@ -118,7 +122,8 @@ font package.)
 used only when no program is DRM master (`/sys/kernel/debug/dri/*/clients`; KMS programs often leave the terminal in
 text mode, so that alone does not tell) and the terminal is not in graphics mode. Otherwise, and with `CONSOLE=off`,
 the application shows the setup itself from the state file. Settings in `/etc/default/thinksmart-setup`: `CONSOLE`
-(`auto`, `off`, `force`), `CONSOLE_VT`, `CONSOLE_ROTATE` (0-3, empty: untouched), `FALLBACK_MINUTES`.
+(`auto`, `off`, `force`), `CONSOLE_VT`, `CONSOLE_ROTATE` (`3`: the panel's top at the person's right, as on the
+ThinkSmart View's stand; `1`: at the left; `0`: plain text, not turned), `FALLBACK_MINUTES`.
 
 ## State file (for applications)
 

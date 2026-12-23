@@ -232,6 +232,39 @@ class Formats(unittest.TestCase):
             "Home", "Error: Connection activation failed: IP configuration could not be reserved"))
         self.assertIn("within", ts.connect_reason("Home", "Error: Timeout expired (60 seconds)"))
 
+    def test_wrong_password_reported_as_not_found(self):
+        """Seen on a device: NetworkManager ends a wrong WPA password with ssid-not-found."""
+        found = ts.connect_reason("Home", "Error: Connection activation failed: The Wi-Fi network could not be found")
+        self.assertIn("password is wrong", ts.refine_reason(found, "Home", seen=True, has_password=True))
+        self.assertEqual(ts.refine_reason(found, "Home", seen=False, has_password=True), found)   # really not there
+        self.assertEqual(ts.refine_reason(found, "Home", seen=True, has_password=False), found)   # open network
+        other = "Joined Home but got no address from it (DHCP)."
+        self.assertEqual(ts.refine_reason(other, "Home", seen=True, has_password=True), other)
+
+    def test_pixels_turned_for_the_stand(self):
+        """Framebuffer drawing: cells -> pixels with a font, then the panel's own row order."""
+        glyphs = [[0] * 4 for _ in range(128)]
+        glyphs[ord("A")] = [0b1000, 0, 0, 0]              # one pixel, top left of the cell
+        font = (4, 4, glyphs)
+        scr = ts.Screen(3, 2)                              # 12 x 8 pixels, landscape
+        scr.text(0, 0, "A", fg=ts.ACCENT)
+        scr.text(2, 1, " ", bg=ts.WHITE)                   # a filled cell, bottom right
+        px, colours = ts.rasterize(scr, font, 12, 8)
+        self.assertEqual(colours[0], ts.BACKGROUND)
+        self.assertEqual(colours[px[0]], ts.PALETTE[ts.ACCENT])
+        self.assertEqual(sum(1 for v in px if colours[v] == ts.PALETTE[ts.ACCENT]), 1)
+        self.assertEqual(sum(1 for v in px if colours[v] == ts.PALETTE[ts.WHITE]), 16)
+        # rotate 3: the panel is 8 wide and 12 high, its top at the person's right. The person's top left pixel
+        # is the panel's bottom left; the person's bottom right is the panel's top right
+        panel = ts.turn(px, 12, 8, 3)
+        self.assertEqual(len(panel), 96)
+        self.assertEqual(colours[panel[11 * 8 + 0]], ts.PALETTE[ts.ACCENT])
+        self.assertEqual(colours[panel[0 * 8 + 7]], ts.PALETTE[ts.WHITE])
+        # rotate 1: the other way round
+        panel = ts.turn(px, 12, 8, 1)
+        self.assertEqual(colours[panel[0 * 8 + 7]], ts.PALETTE[ts.ACCENT])
+        self.assertEqual(colours[panel[11 * 8 + 0]], ts.PALETTE[ts.WHITE])
+
     def test_drm_master(self):
         head = "             command  tgid dev master a   uid      magic       name   id\n"
         app = "      home-companion  1662   0   y    y   989          0    <unset>   10\n"
