@@ -85,7 +85,7 @@ PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
   network-manager wpasupplicant openssh-server nftables avahi-daemon
   alsa-utils alsa-ucm-conf python3 python3-venv python3-pip
   iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata locales e2fsprogs
-  fonts-dejavu-core dmsetup qrencode dnsmasq-base sudo"
+  fonts-dejavu-core fbterm dmsetup qrencode dnsmasq-base sudo"
 # AIRPLAY=1: what an AirPlay receiver built on UxPlay needs at run time (the receiver itself comes with the
 # application): GStreamer with its base (appsrc, audioconvert), good (v4l2 decoders on venus, capssetter) and libav
 # (AAC, ALAC) plugins, libplist and avahi's dns_sd compatibility library. Of the bad plugins it needs only h264parse
@@ -111,6 +111,8 @@ CAMERA_PACKAGES="gstreamer1.0-tools"
 CAMERA_UDEV_RULE=etc/udev/rules.d/70-camera-dma-heap.rules
 CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
 # sudo: for the user made in the Wi-Fi setup (as a Raspberry Pi's first user)
+# fbterm (164 kB, with fonts-dejavu-core): the status and the login on the screen, turned as the device stands
+# (thinksmart-console.service; the kernel's own console cannot be turned)
 # qrencode, dnsmasq-base: the Wi-Fi setup (thinksmart-setup, docs/wifi-setup.md): the QR code on the screen, and
 # DHCP/DNS of NetworkManager's shared connection for its access point (dnsmasq-base is the program only, no service).
 # dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). /boot and the root file system
@@ -559,7 +561,8 @@ if [ -n "$APPS_TICKED" ]; then
     sed -i "s|^APPS_TICKED=.*|APPS_TICKED=\"$APPS_TICKED\"|" "$R/etc/default/thinksmart-setup"
 fi
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console \
-    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer thinksmart-info
+    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer thinksmart-console
+in_chroot systemctl mask getty@tty1.service
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 if [ "$GENERIC" = 1 ]; then
     in_chroot systemctl enable thinksmart-ssh-keygen.service

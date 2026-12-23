@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# What thinksmart-console.service runs inside fbterm: the status (thinksmart-setup info --terminal), then a user name
+# read from the keyboard and handed to login. SIGUSR1 draws the status again (NetworkManager's dispatcher when the
+# connection changes, the setup when it ends): it interrupts the wait for a name, and is put off while someone is
+# logged in. After a session the script ends and the service starts it again on a fresh terminal.
+PIDFILE=/run/thinksmart-console.pid
+echo $$ > "$PIDFILE"
+again=0
+trap 'again=1' USR1
+trap 'rm -f "$PIDFILE"' EXIT
+while :; do
+    again=0
+    /usr/local/sbin/thinksmart-setup info --terminal 2>/dev/null || printf '\n  user: '
+    if read -r user; then
+        [ -n "$user" ] || continue
+        # login wants a session of its own with this terminal (as under getty), or it stops at the first read
+        setsid --ctty --wait /bin/login -- "$user"
+        exit 0      # login hangs the terminal up when the session ends: the service starts a new one
+    elif [ "$again" = 0 ]; then
+        exit 0      # not a signal: the terminal is gone
+    fi
+done

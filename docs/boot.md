@@ -147,7 +147,7 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
 - **Services**: `msm-firmware-loader`, `thinksmart-audio`, `thinksmart-boot-report` and its `-done` unit
   ([above](#boot-report)), `thinksmart-setup-boot` (a oneshot sh check of NetworkManager's keyfiles, about 15 ms: with a
   saved Wi-Fi network nothing else runs; without one it starts `thinksmart-setup`, [wifi-setup.md](wifi-setup.md)),
-  NetworkManager, ssh, timesyncd, nftables, avahi-daemon; login on the screen (`getty@tty1`).
+  NetworkManager, ssh, timesyncd, nftables, avahi-daemon; status and login on the screen (`thinksmart-console`, [wifi-setup.md](wifi-setup.md#when-nothing-else-is-on-the-screen)).
 - **Splash** (optional, done by an application): the screen is free about 12 s after the kernel starts (17.5 s
   in v0.3, [above](#boot-time)). The framebuffer is `/dev/fb0` (800×1280, BGRX); a unit with
   `DefaultDependencies=no` that loads `msm` and the panel module itself (without waiting for udev) and copies a

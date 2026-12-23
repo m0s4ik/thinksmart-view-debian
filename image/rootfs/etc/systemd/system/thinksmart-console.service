@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# The screen when nothing else shows a picture (docs/wifi-setup.md, "When nothing else is on the screen"): the
+# network, the address and the ssh line, and under them a login for a keyboard plugged into the device. In place of
+# getty@tty1: the kernel's console cannot be turned (no CONFIG_FRAMEBUFFER_CONSOLE_ROTATION), fbterm draws its own
+# letters turned as the device stands (CONSOLE_ROTATE in /etc/default/thinksmart-setup, as the setup).
+[Unit]
+Description=Status and login on the screen
+After=systemd-user-sessions.service thinksmart-clear-console.service thinksmart-setup-boot.service
+Conflicts=getty@tty1.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+EnvironmentFile=-/etc/default/thinksmart-setup
+ExecStart=/bin/sh -c 'exec /usr/bin/fbterm -r "$${CONSOLE_ROTATE:-3}" -n "DejaVu Sans Mono" -s 17 -- /usr/local/sbin/thinksmart-console'
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

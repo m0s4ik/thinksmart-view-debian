@@ -1,7 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Andrea Mattera
-# The status screen follows the Wi-Fi connection (thinksmart-info.service).
-case "$2" in
-    up|down|dhcp4-change|hostname) exec systemctl --no-block start thinksmart-info.service ;;
-esac

@@ -214,6 +214,40 @@ the application shows the setup itself from the state file. Settings in `/etc/de
 (`auto`, `off`, `force`), `CONSOLE_VT`, `CONSOLE_ROTATE` (`3`: the panel's top at the person's right, as on the
 ThinkSmart View's stand; `1`: at the left; `0`: plain text, not turned), `FALLBACK_MINUTES`.
 
+## When nothing else is on the screen
+
+Once the setup has ended, and at every start, the screen shows the device's status and a login, turned as the
+device stands (`thinksmart-console.service`, in place of `getty@tty1`):
+
+```
+ThinkSmart View kitchen-display
+
+[✓] wifi        Home
+[✓] address     198.51.100.7
+[✓] login       alex
+
+✓ ready
+
+log in from a computer on the same network
+$ ssh alex@kitchen-display.local
+$ ssh alex@198.51.100.7
+
+Another network or account: sudo systemctl start thinksmart-setup
+
+keyboard login  user:
+```
+
+- The status is drawn again when the Wi-Fi connection changes (NetworkManager's dispatcher sends `SIGUSR1` to
+  `/run/thinksmart-console.pid`) and when the setup ends. Without a network it says that the setup opens by itself
+  after `OFFLINE_MINUTES`; without an account, that a restart opens the setup again.
+- A USB keyboard logs in under it: the name typed is handed to `login`. An account made with SSH keys only has no
+  password, and the screen says so (`passwd` over ssh gives it one). After a session the terminal starts afresh.
+- The kernel's console cannot be turned on this device (no `CONFIG_FRAMEBUFFER_CONSOLE_ROTATION`), so the terminal is
+  `fbterm` (164 kB) with DejaVu Sans Mono, turned by `CONSOLE_ROTATE` like the setup's own screens. An application
+  that takes the screen (KMS) covers it; it is there again when the application stops.
+- Tested on one device with a keyboard made with `uinput` (log in, a command, log out, a wrong password); not yet with
+  a real USB keyboard.
+
 ## State file (for applications)
 
 `/run/thinksmart-setup/state.json` (mode 0644) exists while the service runs and is replaced atomically on every

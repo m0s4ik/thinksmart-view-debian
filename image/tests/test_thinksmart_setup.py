@@ -525,6 +525,27 @@ class Code(unittest.TestCase):
         self.assertEqual(self.ctl.act("scan", token, []), (False, "Bad request."))
 
 
+class KeyboardLogin(unittest.TestCase):
+    def test_a_password_is_found_only_for_the_accounts_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            shadow = os.path.join(d, "shadow")
+            with open(shadow, "w") as f:
+                f.write("root:*:20000:0:99999:7:::\nalex:!:20000:0:99999:7:::\nkim:$y$j9T$abc:20000:0:99999:7:::\n")
+            self.assertFalse(ts.with_password(["alex"], shadow))
+            self.assertTrue(ts.with_password(["alex", "kim"], shadow))
+            self.assertFalse(ts.with_password(["root"], shadow))
+            self.assertFalse(ts.with_password(["alex"], os.path.join(d, "none")))
+
+    def test_fbterm_colours_never_use_the_blink_code(self):
+        scr = ts.Screen(40, 5)
+        scr.text(0, 0, ts.CHECK + " ok", fg=ts.OK)
+        out = scr.ansi({ord(ts.CHECK): 0}, {ts.OK: 77})
+        self.assertIn("\033[1;77}", out)
+        self.assertNotIn("38;5", out)
+        self.assertIn(ts.CHECK, out)
+        self.assertIn("\033[0;32m", scr.ansi())      # a plain console: the ANSI colour, as before
+
+
 class StatusScreen(unittest.TestCase):
     INFO = {"hostname": "kitchen-display", "network": "Home", "address": "198.51.100.7", "users": ["alex"],
             "mdns": True, "version": "thinksmart-view-debian v0.6", "setup_minutes": 10}

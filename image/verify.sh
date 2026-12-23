@@ -387,7 +387,7 @@ for s in alsa-restore alsa-state; do
     st=$(enabled "$s"); [ "$st" = masked ] && ok "$s: $st" || no "$s: $st (should be masked)"
 done
 echo "  NetworkManager-wait-online: $(enabled NetworkManager-wait-online)"
-echo "  getty@tty1: $(enabled getty@tty1) (login on the screen)"
+st=$(enabled getty@tty1); [ "$st" = masked ] && ok "getty@tty1: masked (thinksmart-console has the screen)" || no "getty@tty1: $st (should be masked)"
 
 echo "-- system"
 GENERIC=0
@@ -469,15 +469,16 @@ done
 [ "$(stat -c %s "$V/etc/thinksmart-setup/ticked" 2>/dev/null)" = 256 ] \
     && [ "$(head -n 1 "$V/etc/thinksmart-setup/ticked")" = '#@thinksmart-setup-ticked-applications@#' ] \
     && ok "/etc/thinksmart-setup/ticked (room for install.py --app)" || no "/etc/thinksmart-setup/ticked: missing or changed"
-[ "$(enabled thinksmart-info)" = enabled ] && [ -x "$V/etc/NetworkManager/dispatcher.d/90-thinksmart-info" ] \
-    && ok "thinksmart-info: status screen at boot and when the network changes" || no "thinksmart-info not enabled, or its dispatcher script missing"
+[ "$(enabled thinksmart-console)" = enabled ] && [ -x "$V/etc/NetworkManager/dispatcher.d/90-thinksmart-console" ] \
+    && [ -x "$V/usr/bin/fbterm" ] && sh -n "$V/usr/local/sbin/thinksmart-console" \
+    && ok "thinksmart-console: status and login on the screen, drawn again when the network changes" || no "thinksmart-console not enabled, or fbterm or its scripts missing"
 sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-setup-watch (sh -n)" || no "thinksmart-setup-watch (sh -n)"
 [ -L "$V/etc/systemd/system/timers.target.wants/thinksmart-setup-watch.timer" ] && [ -s "$V/etc/systemd/system/thinksmart-setup-watch.service" ] \
     && ok "thinksmart-setup-watch.timer: enabled (setup when the saved network stays away)" || no "thinksmart-setup-watch.timer not enabled"
 sh -n "$V/usr/local/sbin/thinksmart-setup-needed" 2>/dev/null && ok "thinksmart-setup-needed (sh -n)" || no "thinksmart-setup-needed (sh -n)"
 ! grep -q '^\[Install\]' "$V/etc/systemd/system/thinksmart-setup.service" && [ "$(enabled thinksmart-setup)" != enabled ] \
     && ok "thinksmart-setup.service only on demand or from thinksmart-setup-boot (no [Install])" || no "thinksmart-setup.service enabled by itself"
-for p in qrencode dnsmasq-base iw iproute2 sudo; do
+for p in qrencode dnsmasq-base iw iproute2 sudo fbterm; do
     if installed $p; then ok "$p $(dpkgq -W -f='${Version}' $p)"; else no "$p not installed"; fi
 done
 [ -z "$(find "$V/usr/local/sbin" "$V/usr/local/share/thinksmart-setup" -name '__pycache__' 2>/dev/null)" ] \

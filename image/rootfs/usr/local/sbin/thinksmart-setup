@@ -998,7 +998,7 @@ class Screen:
             y += 1
         return y
 
-    def ansi(self, unimap=None):
+    def ansi(self, unimap=None, fg256=None):
         """Every row positioned explicitly (no scrolling, the last cell of the screen is never written)."""
         out = ["\033[0m\033[?25l\033[H\033[2J"]
         for y, row in enumerate(self.cells):
@@ -1015,9 +1015,12 @@ class Screen:
                 attr = (fg, bold, bg)
                 if attr != cur:
                     sgr = ["0"] + (["1"] if bold else []) + \
-                          ([str(30 + fg if fg < 8 else 82 + fg)] if fg >= 0 else []) + \
+                          ([str(30 + fg if fg < 8 else 82 + fg)] if fg >= 0 and not fg256 else []) + \
                           ([str(40 + bg if bg < 8 else 92 + bg)] if bg >= 0 else [])
                     out.append("\033[" + ";".join(sgr) + "m")
+                    if fg256 and fg in fg256:
+                        # fbterm's own code for one of its 256 colours (it reads "38;5;n" as blinking)
+                        out.append(f"\033[1;{fg256[fg]}}}")
                     cur = attr
                 out.append(in_font(ch, unimap))
         out.append("\033[0m")
@@ -1181,6 +1184,16 @@ def read_logins(passwd="/etc/passwd"):
     except OSError:
         pass
     return out
+
+
+def with_password(users, shadow="/etc/shadow"):
+    """Whether one of these accounts has a password (a login at the keyboard needs one; ssh keys do not)."""
+    try:
+        with open(shadow) as f:
+            fields = [line.split(":") for line in f]
+    except OSError:
+        return False
+    return any(len(p) > 1 and p[0] in users and p[1] and p[1][0] not in "!*" for p in fields)
 
 
 def render_info(info, cols, rows):
@@ -2488,11 +2501,30 @@ def gather_info(system):
 
 
 def cmd_info(args):
-    """Leave the status screen on the console (thinksmart-info.service: at boot, when the network changes, after the
-    setup). Nothing is drawn while the setup runs or a program shows its own picture."""
+    """The status screen. --terminal: as the banner of the login terminal (thinksmart-console.service: at boot, when
+    the network changes, after the setup), with the prompt for a user name. Without: drawn on the framebuffer and left
+    there (by hand, where fbterm is missing); nothing is drawn then while the setup runs."""
     system = NmSystem()
     if "--plain" in args:
         sys.stdout.write(render_info(gather_info(system), 160, 50).plain() + "\n")
+        return 0
+    if "--terminal" in args:
+        # The banner of the login terminal: the same screen in the terminal's own size, the rows under it left
+        # to the login prompt.
+        cols, rows = os.get_terminal_size()
+        info = gather_info(system)
+        scr = render_info(info, cols, max(12, rows - 5))
+        # The page's colours as the nearest of the 256 (fbterm draws smooth letters with a table made from the
+        # palette it starts with: changing the palette leaves the letters' edges in the old colour). Its font has
+        # the check mark.
+        near = {DEFAULT: 252, WHITE: 15, MUTED: 244, ACCENT: 204, WARN: 215, OK: 77}
+        x = " " * (6 if cols >= 120 else 2)
+        grey, plain = f"\x1b[0m\x1b[1;{near[MUTED]}}}", f"\x1b[0m\x1b[1;{near[DEFAULT]}}}"
+        hint = "" if with_password(info["users"]) else \
+            f"{x}{grey}no account has a password yet: log in over ssh and run passwd"
+        sys.stdout.write(scr.ansi({ord(CHECK): 0}, near) + f"\x1b[{max(13, rows - 3)};1H" + hint +
+                         f"\x1b[{max(14, rows - 2)};1H{x}{grey}keyboard login{plain}  user: \x1b[?25h")
+        sys.stdout.flush()
         return 0
     if system.run("systemctl", "is-active", "-q", "thinksmart-setup.service")[0] == 0:
         return 0
@@ -2597,7 +2629,7 @@ def main(argv):
     if len(argv) < 2 or argv[1] not in cmds:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    if (argv[1] in ("run", "cleanup") or argv[1:] == ["info"] or argv[1:2] == ["info"] and "--plain" not in argv) and os.geteuid() != 0:
+    if (argv[1] in ("run", "cleanup") or argv[1:] == ["info"] or argv[1:2] == ["info"] and "--plain" not in argv and "--terminal" not in argv) and os.geteuid() != 0:
         print("must be run as root", file=sys.stderr)
         return 1
     return cmds[argv[1]](argv[2:])
