@@ -323,7 +323,7 @@ class Formats(unittest.TestCase):
             cfg = ts.load_defaults(f.name)
         finally:
             os.unlink(f.name)
-        self.assertEqual(cfg, {"CONSOLE": "off", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "1", "FALLBACK_MINUTES": "5"})
+        self.assertEqual(cfg, {"CONSOLE": "off", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "1", "FALLBACK_MINUTES": "5", "APPS_TICKED": ""})
 
 
 class Code(unittest.TestCase):
@@ -850,6 +850,22 @@ class Applications(unittest.TestCase):
         scr = ts.render(st, 160, 50).plain()
         for s in ("Connected to Home", "Installing home-companion", "Downloading v1...", "several minutes"):
             self.assertIn(s, scr)
+
+    def test_ticked_from_the_settings(self):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(ROOT, "image/rootfs/etc/thinksmart-setup/apps.d/home-companion.json"), d)
+            cfg = os.path.join(d, "defaults")
+            old = ts.APPS_DIR, ts.load_defaults.__defaults__
+            ts.APPS_DIR, ts.load_defaults.__defaults__ = d, (cfg,)
+            try:
+                with open(cfg, "w") as f:
+                    f.write('APPS_TICKED=""\n')
+                self.assertFalse(ts.NmSystem().apps()[0]["ticked"])
+                with open(cfg, "w") as f:
+                    f.write('APPS_TICKED="home-companion other"\n')
+                self.assertTrue(ts.NmSystem().apps()[0]["ticked"])
+            finally:
+                ts.APPS_DIR, ts.load_defaults.__defaults__ = old
 
     def test_apps_d(self):
         with tempfile.TemporaryDirectory() as d:

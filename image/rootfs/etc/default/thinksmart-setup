@@ -18,3 +18,6 @@ FALLBACK_MINUTES=15
 # with a saved Wi-Fi network: start the setup by itself after this many minutes without any network (the router was
 # replaced, the password changed); it alternates with FALLBACK_MINUTES of retrying the saved network. 0 = never
 OFFLINE_MINUTES=10
+# applications of /etc/thinksmart-setup/apps.d whose box on the page starts ticked (ids, space separated); the person
+# can still untick them. Empty: none
+APPS_TICKED=""

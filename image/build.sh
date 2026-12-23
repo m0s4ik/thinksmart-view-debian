@@ -54,6 +54,7 @@ CUSTOMIZE=${CUSTOMIZE:-}
 WEB=${WEB:-0}
 AIRPLAY=${AIRPLAY:-0}
 CAMERA=${CAMERA:-0}
+APPS_TICKED=${APPS_TICKED:-}
 DEBIAN_MIRROR=${DEBIAN_MIRROR:-http://deb.debian.org/debian}
 cd "$REPO"
 P=$(cd "${PARTS_DIR:-image/parts}" && pwd)
@@ -551,6 +552,12 @@ step "services"
 # thinksmart-setup-boot: starts the Wi-Fi setup when no Wi-Fi network is saved (docs/wifi-setup.md); with one it only
 # reads the keyfiles. thinksmart-setup.service itself has no [Install]: started by it or on demand
 # thinksmart-setup-watch.timer: starts it when a saved network has been away for OFFLINE_MINUTES
+if [ -n "$APPS_TICKED" ]; then
+    for a in $APPS_TICKED; do
+        [ -s "$R/etc/thinksmart-setup/apps.d/$a.json" ] || { echo "APPS_TICKED: no application $a in apps.d" >&2; exit 1; }
+    done
+    sed -i "s|^APPS_TICKED=.*|APPS_TICKED=\"$APPS_TICKED\"|" "$R/etc/default/thinksmart-setup"
+fi
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console \
     thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true

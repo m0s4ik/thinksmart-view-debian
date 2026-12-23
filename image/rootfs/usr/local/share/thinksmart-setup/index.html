@@ -171,7 +171,7 @@ function listApps(list) {
     const label = document.createElement("label");
     label.className = "check";
     const box = document.createElement("input");
-    box.type = "checkbox"; box.value = a.id; box.disabled = a.installed;
+    box.type = "checkbox"; box.value = a.id; box.disabled = a.installed; box.checked = !!a.ticked;
     label.append(box, " Install " + a.name + (a.installed ? " (already installed)" : ""));
     const note = document.createElement("p");
     note.className = "muted";

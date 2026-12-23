@@ -365,7 +365,7 @@ def refine_reason(reason, ssid, seen, has_password):
 
 
 def load_defaults(path=DEFAULTS):
-    cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15"}
+    cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15", "APPS_TICKED": ""}
     try:
         with open(path) as f:
             for line in f:
@@ -396,7 +396,8 @@ class NmSystem:
             return 127, "", str(e)
 
     def apps(self):
-        return read_apps()
+        ticked = load_defaults()["APPS_TICKED"].split()
+        return [dict(a, ticked=a["id"] in ticked and not a["installed"]) for a in read_apps()]
 
     def install_apps(self, ids):
         """Hands the chosen applications to thinksmart-app-install.service (root, outside this unit's limits)."""

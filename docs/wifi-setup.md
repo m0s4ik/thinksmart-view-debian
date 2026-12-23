@@ -208,7 +208,8 @@ against its SHA-256 in the release's `sums` file, unpacks it under `/var/tmp` (i
 `run` there as root; the installer's output goes to `/var/log/thinksmart-app-install-<id>.log`. The checksum comes
 from the same release as the bundle: it catches a broken download, not a taken-over repository. **An application
 listed in `apps.d` is trusted like the image itself**; only root writes that directory, and the page can only choose
-among its ids. Remove a file to stop offering it; add one to offer your own. `thinksmart-app-install list` shows
+among its ids. Remove a file to stop offering it; add one to offer your own. `APPS_TICKED` in `/etc/default/thinksmart-setup` (and in
+`config.env` when building) names the ones whose box starts ticked, for an image made for one application. `thinksmart-app-install list` shows
 them.
 
 Not tried on a device yet: the download and the checksum were run against the real home-companion release on the
