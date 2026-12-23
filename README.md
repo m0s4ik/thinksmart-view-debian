@@ -75,7 +75,7 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
 
 - **Faster boot, 14 s → 11 s**: the firmware loader makes the same links with about 60 processes instead of 500
   (2.4 s → 0.3 s before udev can start), and the audio setup waits for the mixer controls instead of a fixed second.
-- **`mesa-freedreno` 26.3.2-1**: Mesa 26.3.2 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
+- **`mesa-freedreno` 26.3.3-1**: Mesa 26.3.3 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
   with our GMEM patch, which Mesa's main branch still needs.
 - The front camera's device tree patch states its licence (BSD-3-Clause).
 - **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
@@ -92,6 +92,9 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   `http://10.42.0.1/` and picks the real network, optionally with an ssh key, host name and time zone. Also on demand
   (`systemctl start thinksmart-setup`), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).
+- **Your own boot picture** (not tested on a device yet): `thinksmart-splash` replaces the Lenovo logo that the
+  first bootloader shows, keeping a copy of the original; a neutral picture comes with the image, and
+  `image/tools/make-splash.py` makes one from any picture ([docs/splash.md](docs/splash.md)).
 
 ## What's new in v0.5
 
@@ -171,6 +174,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 | [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
 | [Licences of a built image](docs/redistribution.md) | each component's licence, and what a redistributable image would leave out (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |
+| [Boot picture](docs/splash.md) | replacing the logo the bootloader shows, with your own or a neutral one |
 | [Hardware](docs/hardware.md) | panel, audio, Wi-Fi, sensors, keys, camera |
 | [Known issues](docs/known-issues.md) | what does not work (yet) |
 | [`image/`](image/README.md) | the build script, its options (web layer, AirPlay runtime, front camera), customization hook and upgrades in place |
@@ -185,7 +189,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Mesa 26.3 in `/usr` with the Wayland platform; optional web layer (WPE WebKit 2.54)
 - [x] Suspend, woken by the volume keys
 - [x] Hardware video decoder (Venus); optional AirPlay runtime
-- [x] Mesa 26.3.0 final (v0.3), 26.3.2 (v0.6)
+- [x] Mesa 26.3.0 final (v0.3), 26.3.3 (v0.6)
 - [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
 - [ ] The GMEM fix proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
@@ -236,6 +240,8 @@ Copyright (C) 2026 Andrea Mattera.
   package `linux-postmarketos-qcom-msm8953` (GPL-2.0).
 - `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` is based on postmarketOS's msm-firmware-loader and stays under
   its MIT license (rewritten in v0.6 to start fewer processes, same result).
+- `image/splash/debian.png` and the `debian.splash` made from it show the Debian Open Use Logo, Copyright 1999
+  Software in the Public Interest, Inc.: LGPL-3.0-or-later or CC BY-SA 3.0, at your option.
 - **Built images** also contain third-party components under their own licenses: Debian packages, Mesa (MIT and
   others), the postmarketOS kernel, initramfs, firmware and UCM profiles. The firmware is proprietary and the image
   holds your secrets (Wi-Fi password, ssh host keys): **do not redistribute built images**. What each component

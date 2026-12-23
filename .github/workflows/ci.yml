@@ -40,12 +40,12 @@ jobs:
         run: .github/scripts/check-private.sh
 
   setup-tests:
-    name: Wi-Fi setup (unit tests, no Wi-Fi)
+    name: Wi-Fi setup and boot picture (unit tests, no device)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Tools for the QR code test
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qrencode zbar-tools
+      - name: Tools for the QR code and the picture tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qrencode zbar-tools python3-pil
       - name: Tests
         run: python3 -B -m unittest discover -s image/tests -v
 

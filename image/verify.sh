@@ -447,6 +447,10 @@ awk '/^[[:space:]]*chain setup \{/{c=1; next} c && /^[[:space:]]*\}/{exit} c && 
     && ok "nftables: empty chain setup, jumped to from input (Wi-Fi setup)" || no "nftables: chain setup missing, not empty or not used"
 echo "-- Wi-Fi setup"
 for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-needed; do check "$f" test -x "$V$f"; done
+# Boot picture: the tool and the neutral picture are there; nothing writes the splash partition by itself
+check "/usr/local/sbin/thinksmart-splash" test -x "$V/usr/local/sbin/thinksmart-splash"
+check "thinksmart-splash (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-splash"
+check "neutral boot picture" test -s "$V/usr/local/share/thinksmart-splash/debian.splash"
 for f in /usr/local/share/thinksmart-setup/index.html /etc/default/thinksmart-setup \
          /etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf /etc/systemd/system/thinksmart-setup.service; do
     check "$f" test -s "$V$f"
