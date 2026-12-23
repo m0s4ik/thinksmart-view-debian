@@ -23,6 +23,7 @@ import base64
 import binascii
 import errno
 import fcntl
+import glob
 import hmac
 import http.server
 import json
@@ -58,6 +59,12 @@ NFT_TABLE = "inet filter"
 MAX_CONNECTIONS = 32                # of the page at once
 USER_GROUPS = ("sudo", "audio", "video", "render", "input", "netdev", "plugdev", "dialout")
 SSHD_PASSWORD_CONF = "/etc/ssh/sshd_config.d/10-thinksmart-setup.conf"
+APPS_DIR = os.environ.get("THINKSMART_APPS_DIR", "/etc/thinksmart-setup/apps.d")    # docs/wifi-setup.md, Applications
+APPS_REQUEST = "/var/lib/thinksmart-setup/apps.request"
+APPS_STATUS = "/run/thinksmart-app-install/status"
+APPS_UNIT = "thinksmart-app-install.service"
+APPS_POLL_S = 2
+APPS_ERROR_SHOW_S = 120             # "was not installed" stays on the screen this long
 AP_CHECK_S = 10                     # while waiting: is the access point still there?
 NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
 MAX_TRIES = 5                       # wrong codes before a new one
@@ -193,8 +200,30 @@ def valid_timezone(tz, zones):
     return tz
 
 
-def validate_request(data, zones):
-    """The form of the page -> normalized request, or Invalid."""
+def read_apps(directory=None):
+    """The applications the page offers: [{id, name, description, url, installed}] from apps.d (the installer,
+    thinksmart-app-install, reads the same files in full and checks them again)."""
+    apps = []
+    for path in sorted(glob.glob(os.path.join(directory or APPS_DIR, "*.json"))):
+        app_id = os.path.basename(path)[:-len(".json")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            name = d["name"]
+            if not (re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", app_id) and isinstance(name, str) and name.strip()):
+                continue
+            installed = d.get("installed", "")
+            url = d.get("url", "")
+            apps.append({"id": app_id, "name": name.strip()[:60], "description": str(d.get("description", ""))[:200],
+                         "url": url if isinstance(url, str) and url.startswith("https://") else "",
+                         "installed": bool(installed) and isinstance(installed, str) and os.path.exists(installed)})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return apps
+
+
+def validate_request(data, zones, apps=()):
+    """The form of the page -> normalized request, or Invalid. apps: the ids that may be asked for."""
     if not isinstance(data, dict):
         raise Invalid("", "Bad request.")
 
@@ -222,6 +251,10 @@ def validate_request(data, zones):
         raise Invalid("password", "Give the user a password, a GitHub user name or an SSH key.")
     if (req["password"] or req["github"]) and not req["username"]:
         raise Invalid("username", "User name: needed for the password or the GitHub keys.")
+    chosen = data.get("apps", [])
+    if not isinstance(chosen, list) or not all(isinstance(a, str) for a in chosen) or set(chosen) - set(apps):
+        raise Invalid("apps", "Bad request.")
+    req["apps"] = [a for a in apps if a in chosen]
     return req
 
 
@@ -361,6 +394,44 @@ class NmSystem:
             return 124, "", "Timeout expired"
         except OSError as e:
             return 127, "", str(e)
+
+    def apps(self):
+        return read_apps()
+
+    def install_apps(self, ids):
+        """Hands the chosen applications to thinksmart-app-install.service (root, outside this unit's limits)."""
+        os.makedirs(os.path.dirname(APPS_REQUEST), mode=0o755, exist_ok=True)
+        try:
+            os.unlink(APPS_STATUS)
+        except OSError:
+            pass
+        tmp = APPS_REQUEST + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(i + "\n" for i in ids))
+        os.replace(tmp, APPS_REQUEST)
+        rc, _, err = self.run("systemctl", "start", "--no-block", APPS_UNIT)
+        if rc != 0:
+            raise SystemError_(f"The installation did not start: {err.strip() or rc}")
+
+    def install_status(self):
+        """(running, application, step, failures) of the installation in course."""
+        st = {}
+        try:
+            with open(APPS_STATUS, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if not isinstance(st, dict):
+            st = {}
+        _, out, _ = self.run("systemctl", "is-active", APPS_UNIT)
+        unit = out.strip()
+        # until the installer has taken the request the unit may still be waiting for its start (network-online)
+        running = (unit in ("active", "activating") or (unit != "failed" and os.path.exists(APPS_REQUEST))) \
+            and not st.get("done")
+        failures = [(str(f[0]), str(f[1])) for f in st.get("failures", []) if isinstance(f, list) and len(f) == 2]
+        if not running and not st.get("done") and not failures:
+            failures = [("The application", f"the installation stopped ({unit}): journalctl -u {APPS_UNIT}")]
+        return running, str(st.get("app", "")), str(st.get("step", "")), failures
 
     def wifi_device(self):
         rc, out, _ = self.run("nmcli", "-t", "-f", "DEVICE,TYPE", "device")
@@ -793,7 +864,15 @@ def render(state, cols, rows, matrix=None, clock=time.localtime):
                            (f"Connecting to {state.get('network', '')}...", ACCENT, True),
                            ("If it does not work, the setup network comes back with the reason.", WHITE, False)],
             "connected": [("Wi-Fi setup", WHITE, True), (f"Connected to {state.get('network', '')}", GREEN, True),
-                          (f"Address: {state.get('network_address') or 'unknown'}", WHITE, False)],
+                          (f"Address: {state.get('network_address') or 'unknown'}", WHITE, False)] +
+                         ([(state["install_error"], RED, True),
+                           ("Log in and try again: sudo thinksmart-app-install install <name>", WHITE, False)]
+                          if state.get("install_error") else []),
+            "installing": [("Setup", WHITE, True), (f"Connected to {state.get('network', '')}", GREEN, True),
+                           (f"Address: {state.get('network_address') or 'unknown'}", WHITE, False),
+                           (f"Installing {state.get('app', '')}", ACCENT, True),
+                           (f"{state.get('step', '')}...", WHITE, False),
+                           ("This takes several minutes. Keep the device plugged in.", WHITE, False)],
             "error": [("Wi-Fi setup", WHITE, True), (state.get("error", ""), RED, True),
                       ("Trying again in a moment.", WHITE, False)],
         }.get(st, [("Wi-Fi setup", WHITE, True)])
@@ -1093,6 +1172,9 @@ class Controller:
         self.zones = None
         self.result = 0
         self.key_required = None
+        self.apps = None              # asked once, when the page first needs them
+        self.install = ("", "")       # application and step of thinksmart-app-install, while phase is "installing"
+        self.install_error = ""
         self.checked_at = 0
 
     @staticmethod
@@ -1108,10 +1190,15 @@ class Controller:
                 if self.key_required is None:
                     self.key_required = bool(self.sys.needs_login())
                 s.update(error=self.error, networks=self.networks, network=self.network,
-                         login_required=self.key_required,
+                         login_required=self.key_required, apps=self._apps(),
                          saved=[p["ssid"] for p in self.saved],
                          fallback_in=max(0, int(self.deadline - self.clock())) if self.deadline else None)
             return s
+
+    def _apps(self):
+        if self.apps is None:
+            self.apps = self.sys.apps()
+        return self.apps
 
     def check_code(self, code):
         with self.lock:
@@ -1146,7 +1233,7 @@ class Controller:
             if self.zones is None:
                 self.zones = self.sys.timezones()
             try:
-                req = validate_request(data, self.zones)
+                req = validate_request(data, self.zones, [a["id"] for a in self._apps() if not a["installed"]])
             except Invalid as e:
                 return False, str(e)
             if not (req["username"] or req["ssh_key"]) and self.sys.needs_login():
@@ -1175,6 +1262,9 @@ class Controller:
             "error": self.error,
             "network": self.network,
             "network_address": self.network_address,
+            "app": self.install[0],
+            "step": self.install[1],
+            "install_error": self.install_error,
             "fallback_at": int(self.wall() + (self.deadline - self.clock())) if self.deadline and up else None,
             "updated": int(self.wall()),
         }
@@ -1249,6 +1339,21 @@ class Controller:
             return self.phase != "stopped"
         if self.phase == "connected":
             return now < self.done_at
+        if self.phase == "installing":
+            if now - self.checked_at < APPS_POLL_S:
+                return True
+            self.checked_at = now
+            running, app, step, failures = self.sys.install_status()
+            if running:
+                if app and (app, step) != self.install:   # drawn only on a change: the application may take the screen
+                    self._set(install=(app, step))
+                return True
+            if not failures:
+                return False                          # installed: the screen is the application's now
+            log("thinksmart-setup: " + "; ".join(f"{n}: {r}" for n, r in failures))
+            self._set(phase="connected", done_at=now + APPS_ERROR_SHOW_S,
+                      install_error="; ".join(f"{n} was not installed: {r}" for n, r in failures))
+            return True
         if self.phase == "waiting":
             with self.lock:
                 req, self.pending = self.pending, None
@@ -1309,8 +1414,20 @@ class Controller:
         if ok:
             self.key_required = None
             log(f"thinksmart-setup: connected to {req['ssid']!r}")
-            self._set(phase="connected", network_address=self.sys.address(self.iface),
-                      done_at=self.clock() + CONNECTED_SHOW_S, deadline=None)
+            address = self.sys.address(self.iface)
+            if req.get("apps"):
+                names = {a["id"]: a["name"] for a in self._apps()}
+                try:
+                    self.sys.install_apps(req["apps"])
+                    log("thinksmart-setup: installing " + ", ".join(req["apps"]))
+                    self._set(phase="installing", network_address=address, deadline=None, checked_at=self.clock(),
+                              install=(", ".join(names.get(a, a) for a in req["apps"]), "Starting"))
+                    return
+                except (SystemError_, OSError) as e:
+                    self.install_error = str(e)
+            self._set(phase="connected", network_address=address,
+                      done_at=self.clock() + (APPS_ERROR_SHOW_S if self.install_error else CONNECTED_SHOW_S),
+                      deadline=None)
             return
         reason = refine_reason(reason, req["ssid"], any(n["ssid"] == req["ssid"] for n in self.networks),
                                bool(req["psk"]))

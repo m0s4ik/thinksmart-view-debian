@@ -1,0 +1,292 @@
+#!/usr/bin/python3 -B
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+"""Installs the applications chosen in the Wi-Fi setup (docs/wifi-setup.md, "Applications").
+
+    thinksmart-app-install run            # those of /var/lib/thinksmart-setup/apps.request (thinksmart-app-install.service)
+    thinksmart-app-install install ID     # one, by hand
+    thinksmart-app-install list           # the applications this image knows
+
+An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
+
+    {"name": "...", "description": "...", "url": "https://...",
+     "repo": "owner/name",                 the GitHub repository whose latest release is installed
+     "asset": "name-*-arm64.tar.gz",       the release's bundle (a tar archive, one directory inside)
+     "sums": "SHA256SUMS",                 the release's file with the bundle's SHA-256
+     "run": ["./install.sh", "--yes"],     run as root inside the unpacked directory
+     "installed": "/opt/name/VERSION"}     a path that exists once the application is there
+
+The bundle is taken over HTTPS, checked against the SHA-256 of the same release, unpacked under /var/tmp and its
+installer run as root: an application listed here is trusted like the image itself. Only root writes apps.d; the setup
+page chooses among the ids, nothing else. Progress: /run/thinksmart-app-install/status (JSON), the journal, and
+/var/log/thinksmart-app-install-<id>.log for the installer's own output.
+"""
+
+import fnmatch
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+
+APPS_DIR = os.environ.get("THINKSMART_APPS_DIR", "/etc/thinksmart-setup/apps.d")
+REQUEST = os.environ.get("THINKSMART_APPS_REQUEST", "/var/lib/thinksmart-setup/apps.request")
+STATUS = os.environ.get("THINKSMART_APPS_STATUS", "/run/thinksmart-app-install/status")
+WORK = os.environ.get("THINKSMART_APPS_WORK", "/var/tmp/thinksmart-app-install")
+LOG_DIR = os.environ.get("THINKSMART_APPS_LOG", "/var/log")
+API = "https://api.github.com/repos/{repo}/releases/latest"
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,199}")
+MAX_BUNDLE = 1 << 30
+MAX_SUMS = 1 << 20
+RUN_TIMEOUT_S = 3600
+TRIES = 6
+
+
+class Failed(Exception):
+    pass
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def load_app(path):
+    """One apps.d file -> the application, or Failed with what is wrong in it."""
+    app_id = os.path.basename(path)[:-len(".json")]
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Failed(f"{path}: {e}") from e
+
+    def text(k, limit, required=True):
+        v = d.get(k, "") if isinstance(d, dict) else ""
+        if not isinstance(v, str) or len(v) > limit or (required and not v.strip()) or re.search(r"[\x00-\x1f]", v):
+            raise Failed(f"{path}: bad \"{k}\"")
+        return v.strip()
+
+    if not ID_RE.fullmatch(app_id):
+        raise Failed(f"{path}: the file name is the id: lower-case letters, digits and -")
+    app = {"id": app_id, "name": text("name", 60), "description": text("description", 200, False),
+           "url": text("url", 200, False), "repo": text("repo", 140), "asset": text("asset", 200),
+           "sums": text("sums", 200), "installed": text("installed", 200, False)}
+    if not REPO_RE.fullmatch(app["repo"]):
+        raise Failed(f"{path}: \"repo\" is owner/name")
+    if "/" in app["asset"] or "/" in app["sums"]:
+        raise Failed(f"{path}: \"asset\" and \"sums\" are file names")
+    if app["url"] and not app["url"].startswith("https://"):
+        raise Failed(f"{path}: \"url\" is an https address")
+    run = d.get("run")
+    if not (isinstance(run, list) and run and all(isinstance(a, str) and a and "\x00" not in a for a in run)
+            and re.fullmatch(r"\./[A-Za-z0-9._-]+", run[0])):
+        raise Failed(f"{path}: \"run\" is a list that starts with ./<file of the bundle>")
+    app["run"] = run
+    return app
+
+
+def load_apps(directory=None):
+    """The applications of apps.d, by id; a broken file is logged and left out."""
+    apps = []
+    for path in sorted(glob.glob(os.path.join(directory or APPS_DIR, "*.json"))):
+        try:
+            apps.append(load_app(path))
+        except Failed as e:
+            log(f"thinksmart-app-install: {e}")
+    return apps
+
+
+def is_installed(app):
+    return bool(app["installed"]) and os.path.exists(app["installed"])
+
+
+def fetch(url, dest=None, limit=MAX_SUMS, timeout=60):
+    """The body of url (bytes), or written to dest; Failed when it is larger than limit or does not come."""
+    req = urllib.request.Request(url, headers={"User-Agent": "thinksmart-app-install",
+                                               "Accept": "application/vnd.github+json, */*"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if dest is None:
+                data = r.read(limit + 1)
+                if len(data) > limit:
+                    raise Failed(f"{url}: larger than expected")
+                return data
+            size = 0
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > limit:
+                        raise Failed(f"{url}: larger than expected")
+                    out.write(chunk)
+            return size
+    except urllib.error.HTTPError as e:
+        raise Failed(f"{url}: HTTP {e.code}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise Failed(f"{url}: {getattr(e, 'reason', e)}") from e
+
+
+def retrying(what, *args, tries=TRIES, sleep=time.sleep, **kw):
+    """The network may need a moment after the Wi-Fi came up."""
+    for n in range(tries):
+        try:
+            return what(*args, **kw)
+        except Failed as e:
+            if n == tries - 1 or "HTTP 404" in str(e):
+                raise
+            log(f"thinksmart-app-install: {e}; trying again")
+            sleep(5 * (n + 1))
+
+
+def pick_release(app, release):
+    """(version, bundle name, bundle url, sums url) of a GitHub release (the API's JSON, parsed)."""
+    assets = release.get("assets") if isinstance(release, dict) else None
+    if not isinstance(assets, list):
+        raise Failed(f"{app['repo']}: no release")
+    found = {}
+    for a in assets:
+        name, url = a.get("name"), a.get("browser_download_url")
+        if isinstance(name, str) and isinstance(url, str) and url.startswith("https://") and NAME_RE.fullmatch(name):
+            found[name] = url
+    bundles = sorted(n for n in found if fnmatch.fnmatchcase(n, app["asset"]))
+    if len(bundles) != 1:
+        raise Failed(f"{app['repo']}: the latest release has {len(bundles)} files named {app['asset']}")
+    if app["sums"] not in found:
+        raise Failed(f"{app['repo']}: the latest release has no {app['sums']}")
+    return str(release.get("tag_name", "")), bundles[0], found[bundles[0]], found[app["sums"]]
+
+
+def expected_sha256(sums, name):
+    """The SHA-256 of `name` in a sha256sum file (bytes), or Failed."""
+    for line in sums.decode("utf-8", "replace").splitlines():
+        m = re.fullmatch(r"([0-9a-fA-F]{64})[ \t]+\*?(.+)", line.strip())
+        if m and m.group(2) == name:
+            return m.group(1).lower()
+    raise Failed(f"{name} is not in the release's checksum file")
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def unpack(bundle, into):
+    """Unpacks the tar archive; returns its one top directory."""
+    try:
+        with tarfile.open(bundle) as t:
+            t.extractall(into, filter="data")
+    except (tarfile.TarError, OSError) as e:
+        raise Failed(f"the bundle does not unpack: {e}") from e
+    tops = [e for e in os.scandir(into) if e.is_dir(follow_symlinks=False)]
+    if len(tops) != 1:
+        raise Failed("the bundle does not hold one directory")
+    return tops[0].path
+
+
+def install(app, status=lambda step: None, get=fetch, sleep=time.sleep, run=subprocess.run):
+    """Downloads, checks and installs one application. Failed with the reason."""
+    work = os.path.join(WORK, app["id"])
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work, mode=0o700)
+    try:
+        status("Looking for the latest release")
+        release = json.loads(retrying(get, API.format(repo=app["repo"]), sleep=sleep))
+        version, name, url, sums_url = pick_release(app, release)
+        status(f"Downloading {version or name}")
+        bundle = os.path.join(work, name)
+        retrying(get, url, bundle, sleep=sleep, limit=MAX_BUNDLE, timeout=120)
+        want = expected_sha256(retrying(get, sums_url, sleep=sleep), name)
+        have = sha256_of(bundle)
+        if have != want:
+            raise Failed(f"{name}: SHA-256 {have}, the release says {want}")
+        log(f"thinksmart-app-install: {name} sha256 {have}: as in {app['sums']}")
+        top = unpack(bundle, os.path.join(work, "tree"))
+        os.unlink(bundle)
+        if not os.path.isfile(os.path.join(top, app["run"][0])):
+            raise Failed(f"the bundle has no {app['run'][0]}")
+        status(f"Installing {version or name} (several minutes)")
+        logfile = os.path.join(LOG_DIR, f"thinksmart-app-install-{app['id']}.log")
+        with open(logfile, "wb") as out:
+            try:
+                r = run(app["run"], cwd=top, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                        timeout=RUN_TIMEOUT_S)
+            except subprocess.TimeoutExpired as e:
+                raise Failed(f"its installer did not end in {RUN_TIMEOUT_S // 60} minutes ({logfile})") from e
+            except OSError as e:
+                raise Failed(f"its installer does not start: {e}") from e
+        if r.returncode != 0:
+            raise Failed(f"its installer ended with {r.returncode}: see {logfile}")
+        log(f"thinksmart-app-install: {app['name']} {version} installed")
+        return version
+    except ValueError as e:
+        raise Failed(f"{app['repo']}: unreadable answer from GitHub") from e
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def write_status(**kw):
+    os.makedirs(os.path.dirname(STATUS), exist_ok=True)
+    tmp = STATUS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(kw, f)
+    os.replace(tmp, STATUS)
+
+
+def install_all(ids, apps=None, do=install):
+    """Each id in turn; the status file follows. Returns the failures as [(name, reason)]."""
+    known = {a["id"]: a for a in (load_apps() if apps is None else apps)}
+    failures = []
+    for app_id in ids:
+        app = known.get(app_id)
+        if app is None:
+            failures.append((app_id, "not an application of this image"))
+            continue
+        try:
+            do(app, lambda step, a=app: (log(f"thinksmart-app-install: {a['name']}: {step}"),
+                                         write_status(done=False, app=a["name"], step=step, failures=failures)))
+        except Failed as e:
+            log(f"thinksmart-app-install: {app['name']}: {e}")
+            failures.append((app["name"], str(e)))
+    write_status(done=True, app="", step="", failures=failures)
+    return failures
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "list":
+        for a in load_apps():
+            print(f"{a['id']}\t{'installed' if is_installed(a) else 'not installed'}\t{a['name']}: {a['description']}")
+        return 0
+    if cmd not in ("run", "install") or (cmd == "install" and len(argv) != 3):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("must be run as root", file=sys.stderr)
+        return 1
+    if cmd == "install":
+        ids = [argv[2]]
+    else:
+        try:
+            with open(REQUEST, encoding="utf-8") as f:
+                ids = [line.strip() for line in f if line.strip()]
+            os.unlink(REQUEST)                  # asked once: a failure is not tried again at every boot
+        except OSError:
+            ids = []
+    return 1 if install_all(ids) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

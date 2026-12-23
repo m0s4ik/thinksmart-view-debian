@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+"""Tests of image/rootfs/usr/local/sbin/thinksmart-app-install without a network: the apps.d files, the choice of the
+release's files, the checksum, the unpacking and a whole install against a made-up release."""
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPT = os.path.join(ROOT, "image/rootfs/usr/local/sbin/thinksmart-app-install")
+REAL = os.path.join(ROOT, "image/rootfs/etc/thinksmart-setup/apps.d/home-companion.json")
+
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("thinksmart_app_install", SCRIPT)
+_spec = importlib.util.spec_from_loader("thinksmart_app_install", _loader)
+ai = importlib.util.module_from_spec(_spec)
+_loader.exec_module(ai)
+
+APP = {"name": "Example", "description": "An example", "url": "https://example.org/", "repo": "someone/example",
+       "asset": "example-*-arm64.tar.gz", "sums": "SHA256SUMS", "run": ["./install.sh", "--yes"],
+       "installed": "/nonexistent/example"}
+
+
+def bundle(files, top="example-1.0-arm64"):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        for name, body in files.items():
+            info = tarfile.TarInfo(f"{top}/{name}" if top else name)
+            info.size, info.mode = len(body), 0o755
+            t.addfile(info, io.BytesIO(body))
+    return out.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        self.apps_dir = os.path.join(d, "apps.d")
+        os.mkdir(self.apps_dir)
+        ai.WORK, ai.LOG_DIR, ai.STATUS = os.path.join(d, "work"), d, os.path.join(d, "run/status")
+
+    def write(self, app_id, app):
+        path = os.path.join(self.apps_dir, app_id + ".json")
+        with open(path, "w") as f:
+            f.write(app if isinstance(app, str) else json.dumps(app))
+        return path
+
+
+class AppsDir(Base):
+    def test_the_one_in_the_image(self):
+        app = ai.load_app(REAL)
+        self.assertEqual((app["id"], app["repo"], app["run"]),
+                         ("home-companion", "m0s4ik/home-companion", ["./install.sh", "--yes"]))
+
+    def test_bad_files_are_left_out(self):
+        self.write("example", APP)
+        bad = {"no-run": dict(APP, run=[]), "abs-run": dict(APP, run=["/bin/sh", "-c", "x"]),
+               "up-run": dict(APP, run=["./../x"]), "repo": dict(APP, repo="https://example.org/x"),
+               "asset": dict(APP, asset="../x.tar.gz"), "http": dict(APP, url="http://example.org/"),
+               "noname": dict(APP, name=""), "broken": "{", "Upper": APP}
+        for k, v in bad.items():
+            self.write(k, v)
+        self.assertEqual([a["id"] for a in ai.load_apps(self.apps_dir)], ["example"])
+        for k in bad:
+            with self.assertRaises(ai.Failed):
+                ai.load_app(os.path.join(self.apps_dir, k + ".json"))
+
+
+class Release(Base):
+    def release(self, names):
+        return {"tag_name": "v1.0", "assets": [{"name": n, "browser_download_url": "https://example.org/dl/" + n}
+                                               for n in names]}
+
+    def test_pick(self):
+        app = ai.load_app(self.write("example", APP))
+        got = ai.pick_release(app, self.release(["example-1.0-arm64.tar.gz", "SHA256SUMS", "notes.txt"]))
+        self.assertEqual(got, ("v1.0", "example-1.0-arm64.tar.gz", "https://example.org/dl/example-1.0-arm64.tar.gz",
+                               "https://example.org/dl/SHA256SUMS"))
+        for names in (["SHA256SUMS"], ["example-1.0-arm64.tar.gz"],
+                      ["example-1.0-arm64.tar.gz", "example-1.1-arm64.tar.gz", "SHA256SUMS"]):
+            with self.assertRaises(ai.Failed):
+                ai.pick_release(app, self.release(names))
+        with self.assertRaises(ai.Failed):
+            ai.pick_release(app, {"message": "Not Found"})
+        http = self.release(["example-1.0-arm64.tar.gz", "SHA256SUMS"])
+        http["assets"][0]["browser_download_url"] = "http://example.org/x"
+        with self.assertRaises(ai.Failed):
+            ai.pick_release(app, http)
+
+    def test_sums(self):
+        h = "a" * 64
+        sums = f"{'b' * 64}  other.tar.gz\n{h.upper()} *x.tar.gz\n".encode()
+        self.assertEqual(ai.expected_sha256(sums, "x.tar.gz"), h)
+        with self.assertRaises(ai.Failed):
+            ai.expected_sha256(sums, "y.tar.gz")
+
+    def test_unpack_refuses_what_leaves_the_directory(self):
+        d = self.tmp.name
+        evil = io.BytesIO()
+        with tarfile.open(fileobj=evil, mode="w:gz") as t:
+            info = tarfile.TarInfo("../outside")
+            info.size = 1
+            t.addfile(info, io.BytesIO(b"x"))
+        path = os.path.join(d, "evil.tar.gz")
+        with open(path, "wb") as f:
+            f.write(evil.getvalue())
+        with self.assertRaises(ai.Failed):
+            ai.unpack(path, os.path.join(d, "tree1"))
+        self.assertFalse(os.path.exists(os.path.join(d, "outside")))
+        flat = os.path.join(d, "flat.tar.gz")
+        with open(flat, "wb") as f:
+            f.write(bundle({"install.sh": b"#!/bin/sh\n"}, top=""))
+        with self.assertRaises(ai.Failed):
+            ai.unpack(flat, os.path.join(d, "tree2"))
+
+
+class Install(Base):
+    def world(self, script=b"#!/bin/sh\necho installed \"$@\" > \"$MARK\"\n", sums=None, fail_first=0):
+        data = bundle({"install.sh": script})
+        name = "example-1.0-arm64.tar.gz"
+        good = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
+        release = {"tag_name": "v1.0", "assets": [
+            {"name": name, "browser_download_url": "https://example.org/dl/" + name},
+            {"name": "SHA256SUMS", "browser_download_url": "https://example.org/dl/SHA256SUMS"}]}
+        answers = {ai.API.format(repo="someone/example"): json.dumps(release).encode(),
+                   "https://example.org/dl/" + name: data,
+                   "https://example.org/dl/SHA256SUMS": good if sums is None else sums}
+        left = [fail_first]
+
+        def get(url, dest=None, limit=0, timeout=0):
+            if left[0]:
+                left[0] -= 1
+                raise ai.Failed(f"{url}: temporary failure in name resolution")
+            if dest is None:
+                return answers[url]
+            with open(dest, "wb") as f:
+                f.write(answers[url])
+            return len(answers[url])
+        return get
+
+    def app(self):
+        return ai.load_app(self.write("example", APP))
+
+    def test_whole_install(self):
+        mark = os.path.join(self.tmp.name, "mark")
+        os.environ["MARK"] = mark
+        self.addCleanup(os.environ.pop, "MARK")
+        steps, waits = [], []
+        version = ai.install(self.app(), steps.append, get=self.world(fail_first=2), sleep=waits.append)
+        self.assertEqual(version, "v1.0")
+        with open(mark) as f:
+            self.assertEqual(f.read(), "installed --yes\n")
+        self.assertEqual(len(steps), 3)
+        self.assertEqual(waits, [5, 10])
+        self.assertFalse(os.path.exists(ai.WORK + "/example"))
+
+    def test_wrong_checksum_runs_nothing(self):
+        ran = []
+        with self.assertRaises(ai.Failed) as e:
+            ai.install(self.app(), get=self.world(sums=f"{'0' * 64}  example-1.0-arm64.tar.gz\n".encode()),
+                       run=lambda *a, **k: ran.append(a))
+        self.assertIn("SHA-256", str(e.exception))
+        self.assertEqual(ran, [])
+        self.assertFalse(os.path.exists(ai.WORK + "/example"))
+
+    def test_failing_installer(self):
+        with self.assertRaises(ai.Failed) as e:
+            ai.install(self.app(), get=self.world(script=b"#!/bin/sh\necho no luck\nexit 3\n"))
+        self.assertIn("ended with 3", str(e.exception))
+        with open(os.path.join(self.tmp.name, "thinksmart-app-install-example.log")) as f:
+            self.assertEqual(f.read(), "no luck\n")
+
+    def test_install_all_writes_the_status(self):
+        app = self.app()
+        done = []
+
+        def do(a, status):
+            status("Downloading")
+            with open(ai.STATUS) as f:
+                done.append(json.load(f))
+            if a["id"] == "bad":
+                raise ai.Failed("HTTP 503")
+        failures = ai.install_all(["example", "bad", "unknown"], [app, dict(app, id="bad", name="Bad")], do)
+        self.assertEqual(done[0], {"done": False, "app": "Example", "step": "Downloading", "failures": []})
+        self.assertEqual(failures, [("Bad", "HTTP 503"), ("unknown", "not an application of this image")])
+        with open(ai.STATUS) as f:
+            self.assertEqual(json.load(f), {"done": True, "app": "", "step": "",
+                                            "failures": [["Bad", "HTTP 503"], ["unknown", "not an application of this image"]]})
+
+    def test_usage(self):
+        r = subprocess.run([sys.executable, "-B", SCRIPT], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("apps.d", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -140,6 +140,22 @@ class FakeSystem:
     def forget(self, ssid):
         self.calls.append(("forget", ssid))
 
+    apps_list = ()
+    install_fails = False
+    install_states = ()
+
+    def apps(self):
+        return [dict(a) for a in self.apps_list]
+
+    def install_apps(self, ids):
+        self.calls.append(("install", tuple(ids)))
+        if self.install_fails:
+            raise ts.SystemError_("The installation did not start: no such unit")
+        self._install = list(self.install_states)
+
+    def install_status(self):
+        return self._install.pop(0) if len(self._install) > 1 else self._install[0]
+
 
 def make(profiles=(), join_results=(), ap_failures=0):
     clock = Clock()
@@ -207,7 +223,7 @@ class Validation(unittest.TestCase):
     def test_request(self):
         r = ts.validate_request({"ssid": "Home", "psk": "12345678", "hidden": True}, ZONES)
         self.assertEqual(r, {"ssid": "Home", "psk": "12345678", "hidden": True, "ssh_key": "", "hostname": "",
-                             "timezone": "", "username": "", "password": "", "github": ""})
+                             "timezone": "", "username": "", "password": "", "github": "", "apps": []})
         self.assertFalse(ts.validate_request({"ssid": "Home", "hidden": "yes"}, ZONES)["hidden"])
         for bad in ([], {"ssid": 5}, {"ssid": "Home", "psk": ["x"]}):
             with self.assertRaises(ts.Invalid):
@@ -574,7 +590,8 @@ class StateMachine(unittest.TestCase):
         ctl, system, clock, states = make()
         ctl.start()
         self.assertEqual(set(states[-1]), {"version", "state", "ssid", "address", "url", "wifi_qr", "code", "error",
-                                           "network", "network_address", "fallback_at", "updated"})
+                                           "network", "network_address", "fallback_at", "updated", "app", "step",
+                                           "install_error"})
         self.assertEqual(states[0]["state"], "starting")
         self.assertEqual(states[0]["code"], "")
 
@@ -746,6 +763,106 @@ class ScreenTest(unittest.TestCase):
             self.assertEqual(out.strip(), payload, (cols, rows))
             module_px = 16
             self.assertGreaterEqual(module_px * (len(matrix) + 4), 16 * 30)   # at least ~6 cm across on the panel
+
+
+ALFRED = {"id": "home-companion", "name": "home-companion", "description": "A butler", "url": "", "installed": False}
+
+
+class Applications(unittest.TestCase):
+    def start(self, system_setup=lambda s: None, **form):
+        ctl, system, clock, states = make(join_results=[(True, "")])
+        system.apps_list = [ALFRED]
+        system_setup(system)
+        ctl.start()
+        _, token = ctl.check_code(ctl.code)
+        ok, msg = ctl.submit(token, dict({"ssid": "Home", "psk": "12345678"}, **form))
+        return ctl, system, clock, states, token, ok, msg
+
+    def test_the_page_gets_the_list(self):
+        ctl, _, _, _, token, _, _ = self.start()
+        self.assertEqual(ctl.status(token)["apps"], [ALFRED])
+        self.assertNotIn("apps", ctl.status("someone else"))
+
+    def test_only_listed_and_not_installed_ones_can_be_asked(self):
+        *_, ok, msg = self.start(apps=["something-else"])
+        self.assertFalse(ok)
+        *_, ok, msg = self.start(apps="home-companion")
+        self.assertFalse(ok)
+        *_, ok, msg = self.start(lambda s: setattr(s, "apps_list", [dict(ALFRED, installed=True)]),
+                                 apps=["home-companion"])
+        self.assertFalse(ok)
+
+    def test_none_chosen_is_the_plain_setup(self):
+        ctl, system, clock, states, _, ok, _ = self.start()
+        self.assertTrue(ok)
+        ctl.step()
+        self.assertEqual(ctl.phase, "connected")
+        self.assertFalse([c for c in system.calls if c[0] == "install"])
+
+    def test_chosen_is_installed_after_the_join_and_the_service_ends_quietly(self):
+        steps = [(True, "home-companion", "Downloading v1"), (True, "home-companion", "Downloading v1"),
+                 (True, "home-companion", "Installing v1"), (False, "", "")]
+        ctl, system, clock, states, _, ok, _ = self.start(
+            lambda s: setattr(s, "install_states", [st + ([],) for st in steps]), apps=["home-companion"])
+        self.assertTrue(ok)
+        self.assertTrue(ctl.step())
+        self.assertEqual(ctl.phase, "installing")
+        names = [c[0] if isinstance(c, tuple) else c for c in system.calls]
+        self.assertLess(names.index("join"), names.index("install"))
+        self.assertEqual(states[-1]["app"], "home-companion")
+        drawn = len(states)
+        alive = True
+        shown = []
+        while alive:
+            clock.t += 3
+            alive = ctl.step()
+            shown.append(states[-1]["step"])
+        self.assertEqual(ctl.phase, "installing")
+        self.assertEqual(len(states), drawn + 2)              # one drawing per change, none at the end
+        self.assertEqual(shown[-1], "Installing v1")
+
+    def test_a_failure_stays_on_the_screen(self):
+        ctl, system, clock, states, _, ok, _ = self.start(
+            lambda s: setattr(s, "install_states", [(False, "", "", [("home-companion", "HTTP 503")])]),
+            apps=["home-companion"])
+        ctl.step()
+        clock.t += 3
+        self.assertTrue(ctl.step())
+        self.assertEqual(ctl.phase, "connected")
+        self.assertIn("home-companion was not installed: HTTP 503", states[-1]["install_error"])
+        scr = ts.render(states[-1], 160, 50).plain()
+        self.assertIn("was not installed", scr)
+        clock.t += 60
+        self.assertTrue(ctl.step())
+        clock.t += 61
+        self.assertFalse(ctl.step())
+
+    def test_an_installer_that_does_not_start_is_said(self):
+        ctl, system, clock, states, _, ok, _ = self.start(lambda s: setattr(s, "install_fails", True),
+                                                          apps=["home-companion"])
+        ctl.step()
+        self.assertEqual(ctl.phase, "connected")
+        self.assertIn("did not start", states[-1]["install_error"])
+
+    def test_the_installing_screen(self):
+        st = {"state": "installing", "network": "Home", "network_address": "192.0.2.7", "app": "home-companion",
+              "step": "Downloading v1"}
+        scr = ts.render(st, 160, 50).plain()
+        for s in ("Connected to Home", "Installing home-companion", "Downloading v1...", "several minutes"):
+            self.assertIn(s, scr)
+
+    def test_apps_d(self):
+        with tempfile.TemporaryDirectory() as d:
+            real = os.path.join(ROOT, "image/rootfs/etc/thinksmart-setup/apps.d/home-companion.json")
+            shutil.copy(real, d)
+            for name, body in (("broken.json", "{"), ("Bad Name.json", '{"name": "x"}'), ("noname.json", "{}"),
+                               ("list.json", "[]")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(body)
+            apps = ts.read_apps(d)
+        self.assertEqual([a["id"] for a in apps], ["home-companion"])
+        self.assertFalse(apps[0]["installed"])
+        self.assertTrue(apps[0]["url"].startswith("https://"))
 
 
 if __name__ == "__main__":

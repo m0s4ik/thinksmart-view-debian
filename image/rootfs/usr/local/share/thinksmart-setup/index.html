@@ -90,6 +90,11 @@ summary { cursor: pointer; font-weight: 600; }
       <p class="muted">Easier from a computer: join this setup network with it and open this page there.</p>
     </details>
     <p id="key-needed" class="muted" hidden>Nobody can log in to this device yet: the account is needed.</p>
+    <div id="apps-box" hidden>
+      <h2>Applications</h2>
+      <p class="muted">Optional: installed from the internet once the device is connected (several minutes).</p>
+      <div id="apps"></div>
+    </div>
     <details id="more">
       <summary>More options</summary>
       <label for="host">Host name (optional)</label>
@@ -160,17 +165,34 @@ function pick() {
   $("other").hidden = !other;
 }
 
+function listApps(list) {
+  if ($("apps").children.length || !list.length) return;
+  for (const a of list) {
+    const label = document.createElement("label");
+    label.className = "check";
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.value = a.id; box.disabled = a.installed;
+    label.append(box, " Install " + a.name + (a.installed ? " (already installed)" : ""));
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = a.description + (a.url ? " " + a.url.replace("https://", "") : "");
+    $("apps").append(label, note);
+  }
+  $("apps-box").hidden = false;
+}
+
 async function refresh() {
   let s;
   try { s = await api("/api/state"); } catch (e) { return; }
   if (!s.authenticated) { show("s-code"); return; }
-  if (s.state === "connecting" || s.state === "connected") {
+  if (s.state === "connecting" || s.state === "connected" || s.state === "installing") {
     show("s-wait");
-    $("wait-title").textContent = (s.state === "connected" ? "Connected to " : "Connecting to ") + s.network + ".";
+    $("wait-title").textContent = (s.state === "connecting" ? "Connecting to " : "Connected to ") + s.network + ".";
     return;
   }
   show("s-net");
   $("key-needed").hidden = !s.login_required;
+  listApps(s.apps || []);
   if (!nets.length && s.networks) listNetworks(s.networks);
   else if (!$("nets").children.length) listNetworks([]);
   $("last-error").hidden = !s.error;
@@ -204,7 +226,8 @@ $("f-net").addEventListener("submit", async (e) => {
   const ssid = other ? $("ssid").value : nets[Number(v.value)].ssid;
   const body = { ssid, psk: $("psk").value, hidden: other && $("hidden-net").checked,
                  username: $("user").value, password: $("login-pw").value, github: $("github").value,
-                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value };
+                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value,
+                 apps: [...document.querySelectorAll("#apps input:checked")].map((b) => b.value) };
   $("net-msg").textContent = "";
   $("go").disabled = true;
   try {

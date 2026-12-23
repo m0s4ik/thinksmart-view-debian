@@ -1,0 +1,10 @@
+{
+  "name": "home-companion",
+  "description": "A voice assistant and smart display for Home Assistant, with Alfred the butler.",
+  "url": "https://github.com/m0s4ik/home-companion",
+  "repo": "m0s4ik/home-companion",
+  "asset": "home-companion-*-arm64.tar.gz",
+  "sums": "SHA256SUMS",
+  "run": ["./install.sh", "--yes"],
+  "installed": "/opt/home-companion/VERSION"
+}

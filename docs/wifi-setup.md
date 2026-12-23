@@ -162,7 +162,7 @@ change; it is removed when the service ends. The fields are stable (`version` ch
 | Field | |
 |---|---|
 | `version` | `1` |
-| `state` | `starting` (waiting for the Wi-Fi device, scanning), `waiting` (access point up: show `ssid`, `wifi_qr`, `url`, `code`), `connecting` (trying the network the person chose: the access point is down), `connected` (shown for 20 s, then the service ends), `error` (the access point did not start: `error` says why, retried every 30 s), `stopped` (the last state written before the file is removed) |
+| `state` | `starting` (waiting for the Wi-Fi device, scanning), `waiting` (access point up: show `ssid`, `wifi_qr`, `url`, `code`), `connecting` (trying the network the person chose: the access point is down), `installing` (connected, and an application chosen on the page is being installed: `app`, `step`), `connected` (shown for 20 s, or 2 minutes with an `install_error`, then the service ends), `error` (the access point did not start: `error` says why, retried every 30 s), `stopped` (the last state written before the file is removed) |
 | `ssid` | name of the setup network (empty when it is not up) |
 | `address` | `10.42.0.1` while it is up |
 | `url` | `http://10.42.0.1/` while it is up |
@@ -171,11 +171,48 @@ change; it is removed when the service ends. The fields are stable (`version` ch
 | `error` | why the last attempt failed, or why the access point did not start; `""` otherwise |
 | `network` | the network being joined or joined (`connecting`, `connected`) |
 | `network_address` | the device's IPv4 address on it once `connected` |
+| `app`, `step` | while `installing`: the application's name and what is being done |
+| `install_error` | why an application was not installed; `""` otherwise |
 | `fallback_at` | Unix time when the device goes back to its saved network, `null` without one |
 | `updated` | Unix time of this version of the file |
 
 The file holds the code: any local user can read it. The code protects against people within radio range, not
 against programs on the device.
+
+## Applications
+
+Below the login the page lists the applications the image knows, each with a tick box, none ticked: the system does
+not need any. A ticked one is installed once the device is online: the screen shows "Installing ..." with the step,
+and the application takes the screen when it is ready (home-companion then asks for the language and Home Assistant
+there). If it fails, the reason stays on the screen for two minutes and the device is still set up; try again with
+`sudo thinksmart-app-install install <id>`.
+
+An application is a file `/etc/thinksmart-setup/apps.d/<id>.json`; the image has one, `home-companion.json`:
+
+```json
+{
+  "name": "home-companion",
+  "description": "A voice assistant and smart display for Home Assistant, with Alfred the butler.",
+  "url": "https://github.com/m0s4ik/home-companion",
+  "repo": "m0s4ik/home-companion",
+  "asset": "home-companion-*-arm64.tar.gz",
+  "sums": "SHA256SUMS",
+  "run": ["./install.sh", "--yes"],
+  "installed": "/opt/home-companion/VERSION"
+}
+```
+
+`thinksmart-app-install` (root, started by the setup as `thinksmart-app-install.service`, outside the setup's
+sandbox) takes the **latest release** of `repo` from GitHub over HTTPS, checks the one file named like `asset`
+against its SHA-256 in the release's `sums` file, unpacks it under `/var/tmp` (it must hold one directory) and runs
+`run` there as root; the installer's output goes to `/var/log/thinksmart-app-install-<id>.log`. The checksum comes
+from the same release as the bundle: it catches a broken download, not a taken-over repository. **An application
+listed in `apps.d` is trusted like the image itself**; only root writes that directory, and the page can only choose
+among its ids. Remove a file to stop offering it; add one to offer your own. `thinksmart-app-install list` shows
+them.
+
+Not tried on a device yet: the download and the checksum were run against the real home-companion release on the
+build machine, the rest with made-up releases in the tests.
 
 ## Firewall
 
@@ -219,7 +256,7 @@ while the setup runs:
 - **An impostor network** with the same name could show a copy of the page and collect the password; the real code
   is only on the device's screen, but a copy of the page does not need it to ask for a password.
 - What a person with the code can do is limited to what the page offers: join a network, make a user with sudo (password or
-  keys), add an ssh key for root, set the host name and the time zone. The login password crosses the open setup
+  keys), add an ssh key for root, set the host name and the time zone, have an application of `apps.d` installed. The login password crosses the open setup
   network in clear like the Wi-Fi password does; keys (pasted or from GitHub) are public and do not matter. That is root access by design: whoever stands at the device and reads its
   screen owns it.
 

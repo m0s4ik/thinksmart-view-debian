@@ -456,6 +456,10 @@ for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-neede
 check "/usr/local/sbin/thinksmart-splash" test -x "$V/usr/local/sbin/thinksmart-splash"
 check "thinksmart-splash (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-splash"
 check "neutral boot picture" test -s "$V/usr/local/share/thinksmart-splash/debian.splash"
+check "/usr/local/sbin/thinksmart-app-install" test -x "$V/usr/local/sbin/thinksmart-app-install"
+check "/etc/systemd/system/thinksmart-app-install.service" test -s "$V/etc/systemd/system/thinksmart-app-install.service"
+[ "$(enabled thinksmart-app-install)" != enabled ] && ok "thinksmart-app-install.service: only started by the setup" \
+    || no "thinksmart-app-install.service enabled by itself"
 for f in /usr/local/share/thinksmart-setup/index.html /etc/default/thinksmart-setup \
          /etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf /etc/systemd/system/thinksmart-setup.service; do
     check "$f" test -s "$V$f"
@@ -507,6 +511,9 @@ inside /usr/bin/python3 -c "import venv, ssl, sqlite3" 2>/dev/null && ok "python
 # Wi-Fi setup: Python syntax, then an example screen with its QR code (qrencode of the image), and the boot check
 inside /usr/bin/python3 -c 'import sys; p = "/usr/local/sbin/thinksmart-setup"; compile(open(p).read(), p, "exec")' 2>/dev/null \
     && ok "thinksmart-setup: Python syntax" || no "thinksmart-setup: Python syntax"
+out=$(inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-app-install list 2>&1)
+echo "$out" | grep -q "^home-companion	not installed	" \
+    && ok "thinksmart-app-install list: home-companion offered, not installed" || { no "thinksmart-app-install list"; echo "$out" | sed 's/^/        /'; }
 out=$(inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-setup render --plain --cols 160 --rows 50 2>&1)
 echo "$out" | grep -q 'thinksmart-setup-a1b2c3' && echo "$out" | grep -q '##' \
     && ok "thinksmart-setup render: example screen with a QR code (qrencode works)" || { no "thinksmart-setup render"; echo "$out" | tail -3; }

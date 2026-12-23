@@ -43,6 +43,7 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `image/config.env.example` | every setting, with comments; copy to `image/config.env` |
 | `image/rootfs/` | files copied into the image |
 | `docs/wifi-setup.md` | Wi-Fi setup from a phone (v0.6): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
+| `image/rootfs/usr/local/sbin/thinksmart-app-install` | installs the applications ticked in the Wi-Fi setup: latest GitHub release of what `/etc/thinksmart-setup/apps.d/*.json` lists, SHA-256 checked, its installer run as root (`docs/wifi-setup.md`, Applications); untested on a device |
 | `image/tools/setup-device-test.sh` | guarded test of the Wi-Fi setup on a device with a saved network (a watchdog brings the network back): only with the person at the device |
 | `driver/tas5782m/` | speaker driver (GPL-2.0-only), its build recipe and `install-module.sh` |
 | `driver/vcnl4000/` | optional light sensor module: recipe for the upstream driver, built out of tree |
