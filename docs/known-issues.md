@@ -155,6 +155,9 @@
 - The camera does not change boot time: about 14 s with it as without it (13.1 s on the first boot of a written
   `CAMERA=1` image). The one slow boot seen after the first camera session points to the CPU clock, not to the
   camera: see [Boot](#boot).
+- From v0.6 `CAMERA=1` installs **libcamera 0.8.0** (trixie-backports moved on from 0.7.1, which is what every
+  camera result in these documents was measured with): the image builds and its checks pass, but 0.8 has **not been
+  tried with this sensor yet**.
 - No sensor tuning: libcamera 0.7.1 falls back to `uncalibrated.yaml` and warns about missing sensor properties and
   helper; colours are acceptable (neutral on a white-ish scene), not calibrated.
 - The GPU debayer leaves a one-pixel border in the wrong colour (first row, first and last column): crop it if it

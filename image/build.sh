@@ -95,7 +95,7 @@ PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
 AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libgstreamer-plugins-bad1.0-0
   libplist-2.0-4 libavahi-compat-libdnssd1"
 AIRPLAY_BAD_PLUGINS="libgstvideoparsersbad.so libgstunixfd.so"
-# CAMERA=1: libcamera 0.7 from trixie-backports with the simple pipeline handler and its software ISP (ipa_soft_simple,
+# CAMERA=1: libcamera 0.8 from trixie-backports with the simple pipeline handler and its software ISP (ipa_softisp,
 # for qcom-camss; debayering on the GPU through EGL, i.e. mesa-freedreno), GStreamer's libcamerasrc and gst-launch-1.0
 # (GStreamer core only: 20 packages). trixie's own 0.4 debayers on the CPU and cannot follow the sensor's flips (the
 # Bayer order changes with them; driver/s5kc505a/README.md#libcamera). CAMERA_BACKPORTS come from trixie-backports, their
@@ -103,7 +103,7 @@ AIRPLAY_BAD_PLUGINS="libgstvideoparsersbad.so libgstunixfd.so"
 # priority, so apt upgrades these packages there and takes nothing else from it. Not gstreamer1.0-plugins-base
 # (videoconvert) or -good: they pull X11 libraries, cairo, PulseAudio, ... (+24 and +93 packages); apt install them on
 # the device if an application needs them (driver/s5kc505a/README.md).
-CAMERA_BACKPORTS="libcamera0.7 libcamera-ipa gstreamer1.0-libcamera"
+CAMERA_BACKPORTS="libcamera0.8 libcamera-ipa gstreamer1.0-libcamera"
 CAMERA_PACKAGES="gstreamer1.0-tools"
 # CAMERA=1: libcamera allocates its buffers from /dev/dma_heap/*, root only by default: group video, like the media,
 # video and sensor nodes. An application that is not root also needs group render (/dev/dri/renderD128) for the GPU
@@ -349,9 +349,9 @@ if [ "$AIRPLAY" = 1 ]; then
 fi
 if [ "$CAMERA" = 1 ]; then
     # after mesa-freedreno, like the web layer and the AirPlay runtime: it stands in for Debian's Mesa
-    step "camera userspace (libcamera 0.7 from trixie-backports, libcamerasrc)"
+    step "camera userspace (libcamera 0.8 from trixie-backports, libcamerasrc)"
     cat > "$R/$CAMERA_SOURCES" <<'EOF'
-# CAMERA=1 (image/build.sh): libcamera 0.7 and libcamerasrc. Debian's default priority for backports (100): apt
+# CAMERA=1 (image/build.sh): libcamera 0.8 and libcamerasrc. Debian's default priority for backports (100): apt
 # upgrades what was installed from here and installs nothing else from here unless asked (pkg/trixie-backports).
 Types: deb
 URIs: http://deb.debian.org/debian
@@ -603,7 +603,7 @@ INITRD_VERSION=$(initrd_version "$R/boot/initramfs")
 echo "initramfs: postmarketOS ${INITRD_VERSION:-unknown}$([ -s "$P/parts-mirror.txt" ] && echo ', kernel parts from the package mirror (fetch-parts-mirror.sh)')" >> "$R/etc/thinksmart-version"
 [ "$GENERIC" = 0 ] || echo "image: generic (no Wi-Fi profile, ssh key, password, host keys or machine-id: made at the first boot)" >> "$R/etc/thinksmart-version"
 [ "$Q6ASM" = 0 ] || echo "audio: q6asm and q6asm-dai rebuilt (driver/q6asm)" >> "$R/etc/thinksmart-version"
-[ "$CAMERA" = 0 ] || echo "camera: s5kc505a, fdt /$CAMERA_DTB and $CAMERA_CMA (extlinux.conf.nocamera: without them), libcamera $(in_chroot dpkg-query -W -f='${Version}' libcamera0.7) (trixie-backports), /dev/dma_heap for group video" >> "$R/etc/thinksmart-version"
+[ "$CAMERA" = 0 ] || echo "camera: s5kc505a, fdt /$CAMERA_DTB and $CAMERA_CMA (extlinux.conf.nocamera: without them), libcamera $(in_chroot dpkg-query -W -f='${Version}' libcamera0.8) (trixie-backports), /dev/dma_heap for group video" >> "$R/etc/thinksmart-version"
 rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"
 rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/apt/*.bin "$R"/var/cache/apt/archives/*.deb
 find "$R/var/log" -type f -exec truncate -s 0 {} +

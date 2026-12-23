@@ -10,7 +10,7 @@
 # the boot report; the reduced Mesa (package, libglvnd vendor, no Debian Mesa or LLVM; EGL and GBM loaded through
 # qemu); the web layer and the AirPlay runtime, on or off. Front camera
 # (CAMERA=1, found from extlinux.conf, the module or the camera DTB): `fdt` instead of `fdtdir`, `cma=` on the command
-# line, the DTBs, the module, libcamera 0.7 from trixie-backports with its software ISP and libcamerasrc (loaded through
+# line, the DTBs, the module, libcamera 0.8 from trixie-backports with its software ISP and libcamerasrc (loaded through
 # qemu, libcamera linked to libglvnd's EGL and GLES for the GPU debayer), the trixie-backports source, the dma_heap udev
 # rule, no Debian Mesa pulled by them. Wi-Fi setup: its files, thinksmart-setup-boot enabled, the empty nftables chain
 # "setup", qrencode and dnsmasq-base, the Python syntax and an example screen rendered through qemu, and whether it
@@ -275,20 +275,20 @@ if grep -Eq '^[[:space:]]*fdt[[:space:]]' "$E" || [ -e "$MD/extra/s5kc505a.ko" ]
     for p in v4l-utils gstreamer1.0-tools; do
         if installed $p; then ok "$p $(dpkgq -W -f='${Version}' $p)"; else no "$p not installed"; fi
     done
-    # libcamera 0.7 of trixie-backports (trixie's 0.4 cannot follow the sensor's flips: upside-down frames)
-    for p in libcamera0.7 libcamera-ipa gstreamer1.0-libcamera; do
+    # libcamera 0.8 of trixie-backports (trixie's 0.4 cannot follow the sensor's flips: upside-down frames)
+    for p in libcamera0.8 libcamera-ipa gstreamer1.0-libcamera; do
         v=$(dpkgq -W -f='${Version}' $p)
         case "$v" in
-            0.[7-9].*~bpo13*) installed $p && ok "$p $v (trixie-backports)" || no "$p not installed" ;;
-            *) no "$p ${v:-not installed}, expected 0.7 or newer from trixie-backports" ;;
+            0.[89].*~bpo13*) installed $p && ok "$p $v (trixie-backports)" || no "$p not installed" ;;
+            *) no "$p ${v:-not installed}, expected 0.8 or newer from trixie-backports" ;;
         esac
     done
     ! installed libcamera0.4 && ok "not trixie's libcamera0.4" || no "libcamera0.4 installed"
     # the simple pipeline handler's software ISP (qcom-camss has no ISP of its own); the .sign is checked when loaded
-    for f in libcamera/ipa/ipa_soft_simple.so libcamera/ipa/ipa_soft_simple.so.sign gstreamer-1.0/libgstlibcamera.so; do
+    for f in libcamera/ipa/ipa_softisp.so libcamera/ipa/ipa_softisp.so.sign gstreamer-1.0/libgstlibcamera.so; do
         check "/usr/lib/aarch64-linux-gnu/$f" test -s "$V/usr/lib/aarch64-linux-gnu/$f"
     done
-    check "soft_ipa_proxy" test -x "$V/usr/libexec/aarch64-linux-gnu/libcamera/soft_ipa_proxy"
+    check "softisp_ipa_proxy" test -x "$V/usr/libexec/aarch64-linux-gnu/libcamera/softisp_ipa_proxy"
     m=$(debian_mesa)
     [ -z "$m" ] && ok "camera userspace without Debian Mesa" || no "Debian Mesa installed with the camera userspace: $m"
     # trixie-backports stays in the sources (updates for libcamera) at Debian's default priority: no pin raises it
@@ -547,7 +547,7 @@ fi
 echo "$out" | grep -q '^gbm ok$' && ok "GLESv2, GBM and its backend dri_gbm.so load" || no "GBM or GLESv2 do not load"
 libs="libEGL.so.1 libGLESv2.so.2 libEGL_mesa.so.0 libgbm.so.1 gbm/dri_gbm.so"
 [ "$WEB" = 1 ] && libs="$libs libWPEWebKit-2.0.so.1 wpe-webkit-2.0/WPEWebProcess wpe-webkit-2.0/WPENetworkProcess libgstgl-1.0.so.0"
-[ "$CAMERA" = 1 ] && libs="$libs libcamera.so.0.7 libcamera/ipa/ipa_soft_simple.so gstreamer-1.0/libgstlibcamera.so"
+[ "$CAMERA" = 1 ] && libs="$libs libcamera.so.0.8 libcamera/ipa/ipa_softisp.so gstreamer-1.0/libgstlibcamera.so"
 [ "$AIRPLAY" = 1 ] && libs="$libs libplist-2.0.so.4 libdns_sd.so.1 gstreamer-1.0/libgstvideo4linux2.so gstreamer-1.0/libgstvideoparsersbad.so gstreamer-1.0/libgstunixfd.so gstreamer-1.0/libgstlibav.so"
 for f in $libs; do
     nf=$(inside /usr/bin/ldd "/usr/lib/aarch64-linux-gnu/$f" 2>&1 | grep -E 'not found|No such file|not a dynamic')
@@ -556,13 +556,13 @@ done
 if [ "$CAMERA" = 1 ]; then
     # the software ISP debayers on the GPU: libcamera links libglvnd's EGL and GLES, whose vendor is mesa-freedreno
     # (loaded above)
-    out=$(inside /usr/bin/ldd /usr/lib/aarch64-linux-gnu/libcamera.so.0.7 2>&1)
+    out=$(inside /usr/bin/ldd /usr/lib/aarch64-linux-gnu/libcamera.so.0.8 2>&1)
     echo "$out" | grep -q 'libEGL.so.1 => /' && echo "$out" | grep -q 'libGLESv2.so.2 => /' \
-        && ok "libcamera.so.0.7: libEGL.so.1 and libGLESv2.so.2 resolved (GPU debayer through mesa-freedreno)" \
-        || no "libcamera.so.0.7 without libEGL/libGLESv2"
+        && ok "libcamera.so.0.8: libEGL.so.1 and libGLESv2.so.2 resolved (GPU debayer through mesa-freedreno)" \
+        || no "libcamera.so.0.8 without libEGL/libGLESv2"
     # registers GStreamer's libcamera plugin and creates the element (no camera is opened before it starts)
     out=$(inside GST_REGISTRY=/tmp/gst-registry.bin /usr/bin/gst-inspect-1.0 libcamerasrc 2>&1)
-    echo "$out" | grep -q 'libgstlibcamera.so' && echo "$out" | grep -Eq 'Version +0\.[7-9]' && ok "gst-inspect-1.0 libcamerasrc: element loads (0.7)" \
+    echo "$out" | grep -q 'libgstlibcamera.so' && echo "$out" | grep -Eq 'Version +0\.[89]' && ok "gst-inspect-1.0 libcamerasrc: element loads (0.8)" \
         || { no "gst-inspect-1.0 libcamerasrc"; echo "$out" | head -3 | sed 's/^/        /'; }
 fi
 
