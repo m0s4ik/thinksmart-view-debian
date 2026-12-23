@@ -75,6 +75,12 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
 
 - **Faster boot, 14 s → 11 s**: the firmware loader makes the same links with about 60 processes instead of 500
   (2.4 s → 0.3 s before udev can start), and the audio setup waits for the mixer controls instead of a fixed second.
+- **lk2nd 23.1, 11 s → 9 s** (optional, tested on one device): `image/build-lk2nd.sh` builds the bootloader's
+  current release, which gives the kernel a random seed (no more waiting for one, and KASLR on) and, in our build,
+  no longer writes its name over the boot picture ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd)). Images
+  work with the lk2nd of the install guide as before.
+- **A clean screen while booting**: the boot picture (below), then the login prompt; the initramfs's leftover
+  lines are cleared before the display starts.
 - **`mesa-freedreno` 26.3.3-1**: Mesa 26.3.3 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
   with our GMEM patch, which Mesa's main branch still needs.
 - The front camera's device tree patch states its licence (BSD-3-Clause).
@@ -196,6 +202,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [ ] Generic image (`GENERIC=1`, v0.6: built, not tested on a device) with a first-boot setup service for Wi-Fi
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
 - [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
+- [x] lk2nd 23.1 with a random seed for the kernel, 11 s → 9 s (v0.6, optional)
 - [ ] Faster boot, the initramfs part (entropy wait, `check_keys`, sub-partition mapping)
 - [x] Front camera (S5KC505A), optional (`CAMERA=1`): raw frames, upright frames through libcamera 0.7 on the GPU,
   full size (v0.4)

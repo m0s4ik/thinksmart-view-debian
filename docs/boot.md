@@ -45,7 +45,9 @@ A broken `append` line (a lost UUID, a cut line) means the initramfs does not fi
 ## Boot time
 
 `systemd-analyze` on a device, since v0.6: `Startup finished in 5.562s (kernel) + 5.383s (userspace) = 10.946s`
-(10.9-11.7 s over six boots). Up to v0.5: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
+(10.9-11.7 s over six boots). With lk2nd 23.1, which gives the kernel a random seed
+([flashing.md](flashing.md#upgrading-lk2nd)): `3.848s (kernel) + 5.181s (userspace) = 9.029s` (9.0-9.9 s over four
+boots; the 1.8 s of silence in the table below are gone). Up to v0.5: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
 `deviceinfo_no_framebuffer=true` (13.1-14.1 s over about ten boots; the first boot of a freshly written `CAMERA=1`
 image: `5.979s + 7.111s = 13.091s`); `16.396s + 7.813s = 24.210s` before it (v0.3 and earlier). "kernel" includes the
 initramfs. Where the time of a boot before the change went, from the kernel's timestamps:

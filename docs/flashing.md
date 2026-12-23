@@ -134,14 +134,23 @@ edl ws 925696 p1.img && edl reset
 `pmos.debug-shell` gives a shell in the initramfs. lk2nd reads only one entry of `extlinux.conf`: edit it, do not add
 a second one.
 
-## Upgrading lk2nd (prepared, not tried on a device)
+## Upgrading lk2nd
 
 The install guide flashes rickx's prebuilt lk2nd, which reports itself in `/sys/firmware/devicetree/base/chosen/lk2nd,version`
 as `20.0-next-b9c007bb5492-20250123` (a commit between lk2nd 20.0 and 21.0). [`image/build-lk2nd.sh`](../image/build-lk2nd.sh)
-builds lk2nd **23.1** (commit `e9c8b21735c1`) the same way, signed for AVB1. **Nobody has booted it on a ThinkSmart
-View yet**: what follows is read from the source and from a comparison of the two images, not tested.
+builds lk2nd **23.1** (commit `e9c8b21735c1`) the same way, signed for AVB1. **Tested on one device** (Himax panel,
+2026-12-23), written from the running Debian: it boots, `lk2nd,version` reads `23.1`, the kernel logs
+`KASLR enabled` and `random: crng init done` at 0.0 s (2.9 s before), and the boot went from 11.1 s to 9.0 s
+(kernel and initramfs 5.6 s → 3.8 s). The FT8201 panel has not been booted with it.
 
-### What it would change
+By default the script builds **`23.1-quiet`** (`LK2ND_QUIET=1`,
+[`image/lk2nd-patches/0001-quiet-boot.patch`](../image/lk2nd-patches/0001-quiet-boot.patch)): lk2nd 23.1 that does
+not write its board name and version at the bottom of the screen over the boot picture ([splash.md](splash.md));
+its menu is unchanged. It is the one the device runs now. `LK2ND_QUIET=0` builds lk2nd as released; the file names
+below are those of that build (`lk2nd-23.1-cd-18781y.img`; the quiet one is `lk2nd-23.1-quiet-cd-18781y.img`).
+What follows about the changes is read from the source and from a comparison of the two images.
+
+### What it changes
 
 - **A random seed for the kernel.** Since 23.0 lk2nd asks TrustZone's PRNG (an SCM call, the same one Qualcomm's
   bootloader uses for `kaslr-seed`) for 64 bytes and puts them in `/chosen/rng-seed`, and puts 8 more in
@@ -175,7 +184,7 @@ test certificate (the 1319-byte AVB1 signature is byte for byte the same up to t
 devices); the device's own DTB differs only in the placeholder `memory` node, which the stock bootloader fills. The
 image is 357,687 bytes; the `boot` partition is 32 MiB.
 
-### How it would be done
+### How it is done
 
 First keep the lk2nd that works, from the running Debian (reads only), and copy it off the device:
 
@@ -228,9 +237,9 @@ install guide).
   unlikely, not impossible.
 - lk2nd's own fastboot (Volume Down held at power-on, according to the source) might help if lk2nd starts but Linux
   does not; it is not tried on this device ([known-issues.md](known-issues.md#boot)), so plan for EDL.
-- The FT8201 and Himax panels use the same DT and code path as today, but neither has been booted with 23.1.
-- The seed comes from Lenovo's TrustZone: whether its PRNG call answers on this device is not known until it runs.
-  If it does not, nothing is lost but the gain.
+- The FT8201 and Himax panels use the same DT and code path as before; only the Himax one has been booted with 23.1.
+- The seed comes from Lenovo's TrustZone: its PRNG call answers on the tested device. If it does not on another,
+  nothing is lost but the gain.
 
 ## Going back
 
@@ -238,6 +247,6 @@ install guide).
 |---|---|
 | New image does not boot | remove `quiet` from `extlinux.conf` to see the kernel log, or add `pmos.debug-shell` for a shell in the initramfs ([above](#seeing-why-an-image-does-not-boot)); otherwise rewrite the last good image (`edl w system`) |
 | Debian unusable | write rickx's bootstrap image to `system` again (its MBR is relative to `system`, so it also works after repartitioning) |
-| New lk2nd does not boot | `edl w boot boot-before-lk2nd-23.img`, the copy taken before ([above](#upgrading-lk2nd-prepared-not-tried-on-a-device)) |
+| New lk2nd does not boot | `edl w boot boot-before-lk2nd-23.img`, the copy taken before ([above](#upgrading-lk2nd)) |
 | Back to Android | `edl wf stock-full-emmc.bin` (restores the original GPT too) |
 | Before an experiment | `edl rf current.bin` takes a full backup of the working system (~8 GB raw, about 1 GB or less with `gzip`, depending on how much data it holds) |
