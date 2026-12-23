@@ -90,7 +90,8 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   ([docs/kernel.md](docs/kernel.md#without-a-device)).
 - **Generic image** (`GENERIC=1`): no Wi-Fi profile, ssh key, password, host keys or machine-id inside; host keys,
   machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup from a phone (below). **Not tested on a device**
-  ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a 3-day test artifact.
+  ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a test and keeps only its
+  checksum.
 - [Licences of a built image](docs/redistribution.md): what each component allows, and what an image that could be
   redistributed would have to leave out. Built images are still not to be redistributed.
 - **Wi-Fi setup from a phone** (tested on one device with an iPhone): a device without a saved Wi-Fi network opens its own
@@ -199,7 +200,8 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
 - [ ] The GMEM fix proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
-- [ ] Generic image (`GENERIC=1`, v0.6: built, not tested on a device) with a first-boot setup service for Wi-Fi
+- [x] Wi-Fi setup from a phone at the first boot (v0.6)
+- [ ] Generic image (`GENERIC=1`, v0.6: built, not booted on a device)
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
 - [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
 - [x] lk2nd 23.1 with a random seed for the kernel, 11 s → 9 s (v0.6, optional)

@@ -38,8 +38,9 @@ OUT=${PARTS_DIR:-$REPO/image/parts}
 W=${LK2ND_WORK:-/var/tmp/lk2nd-build}
 SRC=$W/lk2nd-$TAG
 # LK2ND_QUIET=1 (default): lk2nd does not write its name and version over the boot picture
-# (image/lk2nd-patches/0001-quiet-boot.patch, docs/splash.md). LK2ND_QUIET=0: lk2nd as released.
+# (image/lk2nd-patches/*.patch, docs/splash.md). LK2ND_QUIET=0: lk2nd as released, no patch applied.
 QUIET=${LK2ND_QUIET:-1}
+case "$QUIET" in 0|1) ;; *) echo "LK2ND_QUIET must be 0 or 1" >&2; exit 1 ;; esac
 if [ "$QUIET" = 1 ]; then VERSION=$TAG-quiet; else VERSION=$TAG; fi
 IMG_NAME=lk2nd-$VERSION-cd-18781y.img
 
@@ -82,7 +83,7 @@ fi
 echo "lk2nd $TAG = $COMMIT"
 # Our changes on top of the release (image/lk2nd-patches/*.patch; each says why in its header)
 for p in "$REPO"/image/lk2nd-patches/*.patch; do
-    [ -e "$p" ] || continue
+    [ "$QUIET" = 1 ] && [ -e "$p" ] || continue
     echo "patch: $(basename "$p")"
     git -C "$SRC" apply "$p"
 done
@@ -102,7 +103,15 @@ IMG=$SRC/build-lk2nd-msm8953/lk2nd.img
 head -c 8 "$IMG" | grep -q '^ANDROID!$' || { echo "$IMG is not an Android boot image" >&2; exit 1; }
 grep -aq "lenovo,cd-18781y" "$IMG" || { echo "$IMG has no DTB for lenovo,cd-18781y" >&2; exit 1; }
 tail -c 16 "$IMG" | grep -aq '^SEANDROIDENFORCE$' || { echo "$IMG does not end with SEANDROIDENFORCE" >&2; exit 1; }
-grep -aq "/boot" "$IMG" || { echo "$IMG has no AVB1 signature (target /boot)" >&2; exit 1; }
+# the signature: an ASN.1 sequence right after the image proper (header page, kernel, ramdisk, second, dt, each
+# rounded up to a page), naming the target /boot. Neither string above proves it: both are there unsigned too.
+python3 - "$IMG" <<'PY' || { echo "$IMG has no AVB1 signature after the image (target /boot)" >&2; exit 1; }
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+kernel, _, ramdisk, _, second, _, _, page, dt = struct.unpack_from("<9I", d, 8)
+end = page + sum(-(-n // page) * page for n in (kernel, ramdisk, second, dt))
+sys.exit(0 if d[end:end + 2] == b"\x30\x82" and b"/boot" in d[end:end + 4096] else 1)
+PY
 
 install -m 644 "$IMG" "$OUT/$IMG_NAME"
 (cd "$OUT" && sha256sum "$IMG_NAME" > "$IMG_NAME.sha256")

@@ -29,37 +29,43 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      # everything the job makes stays outside the checkout, or the image would call itself "<commit>+changes"
       - uses: actions/download-artifact@v7
         with:
-          path: artifacts
+          path: ${{ runner.temp }}/artifacts
       - name: Parts from CI
         run: |
-          mkdir -p image/parts
-          cp artifacts/snd-soc-tas5782m-*/snd-soc-tas5782m.ko artifacts/vcnl4000-*/vcnl4000.ko \
-             artifacts/venus-core-*/venus-core.ko artifacts/q6asm-*/q6asm.ko artifacts/q6asm-*/q6asm-dai.ko \
-             artifacts/mesa-freedreno-aarch64/mesa-freedreno_*_arm64.deb image/parts/
-          ls -l image/parts
+          A="$RUNNER_TEMP/artifacts"; P="$RUNNER_TEMP/parts"
+          mkdir -p "$P"
+          cp "$A"/snd-soc-tas5782m-*/snd-soc-tas5782m.ko "$A"/vcnl4000-*/vcnl4000.ko \
+             "$A"/venus-core-*/venus-core.ko "$A"/q6asm-*/q6asm.ko "$A"/q6asm-*/q6asm-dai.ko \
+             "$A"/mesa-freedreno-aarch64/mesa-freedreno_*_arm64.deb "$P"/
+          ls -l "$P"
       - name: Configuration
         run: |
-          cat > generic.env <<'EOF'
+          cat > "$RUNNER_TEMP/generic.env" <<'EOF'
           GENERIC=1
           DEVICE_HOSTNAME=
           TIMEZONE=Etc/UTC
-          WORK_DIR=/src/work
+          PARTS_DIR=/tmp/job/parts
+          WORK_DIR=/tmp/job/work
           EOF
       - name: Kernel parts and image (Debian trixie, privileged for chroot and loop devices)
         run: |
-          docker run --rm --privileged -v /dev:/dev -v "$PWD:/src" -w /src debian:trixie bash -euc '
+          docker run --rm --privileged -v /dev:/dev -v "$PWD:/src" -v "$RUNNER_TEMP:/tmp/job" -w /src debian:trixie bash -euc '
             apt-get update -q
             DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates curl sudo
-            ./image/fetch-parts-mirror.sh image/parts
-            ./image/build.sh generic.env
+            ./image/fetch-parts-mirror.sh /tmp/job/parts
+            ./image/build.sh /tmp/job/generic.env
           '
+      # The image itself is not uploaded: it holds firmware nobody may redistribute (docs/redistribution.md), and an
+      # artifact of a public repository can be downloaded by anyone. What is kept says that it builds and what it is.
       - uses: actions/upload-artifact@v7
         with:
-          name: thinksmart-debian-generic
+          name: thinksmart-debian-generic-checksums
           path: |
-            work/out/thinksmart-debian-generic-*.img.gz
-            work/out/thinksmart-debian-generic-*.sha256
+            ${{ runner.temp }}/work/out/thinksmart-debian-generic-*.sha256
+            ${{ runner.temp }}/parts/parts-mirror.txt
+            ${{ runner.temp }}/parts/parts-mirror-packages.txt
           retention-days: 3
           if-no-files-found: error

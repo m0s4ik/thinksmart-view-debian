@@ -73,10 +73,15 @@ summary { cursor: pointer; font-weight: 600; }
     <input id="psk" type="password" autocomplete="off" maxlength="64">
     <label class="check"><input type="checkbox" id="show"> Show password</label>
     <p class="muted">Leave the password empty for an open network.</p>
-    <details>
+    <details id="more">
       <summary>More options</summary>
-      <label for="ssh">SSH public key for root (optional)</label>
+      <label for="ssh" id="ssh-label">SSH public key for root (optional)</label>
       <textarea id="ssh" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false"></textarea>
+      <div id="key-needed" hidden>
+        <p class="muted">This device has no key and no password yet: without a key nobody can log in to it,
+          and the only way back is writing the image again.</p>
+        <label class="check"><input type="checkbox" id="no-key"> I do not need to log in</label>
+      </div>
       <label for="host">Host name (optional)</label>
       <input id="host" maxlength="63" autocapitalize="off" spellcheck="false" placeholder="thinksmart">
       <label for="tz">Time zone (optional)</label>
@@ -155,6 +160,11 @@ async function refresh() {
     return;
   }
   show("s-net");
+  if (s.key_required && $("key-needed").hidden) {
+    $("key-needed").hidden = false;
+    $("more").open = true;
+    $("ssh-label").textContent = "SSH public key for root";
+  }
   if (!nets.length && s.networks) listNetworks(s.networks);
   else if (!$("nets").children.length) listNetworks([]);
   $("last-error").hidden = !s.error;
@@ -185,7 +195,8 @@ $("f-net").addEventListener("submit", async (e) => {
   const other = !v || v.value === "other";
   const ssid = other ? $("ssid").value : nets[Number(v.value)].ssid;
   const body = { ssid, psk: $("psk").value, hidden: other && $("hidden-net").checked,
-                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value };
+                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value,
+                 no_key: $("no-key").checked };
   $("net-msg").textContent = "";
   $("go").disabled = true;
   try {

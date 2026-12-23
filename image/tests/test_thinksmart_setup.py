@@ -64,6 +64,8 @@ class FakeSystem:
         self.calls = []
         self.ap = False
         self.fw = False
+        self.alive = True
+        self.no_way_in = False
 
     def wifi_device(self):
         return "wlan0"
@@ -119,6 +121,12 @@ class FakeSystem:
 
     def timezones(self):
         return set(ZONES)
+
+    def ap_alive(self):
+        return self.alive
+
+    def needs_key(self):
+        return self.no_way_in
 
 
 def make(profiles=(), join_results=(), ap_failures=0):
@@ -187,7 +195,7 @@ class Validation(unittest.TestCase):
     def test_request(self):
         r = ts.validate_request({"ssid": "Home", "psk": "12345678", "hidden": True}, ZONES)
         self.assertEqual(r, {"ssid": "Home", "psk": "12345678", "hidden": True, "ssh_key": "", "hostname": "",
-                             "timezone": ""})
+                             "timezone": "", "no_key": False})
         self.assertFalse(ts.validate_request({"ssid": "Home", "hidden": "yes"}, ZONES)["hidden"])
         for bad in ([], {"ssid": 5}, {"ssid": "Home", "psk": ["x"]}):
             with self.assertRaises(ts.Invalid):
@@ -222,6 +230,12 @@ class Formats(unittest.TestCase):
         ap = ts.ap_keyfile("thinksmart-setup-a1b2c3", "u", "wlan0")
         for line in ("mode=ap", "method=shared", "address1=10.42.0.1/24", "autoconnect=false"):
             self.assertIn(line + "\n", ap)
+
+    def test_names_that_would_read_back_wrong(self):
+        self.assertEqual(ts.keyfile_ssid("123"), "49;50;51;")        # digits only: a list of byte values
+        self.assertEqual(ts.keyfile_ssid("Home 5"), "Home 5")
+        self.assertEqual(ts.profile_name(ts.TRY_CON), ts.TRY_CON + " (Wi-Fi)")   # not a name the cleanup deletes
+        self.assertEqual(ts.profile_name("Home"), "Home")
 
     def test_connect_reason(self):
         self.assertIn("wrong password", ts.connect_reason(
@@ -432,7 +446,55 @@ class StateMachine(unittest.TestCase):
         clock.t += ts.RETRY_S
         self.assertTrue(ctl.step())
         self.assertEqual(ctl.phase, "waiting")
-        self.assertEqual(ctl.error, "The setup network did not start: boom")
+        self.assertEqual(ctl.error, "")                              # it did start: the old reason is gone
+
+    def test_access_point_gone_is_started_again(self):
+        ctl, system, clock, states = make(profiles=SAVED)
+        ctl.start()
+        deadline = ctl.deadline
+        clock.t += ts.AP_CHECK_S
+        self.assertTrue(ctl.step())
+        self.assertEqual(system.calls.count("ap_up"), 1)             # alive: left alone
+        system.alive = False
+        clock.t += ts.AP_CHECK_S
+        self.assertTrue(ctl.step())
+        self.assertEqual(system.calls.count("ap_up"), 2)
+        self.assertEqual((ctl.phase, ctl.deadline), ("waiting", deadline))
+
+    def test_no_second_request_while_the_first_is_applied(self):
+        ctl, system, clock, states = make(join_results=[(False, "no")])
+        ctl.start()
+        _, token = ctl.check_code(ctl.code)
+        seen = []
+        system.set_hostname = lambda name: seen.append(ctl.submit(token, {"ssid": "b", "psk": "12345678"}))
+        self.submit(ctl, hostname="kitchen")
+        ctl.step()
+        self.assertEqual(seen, [(False, "Busy, wait a moment.")])
+
+    def test_unexpected_error_brings_the_access_point_back(self):
+        ctl, system, clock, states = make()
+        ctl.start()
+
+        def boom(*a, **k):
+            raise RuntimeError("boom")
+        system.join = boom
+        self.submit(ctl)
+        self.assertTrue(ctl.step())
+        self.assertEqual(ctl.phase, "waiting")
+        self.assertIn("boom", ctl.error)
+        self.assertEqual(system.calls[-2:], ["ap_up", "fw_open"])
+
+    def test_a_device_nobody_can_enter_asks_for_a_key(self):
+        ctl, system, clock, states = make(join_results=[(True, "")])
+        system.no_way_in = True
+        ctl.start()
+        _, token = ctl.check_code(ctl.code)
+        self.assertTrue(ctl.status(token)["key_required"])
+        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678"})
+        self.assertFalse(ok)
+        self.assertIn("SSH public key", msg)
+        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678", "no_key": True})
+        self.assertTrue(ok, msg)
 
     def test_ap_fails_with_saved_network_gives_up(self):
         ctl, system, clock, states = make(profiles=SAVED, ap_failures=3)
@@ -541,6 +603,19 @@ class Web(unittest.TestCase):
                                                             "ssh_key": ssh_key()}, cookie=cookie)
         self.assertEqual(status, 200, body)
         self.assertEqual(self.ctl.pending["ssh_key"], ssh_key())
+
+    def test_other_names_are_sent_to_the_address(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/", headers={"Host": "example.com"})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader("Location")), (302, "http://10.42.0.1/"))
+        r.read()
+        c.close()
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("POST", "/api/code", body=b'{"code": "0"}',
+                  headers={"Host": "example.com", "Content-Type": "application/json"})
+        self.assertEqual(c.getresponse().status, 403)
+        c.close()
 
     def test_rejects(self):
         cookie = self.login()

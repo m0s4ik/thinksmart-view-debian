@@ -5,7 +5,7 @@
 # announce), and writes /etc/hostname, so it runs once. The setup service (thinksmart-setup) may rename it later.
 [Unit]
 Description=Host name from the Wi-Fi MAC address (first boot)
-ConditionPathExists=!/etc/hostname
+ConditionFileNotEmpty=!/etc/hostname
 After=systemd-udev-trigger.service msm-firmware-loader.service systemd-remount-fs.service
 Before=network-pre.target NetworkManager.service avahi-daemon.service systemd-hostnamed.service
 Wants=network-pre.target

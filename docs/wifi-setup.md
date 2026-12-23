@@ -29,11 +29,15 @@ Firefox kiosk; the code here is our own.
 3. **Code**. A random 6-digit code is shown on the screen only. The page asks for it first; a right code gives the
    browser a random session cookie (`HttpOnly`, `SameSite=Strict`). After **5 wrong codes** the screen shows a new
    code and no code is accepted for 30 s.
-4. **Page**. `http://10.42.0.1/` (any other address on that network redirects there; with
+4. **Page**. `http://10.42.0.1/` (any other name or path redirects there, and the page answers under that address
+   only; with
    `/etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` every name resolves to the device, so phones that look
    for a captive portal usually open the page by themselves). One self-contained HTML page, English, no external
    resources: the networks found with their signal (strongest first), "Other network" for a name typed by hand with
    "Hidden network", the password, and under "More options": an ssh public key for root, a host name, a time zone.
+   On a device that nobody can log in to (no ssh key and no password for root: a generic image before its setup) the
+   page opens those options and asks for the key, or for a tick on "I do not need to log in": after the setup the
+   key is the only way in, and without one the only way back is writing the image again.
 5. **Joining**. The optional settings are applied first (the key is appended to `/root/.ssh/authorized_keys` unless
    it is already there; `hostnamectl` and `/etc/hosts`, avahi restarted; `timedatectl`). Then the access point goes
    down and the network is tried with an in-memory profile; the password goes into that keyfile (0600), never on a
@@ -143,7 +147,7 @@ change; it is removed when the service ends. The fields are stable (`version` ch
 | Field | |
 |---|---|
 | `version` | `1` |
-| `state` | `starting` (waiting for the Wi-Fi device, scanning), `waiting` (access point up: show `ssid`, `wifi_qr`, `url`, `code`), `connecting` (trying the network the person chose: the access point is down), `connected` (shown for 20 s, then the service ends), `error` (the access point did not start: `error` says why, retried every 30 s) |
+| `state` | `starting` (waiting for the Wi-Fi device, scanning), `waiting` (access point up: show `ssid`, `wifi_qr`, `url`, `code`), `connecting` (trying the network the person chose: the access point is down), `connected` (shown for 20 s, then the service ends), `error` (the access point did not start: `error` says why, retried every 30 s), `stopped` (the last state written before the file is removed) |
 | `ssid` | name of the setup network (empty when it is not up) |
 | `address` | `10.42.0.1` while it is up |
 | `url` | `http://10.42.0.1/` while it is up |
@@ -161,13 +165,15 @@ against programs on the device.
 ## Firewall
 
 The image's policy drops inbound traffic except ssh and mDNS from the LAN. `/etc/nftables.conf` has an **empty chain
-`setup`** that the input chain jumps to. Only while the access point is up does the service put three rules there,
-all bound to the access point's interface: DHCP (UDP 67), DNS (UDP/TCP 53 to 10.42.0.1) and the page (TCP 80 to
-10.42.0.1). They are flushed before the access point goes down, by `cleanup` after a crash, and by any reload of
-nftables. On the normal network nothing new is open; the web server is also bound to 10.42.0.1 only. The forward
+`setup`** that the input chain jumps to before its rules for the LAN (the default LAN ranges contain the access
+point's 10.42.0.0/24). Only while the access point is up does the service put its rules there, all bound to the
+access point's interface: replies, DHCP (UDP 67), DNS (UDP/TCP 53 to 10.42.0.1) and the page (TCP 80 to 10.42.0.1)
+are accepted, **everything else from the access point's clients is dropped**: no ssh, no mDNS, no application
+port. The rules are flushed before the access point goes down, by `cleanup` after a crash, and by any reload of
+nftables (the service notices within 10 s that they or the access point are gone and starts both again). On the normal network nothing new is open; the web server is also bound to 10.42.0.1 only. The forward
 chain drops everything, so the setup network does not route anywhere (NetworkManager's shared mode turns IP forwarding
 on and adds a masquerade table: both are harmless with that policy). On an image whose `nftables.conf` has no `setup`
-chain (before v0.6), the service adds the chain and the jump at run time.
+chain (before v0.6), the service adds the chain and puts the jump at the top of the input chain at run time.
 
 ## Privileges
 
@@ -175,7 +181,9 @@ chain (before v0.6), the service adds the chain and the jump at run time.
 limited to `CAP_NET_ADMIN`, `CAP_NET_BIND_SERVICE`, `CAP_SETUID`, `CAP_SETGID`, `CAP_SYS_TTY_CONFIG`; `/usr` and
 `/boot` read-only). The web server is a child process that binds port 80, then drops to `nobody` with no groups
 before it reads a single request; it asks the root process for everything (status, code check, submit) over a socket
-pair, and the root process validates every field again before using it. Python standard library only.
+pair, and the root process validates every field before using it. The separation is thin: the state file with the
+code is world-readable (applications show it), so a flaw in the web child would still reach the code. The page
+serves at most 32 connections at once. Python standard library only.
 
 ## Threats
 
@@ -185,8 +193,9 @@ while the setup runs:
 
 - **Anyone can join the setup network** and see the page, but cannot do anything without the code. Guessing is slow:
   5 tries per code, then 30 s with no tries at all and a new code; on average about two months of continuous guessing, and with
-  a saved network the setup ends after 15 minutes. The same lockout lets someone in range keep the person waiting
-  (30 s at a time).
+  a saved network the setup ends after 15 minutes. The same lockout lets someone in range **block the setup for as long as they
+  keep sending wrong codes** (five every 30 s change the code each time), and so does filling the access point's
+  address pool; neither gets them in.
 - **Everything on the setup network travels in clear** (plain HTTP on an open network): someone recording the radio
   traffic learns **the Wi-Fi password the person types**, the code and the session cookie, and with the cookie could
   send their own network before the person does. This is the real cost of an open setup network. Prefer a quiet

@@ -25,7 +25,7 @@ TARGET=; MIN=10; OK=0
 for a in "$@"; do
     case "$a" in
         --i-am-at-the-device) OK=1 ;;
-        [0-9]|[0-9][0-9]) MIN=$a ;;
+        [0-9]|[0-9][0-9]) MIN=${a#0} ;;     # 08, 09: not octal numbers
         -*) usage ;;
         *) [ -z "$TARGET" ] && TARGET=$a || usage ;;
     esac
@@ -106,6 +106,8 @@ EOF
 # ssh joins its arguments into one command line for the remote shell: quote each one
 SHARE=$D/usr/local/share/thinksmart-setup
 PROG=$D/usr/local/sbin/thinksmart-setup
+# a failed unit of an earlier run would make systemd-run refuse the name
+ssh "$TARGET" "systemctl reset-failed 'thinksmart-setup-test*' 2>/dev/null; true"
 ssh "$TARGET" "$(printf '%q ' systemd-run --quiet --no-block --unit=thinksmart-setup-test \
     -p RuntimeDirectory=thinksmart-setup \
     -p "ExecStopPost=/usr/bin/env THINKSMART_SETUP_SHARE=$SHARE /usr/bin/python3 -B $PROG cleanup" \

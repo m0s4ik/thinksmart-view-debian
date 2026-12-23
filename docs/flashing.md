@@ -139,15 +139,15 @@ a second one.
 The install guide flashes rickx's prebuilt lk2nd, which reports itself in `/sys/firmware/devicetree/base/chosen/lk2nd,version`
 as `20.0-next-b9c007bb5492-20250123` (a commit between lk2nd 20.0 and 21.0). [`image/build-lk2nd.sh`](../image/build-lk2nd.sh)
 builds lk2nd **23.1** (commit `e9c8b21735c1`) the same way, signed for AVB1. **Tested on one device** (Himax panel,
-2026-12-23), written from the running Debian: it boots, `lk2nd,version` reads `23.1`, the kernel logs
+2026-12-23), written from the running Debian: it boots, `lk2nd,version` reads `23.1` (`23.1-quiet` for the default build, below), the kernel logs
 `KASLR enabled` and `random: crng init done` at 0.0 s (2.9 s before), and the boot went from 11.1 s to 9.0 s
 (kernel and initramfs 5.6 s → 3.8 s). The FT8201 panel has not been booted with it.
 
 By default the script builds **`23.1-quiet`** (`LK2ND_QUIET=1`,
 [`image/lk2nd-patches/0001-quiet-boot.patch`](../image/lk2nd-patches/0001-quiet-boot.patch)): lk2nd 23.1 that does
 not write its board name and version at the bottom of the screen over the boot picture ([splash.md](splash.md));
-its menu is unchanged. It is the one the device runs now. `LK2ND_QUIET=0` builds lk2nd as released; the file names
-below are those of that build (`lk2nd-23.1-cd-18781y.img`; the quiet one is `lk2nd-23.1-quiet-cd-18781y.img`).
+its menu is unchanged. It is the one the device runs now. `LK2ND_QUIET=0` builds lk2nd as released
+(`lk2nd-23.1-cd-18781y.img`); the commands below use the default build's name.
 What follows about the changes is read from the source and from a comparison of the two images.
 
 ### What it changes
@@ -197,7 +197,7 @@ ls -l boot-before-lk2nd-23.img            # 33,554,432 bytes
 **Over EDL** (the way the install guide writes lk2nd; only the 23.1 image itself is new):
 
 ```bash
-edl w boot lk2nd-23.1-cd-18781y.img
+edl w boot lk2nd-23.1-quiet-cd-18781y.img
 edl reset
 ```
 
@@ -206,11 +206,11 @@ image before the next power-on, and if it does not boot, only EDL brings the dev
 device with the EDL cable and `boot-before-lk2nd-23.img`:
 
 ```bash
-scp lk2nd-23.1-cd-18781y.img lk2nd-23.1-cd-18781y.img.sha256 root@<device>:/root/
+scp lk2nd-23.1-quiet-cd-18781y.img lk2nd-23.1-quiet-cd-18781y.img.sha256 root@<device>:/root/
 ssh root@<device>
-cd /root && sha256sum -c lk2nd-23.1-cd-18781y.img.sha256
-dd if=lk2nd-23.1-cd-18781y.img of=/dev/disk/by-partlabel/boot bs=4096 conv=fsync
-cmp -n "$(stat -c %s lk2nd-23.1-cd-18781y.img)" lk2nd-23.1-cd-18781y.img /dev/disk/by-partlabel/boot && echo same
+cd /root && sha256sum -c lk2nd-23.1-quiet-cd-18781y.img.sha256
+dd if=lk2nd-23.1-quiet-cd-18781y.img of=/dev/disk/by-partlabel/boot bs=4096 conv=fsync
+cmp -n "$(stat -c %s lk2nd-23.1-quiet-cd-18781y.img)" lk2nd-23.1-quiet-cd-18781y.img /dev/disk/by-partlabel/boot && echo same
 reboot
 ```
 
@@ -218,7 +218,7 @@ The rest of the partition keeps what was there (today: the tail of Android's boo
 bootloader reads only as far as the header says. After the reboot, check:
 
 ```bash
-cat /sys/firmware/devicetree/base/chosen/lk2nd,version; echo     # 23.1
+cat /sys/firmware/devicetree/base/chosen/lk2nd,version; echo     # 23.1-quiet
 dmesg | grep -E 'KASLR|crng init'                                 # no "lack of seed"; crng init well before 1 s
 systemd-analyze
 ```

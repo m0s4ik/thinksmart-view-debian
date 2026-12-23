@@ -51,6 +51,8 @@ SHARE = os.environ.get("THINKSMART_SETUP_SHARE", "/usr/local/share/thinksmart-se
 DEFAULTS = "/etc/default/thinksmart-setup"
 NM_RUN = "/run/NetworkManager/system-connections"
 NFT_TABLE = "inet filter"
+MAX_CONNECTIONS = 32                # of the page at once
+AP_CHECK_S = 10                     # while waiting: is the access point still there?
 NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
 MAX_TRIES = 5                       # wrong codes before a new one
 LOCKOUT_S = 30                      # then no code is accepted for this long
@@ -162,6 +164,7 @@ def validate_request(data, zones):
         "ssh_key": valid_ssh_key(text("ssh_key")),
         "hostname": valid_hostname(text("hostname")),
         "timezone": valid_timezone(text("timezone"), zones),
+        "no_key": data.get("no_key") is True,
     }
 
 
@@ -178,9 +181,15 @@ def keyfile_value(s):
 
 def keyfile_ssid(ssid):
     """The SSID as a string when it reads back unambiguously, otherwise as a list of bytes (also keyfile syntax)."""
-    if re.fullmatch(r"[!-~]([ -~]*[!-~])?", ssid) and not re.search(r"[;\\]", ssid):
+    # (a name of digits only would be read back as a list of byte values)
+    if re.fullmatch(r"[!-~]([ -~]*[!-~])?", ssid) and not re.search(r"[;\\]", ssid) and not ssid.isdigit():
         return ssid
     return "".join(f"{b};" for b in ssid.encode())
+
+
+def profile_name(ssid):
+    """The saved profile's name: the network's, unless that is a name the setup deletes when it ends."""
+    return ssid + " (Wi-Fi)" if ssid in (AP_CON, TRY_CON) else ssid
 
 
 def client_keyfile(req, con_id, con_uuid, iface, mac=""):
@@ -376,11 +385,15 @@ class NmSystem:
             return False, connect_reason(req["ssid"], err)
         # saved: `connection modify` without --temporary writes the in-memory profile to
         # /etc/NetworkManager/system-connections; the connection stays up. Settings as in the image's profile.
-        rc, _, err = self.run("nmcli", "connection", "modify", con_uuid, "connection.id", req["ssid"],
+        rc, _, err = self.run("nmcli", "connection", "modify", con_uuid, "connection.id", profile_name(req["ssid"]),
                               "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
                               "connection.autoconnect-retries", "0", "connection.interface-name", "")
         if rc:
-            log(f"thinksmart-setup: connected, but the profile was not saved: {err.strip()}")
+            # still named TRY_CON and only in /run: it would be gone when the service ends
+            self.run("nmcli", "connection", "down", con_uuid, timeout=30)
+            self._delete(TRY_CON)
+            return False, f"Connected to {req['ssid']}, but the network could not be saved: " + \
+                (err.strip().splitlines() or ["?"])[-1]
         rc, out, _ = self.run("nmcli", "-t", "-f", "UUID,FILENAME", "connection", "show")
         if not any(line.startswith(con_uuid + ":/etc/") for line in out.splitlines()):
             log("thinksmart-setup: the new profile is not in /etc/NetworkManager: it will be lost at reboot")
@@ -403,34 +416,64 @@ class NmSystem:
         if iface:
             q = json.dumps(iface)
             rules += [
+                f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} ct state established,related accept',
                 f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} udp dport 67 accept comment "setup: DHCP"',
                 f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} ip daddr {AP_ADDR} udp dport 53 accept comment "setup: DNS"',
                 f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} ip daddr {AP_ADDR} tcp dport {{ 53, {PORT} }} accept '
                 f'comment "setup: DNS, page"',
+                # the chain is jumped to before the rules for the LAN, whose ranges may contain the access point's
+                f'add rule {NFT_TABLE} {NFT_CHAIN} iifname {q} drop comment "setup: nothing else from its clients"',
             ]
         rc, _, err = self.run("nft", "-f", "-", input_="\n".join(rules) + "\n")
         if rc and iface:
             # nftables.conf of an older image without the chain: add it (gone at the next nftables reload)
             self.run("nft", "add", "chain", *NFT_TABLE.split(), NFT_CHAIN)
-            self.run("nft", "add", "rule", *NFT_TABLE.split(), "input", "jump", NFT_CHAIN)
+            self.run("nft", "insert", "rule", *NFT_TABLE.split(), "input", "jump", NFT_CHAIN)
             rc, _, err = self.run("nft", "-f", "-", input_="\n".join(rules) + "\n")
         if rc and iface:
             raise SystemError_("Firewall: " + err.strip())
+
+    def ap_alive(self):
+        """The access point is still up and its firewall rules are still there (a reload of nftables empties them)."""
+        rc, out, _ = self.run("nmcli", "-t", "-f", "NAME", "connection", "show", "--active")
+        if rc or AP_CON not in out.splitlines():
+            return False
+        rc, out, _ = self.run("nft", "list", "chain", *NFT_TABLE.split(), NFT_CHAIN)
+        return rc != 0 or "dport" in out
+
+    def needs_key(self):
+        """Nobody can log in: root has no ssh key and no password (a generic image before its setup)."""
+        try:
+            with open("/root/.ssh/authorized_keys", "rb") as f:
+                if any(len(line.split()) > 1 and not line.lstrip().startswith(b"#") for line in f):
+                    return False
+        except OSError:
+            pass
+        try:
+            with open("/etc/shadow", "rb") as f:
+                for line in f:
+                    if line.startswith(b"root:"):
+                        return line.split(b":")[1][:1] in (b"!", b"*")
+        except OSError:
+            pass
+        return False
 
     def add_ssh_key(self, key):
         d = "/root/.ssh"
         os.makedirs(d, mode=0o700, exist_ok=True)
         path = d + "/authorized_keys"
-        blob = key.split()[1]
+        blob = key.split()[1].encode()
+        old = b""
         try:
-            with open(path) as f:
-                if any(len(line.split()) > 1 and blob in line.split() for line in f):
-                    return
+            with open(path, "rb") as f:
+                old = f.read()
         except FileNotFoundError:
             pass
+        if any(blob in line.split() for line in old.splitlines()):
+            return
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a") as f:
-            f.write(key + "\n")
+        with os.fdopen(fd, "ab") as f:
+            f.write((b"" if not old or old.endswith(b"\n") else b"\n") + key.encode() + b"\n")
 
     def set_hostname(self, name):
         rc, _, err = self.run("hostnamectl", "set-hostname", name)
@@ -854,7 +897,7 @@ class Console:
     def show(self, state, matrix):
         if self.mode == "off" or (self.fd is None and not self.open()):
             return
-        if self.mode != "force" and ((self.prev is not None and not self._ours()) or screen_taken()):
+        if self.mode != "force" and (not self._ours() or screen_taken()):
             log("thinksmart-setup: another program took the screen, not drawing any more")
             self.mode = "off"
             return
@@ -923,6 +966,8 @@ class Controller:
         self.matrix = None
         self.zones = None
         self.result = 0
+        self.key_required = None
+        self.checked_at = 0
 
     @staticmethod
     def _new_code():
@@ -934,7 +979,10 @@ class Controller:
             authed = token in self.sessions
             s = {"state": self.phase, "authenticated": authed, "ssid": self.ssid}
             if authed:
+                if self.key_required is None:
+                    self.key_required = bool(self.sys.needs_key())
                 s.update(error=self.error, networks=self.networks, network=self.network,
+                         key_required=self.key_required,
                          saved=[p["ssid"] for p in self.saved],
                          fallback_in=max(0, int(self.deadline - self.clock())) if self.deadline else None)
             return s
@@ -975,6 +1023,8 @@ class Controller:
                 req = validate_request(data, self.zones)
             except Invalid as e:
                 return False, str(e)
+            if not req["ssh_key"] and not req["no_key"] and self.sys.needs_key():
+                return False, "Nobody can log in to this device yet: give an SSH public key, or tick that you do not need one."
             self.pending = req
             return True, f"Connecting to {req['ssid']}."
 
@@ -1041,7 +1091,7 @@ class Controller:
                 self.sys.ap_up(self.iface, self.ssid)
                 self.sys.firewall(self.iface)
                 break
-            except SystemError_ as e:
+            except (SystemError_, OSError) as e:
                 last = str(e)
                 log(f"thinksmart-setup: {last}")
                 self.sys.firewall(None)
@@ -1056,7 +1106,8 @@ class Controller:
             self._set(phase="error", error=last, retry_at=self.clock() + RETRY_S)
             return
         log(f"thinksmart-setup: setup network {self.ssid} is up" + (f" ({error})" if error else ""))
-        self._set(phase="waiting", error=error, networks=networks, retry_at=None,
+        self.checked_at = self.clock()
+        self._set(phase="waiting", error=error, networks=networks, network="", retry_at=None,
                   deadline=self.clock() + self.fallback_s if self.saved else None)
 
     def step(self):
@@ -1068,19 +1119,37 @@ class Controller:
             if not self.iface:
                 self.start()
             else:
-                self._ap_up(self.error)
+                self._ap_up()
             return self.phase != "stopped"
         if self.phase == "connected":
             return now < self.done_at
         if self.phase == "waiting":
             with self.lock:
                 req, self.pending = self.pending, None
+                if req:
+                    self.phase = "connecting"     # no second request while this one is applied
             if req:
-                self._connect(req)
+                try:
+                    self._connect(req)
+                except Exception as e:            # anything unexpected: say it, and bring the setup network back
+                    log(f"thinksmart-setup: {type(e).__name__}: {e}")
+                    self.sys.firewall(None)
+                    self.sys.ap_down()
+                    self._ap_up(f"Something went wrong: {e}")
             elif self.deadline and now >= self.deadline:
                 log("thinksmart-setup: no change within the time limit, back to the saved Wi-Fi network")
                 self.leave()
                 return False
+            elif now - self.checked_at >= AP_CHECK_S:
+                self.checked_at = now
+                if not self.sys.ap_alive():
+                    log("thinksmart-setup: the setup network is gone, starting it again")
+                    deadline = self.deadline
+                    self.sys.firewall(None)
+                    self.sys.ap_down()
+                    self._ap_up()
+                    if self.phase == "waiting":
+                        self._set(deadline=deadline)      # coming back is not a change
         return True
 
     def _connect(self, req):
@@ -1091,8 +1160,8 @@ class Controller:
                 self.sys.set_hostname(req["hostname"])
             if req["timezone"]:
                 self.sys.set_timezone(req["timezone"])
-        except (SystemError_, OSError) as e:
-            self._set(error=str(e))
+        except (SystemError_, OSError, ValueError) as e:
+            self._set(phase="waiting", error=str(e))
             return
         log(f"thinksmart-setup: joining {req['ssid']!r}")
         self._set(phase="connecting", network=req["ssid"], error="")
@@ -1108,7 +1177,6 @@ class Controller:
         reason = refine_reason(reason, req["ssid"], any(n["ssid"] == req["ssid"] for n in self.networks),
                                bool(req["psk"]))
         log(f"thinksmart-setup: {reason}")
-        self._set(network="")
         self._ap_up(reason)
 
     def leave(self):
@@ -1212,10 +1280,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _foreign(self):
+        """A request for another name (every name resolves to the device): the page is served under one origin only."""
+        own = self.server.socket.getsockname()
+        return self.headers.get("Host", AP_ADDR).strip().lower() not in (
+            AP_ADDR, f"{AP_ADDR}:{PORT}", own[0], f"{own[0]}:{own[1]}")
+
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         backend = self.server.backend
-        if path in ("/", "/index.html"):
+        if self._foreign():
+            self._send(302, b"", "text/plain", [("Location", f"http://{AP_ADDR}/")])
+        elif path in ("/", "/index.html"):
             self._send(200, self.server.page, "text/html; charset=utf-8")
         elif path == "/api/state":
             self._send(200, backend.status(self._token()))
@@ -1227,6 +1303,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if self._foreign():
+            return self._send(403, {"ok": False, "error": f"Open http://{AP_ADDR}/"})
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -1255,6 +1333,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class WebServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        # slow or idle connections cannot pile up without end: beyond the limit a new one is closed at once
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
     def __init__(self, sock, backend, page):
         super().__init__(sock.getsockname()[:2], Handler, bind_and_activate=False)

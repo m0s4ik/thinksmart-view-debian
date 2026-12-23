@@ -13,7 +13,7 @@ define LAN_V6 = @LAN_V6@
 
 table inet filter {
 	# Wi-Fi setup (thinksmart-setup.service): empty, except while its access point is up; then DHCP, DNS and the
-	# setup page on that access point's interface only (docs/wifi-setup.md#firewall)
+	# setup page for that access point's clients, and nothing else from them (docs/wifi-setup.md#firewall)
 	chain setup {
 	}
 
@@ -28,12 +28,13 @@ table inet filter {
 		meta l4proto ipv6-icmp accept comment "ICMPv6 (neighbor discovery, router advertisements)"
 		ip6 saddr fe80::/10 udp dport 546 accept comment "DHCPv6 replies"
 
+		# before the rules for the LAN: its ranges may contain the access point's, whose clients get the page only
+		jump setup comment "Wi-Fi setup access point (empty chain when it is down)"
+
 		ip saddr $LAN_V4 tcp dport @LAN_TCP_PORTS@ accept comment "LAN_TCP_PORTS from the LAN"
 		ip6 saddr $LAN_V6 tcp dport @LAN_TCP_PORTS@ accept comment "LAN_TCP_PORTS from the LAN (IPv6)"
 		ip saddr $LAN_V4 udp dport 5353 accept comment "mDNS from the LAN (avahi: <hostname>.local, service discovery)"
 		ip6 saddr $LAN_V6 udp dport 5353 accept comment "mDNS from the LAN (IPv6)"
-
-		jump setup comment "Wi-Fi setup access point (empty chain when it is down)"
 
 		include "/etc/nftables.d/*.nft"
 	}

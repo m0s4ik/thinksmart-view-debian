@@ -403,7 +403,7 @@ else
     no "no /etc/hostname"
 fi
 echo "  time zone $(readlink "$V/etc/localtime")"
-awk -F: '$1=="root"{exit !($2 ~ /^(\$|!)/)}' "$V/etc/shadow" && ok "root password set or locked" || no "root without password"
+awk -F: '$1=="root"{found=1; exit !($2 ~ /^(\$|!)/)} END{if (!found) exit 1}' "$V/etc/shadow" && ok "root password set or locked" || no "root without password"
 grep -q '^PasswordAuthentication no' "$V/etc/ssh/sshd_config.d/thinksmart.conf" && ok "ssh without passwords" || no "sshd"
 WP=$V/etc/NetworkManager/system-connections/wifi.nmconnection
 if [ "$GENERIC" = 1 ]; then
@@ -411,7 +411,7 @@ if [ "$GENERIC" = 1 ]; then
     [ "$(cat "$V/etc/machine-id")" = uninitialized ] && ok "machine-id \"uninitialized\" (made at the first boot)" || no "machine-id is not \"uninitialized\""
     st=$(enabled systemd-firstboot); [ "$st" = masked ] && ok "systemd-firstboot: masked (no prompts on a device without keyboard)" || no "systemd-firstboot: $st"
     [ ! -s "$V/root/.ssh/authorized_keys" ] && ok "no root authorized_keys" || no "root authorized_keys present"
-    awk -F: '$1=="root"{exit !($2 ~ /^[!*]/)}' "$V/etc/shadow" && ok "root password locked" || no "root password set"
+    awk -F: '$1=="root"{found=1; exit !($2 ~ /^[!*]/)} END{if (!found) exit 1}' "$V/etc/shadow" && ok "root password locked" || no "root password set"
     [ -z "$(ls "$V"/etc/ssh/ssh_host_* 2>/dev/null)" ] && ok "no ssh host keys" || no "ssh host keys in the image"
     st=$(enabled thinksmart-ssh-keygen); [ "$st" = enabled ] && ok "thinksmart-ssh-keygen: $st (host keys before ssh starts)" || no "thinksmart-ssh-keygen: $st"
     grep -q '^ExecStart=/usr/bin/ssh-keygen -A$' "$V/etc/systemd/system/thinksmart-ssh-keygen.service" && grep -q '^Before=ssh.service' "$V/etc/systemd/system/thinksmart-ssh-keygen.service" \
@@ -421,8 +421,13 @@ if [ "$GENERIC" = 1 ]; then
         [ ! -e "$V/$f" ] && ok "no /$f" || no "/$f in the image"
     done
     # nothing secret anywhere it could hide: private keys, Wi-Fi PSKs (file names only, never the contents)
-    keys=$(grep -rlsIE 'BEGIN ([A-Z]+ )?PRIVATE KEY|OPENSSH PRIVATE' "$V/etc" "$V/root" "$V/var" "$V/boot" 2>/dev/null | sed "s|^$V||")
-    [ -z "$keys" ] && ok "no private key in /etc, /root, /var, /boot" || no "private keys: $keys"
+    keys=$(grep -rlsIE 'BEGIN ([A-Z]+ )?PRIVATE KEY|OPENSSH PRIVATE' "$V/etc" "$V/root" "$V/var" "$V/boot" "$V/home" "$V/opt" \
+        "$V/srv" "$V/usr/local" 2>/dev/null | sed "s|^$V||")
+    [ -z "$keys" ] && ok "no private key in /etc, /root, /var, /boot, /home, /opt, /srv, /usr/local" || no "private keys: $keys"
+    stray=$(find "$V/root" -mindepth 1 ! -name .bashrc ! -name .profile ! -name .ssh 2>/dev/null | sed "s|^$V||" | tr '\n' ' ')
+    [ -z "$stray" ] && ok "/root holds only .bashrc, .profile and an empty .ssh" || no "files in /root: $stray"
+    grep -qx 'disable \*' "$V/etc/systemd/system-preset/00-thinksmart.preset" 2>/dev/null \
+        && ok "unit presets: nothing enabled at the first boot beyond what the image enables" || no "no 00-thinksmart.preset with \"disable *\""
     psk=$(grep -rlsE '^[[:space:]]*(psk|wep-key[0-9]|password)=.' "$V/etc/NetworkManager" "$V/etc/wpa_supplicant" "$V/var/lib/NetworkManager" 2>/dev/null | sed "s|^$V||")
     [ -z "$psk" ] && ok "no Wi-Fi PSK or password in NetworkManager or wpa_supplicant files" || no "Wi-Fi secrets: $psk"
     [ ! -e "$V/etc/NetworkManager/system-connections/wifi.nmconnection" ] && ok "no wifi.nmconnection" || no "wifi.nmconnection present"

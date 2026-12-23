@@ -90,7 +90,9 @@ What to keep in mind:
   `kernel/config-*`, `KVER` in `build.sh`, `verify.sh`, `fetch-parts*.sh` and CI, and a test on a device.
 - Trust: package and key checksums are pinned in the script; `apk.static` is checked against Alpine's signature, and the
   packages of the initramfs root against the signed indexes of postmarketOS and Alpine. Those packages are whatever
-  the branches carry that day, so two runs can give different initramfs files (`parts-mirror.txt` lists the versions).
+  the branches carry that day, so two runs can give different initramfs files (`parts-mirror.txt` names the main versions,
+  `parts-mirror-packages.txt` every package). The script stops when a package it needs is missing or `apk` reports
+  an error other than the one it expects; `build.sh` checks the four parts against `parts.sha256`.
 - Published postmarketOS/Nura images for `qcom-msm8953` (`images.nura.eco/bpo/`) carry the same generic
   initramfs (3.12.x), with a UI on top and a lifetime of weeks; taking one apart gains nothing over generating it.
 

@@ -194,6 +194,11 @@ case "$CAMERA" in
         PACKAGES="$PACKAGES v4l-utils" ;;
     *)  echo "CAMERA must be 0 or 1" >&2; exit 1 ;;
 esac
+# the four kernel parts as their fetch script left them (not a mix of two fetches, not a half-copied file)
+if [ -s "$P/parts.sha256" ]; then
+    (cd "$P" && sha256sum -c --quiet parts.sha256) ||
+        { echo "$P: the kernel parts do not match parts.sha256 (fetch them again)" >&2; exit 1; }
+fi
 for f in boot.tar modules-$KVER.tar firmware.tar ucm.tar snd-soc-tas5782m.ko; do
     [ -s "$P/$f" ] || { echo "missing $P/$f (see docs/kernel.md)" >&2; exit 1; }
 done
@@ -407,8 +412,8 @@ else
     in_chroot passwd -l root >/dev/null
 fi
 install -d -m 0700 "$R/root/.ssh"
-# GENERIC=1: no key. sshd runs but accepts only keys (sshd_config.d/thinksmart.conf), so nobody can log in until the
-# setup service (thinksmart-setup) or someone at the device puts a key in /root/.ssh/authorized_keys
+# GENERIC=1: no key. sshd runs but accepts only keys (sshd_config.d/thinksmart.conf) and root is locked, so nobody
+# can log in until the Wi-Fi setup (thinksmart-setup, which asks for one) puts a key in /root/.ssh/authorized_keys
 [ "$GENERIC" = 1 ] || install -m 0600 "$SSH_AUTHORIZED_KEYS_FILE" "$R/root/.ssh/authorized_keys"
 # /var/lib/thinksmart/volume: speaker volume restored at boot by thinksmart-audio (applications may write it)
 mkdir -p "$R/var/lib/thinksmart"
@@ -425,7 +430,7 @@ else
 fi
 
 # Wi-Fi: NetworkManager profile (written from the environment, never on a command line or in a log). GENERIC=1: none;
-# without a Wi-Fi profile the setup service (thinksmart-setup, a separate piece of work) opens a setup access point
+# without a Wi-Fi profile the setup service (thinksmart-setup, docs/wifi-setup.md) opens a setup access point
 [ "$GENERIC" = 1 ] || WIFI_SSID=$WIFI_SSID WIFI_PSK=$WIFI_PSK WIFI_MAC=$WIFI_MAC python3 - "$R/etc/NetworkManager/system-connections/wifi.nmconnection" <<'PY'
 import os, sys, uuid
 
@@ -575,7 +580,7 @@ repo_git() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
 COMMIT=$(repo_git rev-parse --short HEAD 2>/dev/null || echo unknown)
 [ -z "$(repo_git status --porcelain 2>/dev/null)" ] || COMMIT="$COMMIT+changes"
 cat > "$R/etc/thinksmart-version" <<EOF
-thinksmart-view-debian, Debian image built on $(date '+%F %T')
+thinksmart-view-debian, Debian image built on $(date -u '+%F %T') UTC
 repository: $COMMIT
 Debian: $(cat "$R/etc/debian_version") arm64 (systemd $(in_chroot dpkg-query -W -f='${Version}' systemd))
 kernel: $KVER (postmarketOS linux-postmarketos-qcom-msm8953, frozen), postmarketOS initramfs
@@ -627,6 +632,10 @@ cp -a "$R/boot/." "$M/boot/"
 (cd "$R" && find . -mindepth 1 -maxdepth 1 ! -name boot -exec cp -a {} "$M/" \;)
 sync
 df -h "$M" "$M/boot" | sed 's/^/  /'
+umount "$M/boot" "$M"
+# the kernel recorded where the two file systems were mounted here (a path of the build machine)
+tune2fs -M /boot "$LOOP1" >/dev/null
+tune2fs -M / "$LOOP2" >/dev/null
 unmount_all
 
 step "verify"

@@ -97,4 +97,5 @@ What it would need, beyond `GENERIC=1`:
 4. Keep `WEB=0` and `AIRPLAY=0`.
 
 The [image workflow](../.github/workflows/image.yml) builds a generic image with all of `firmware.tar` as it is today,
-as a short-lived artifact for testing, never as a release: it is not such a variant.
+as a test that it builds: the image is not such a variant, so the workflow keeps only its checksum and the list of
+what went in, and uploads no image.

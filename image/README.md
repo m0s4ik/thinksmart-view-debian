@@ -206,18 +206,21 @@ the kind of image that could one day be built by CI and downloaded. **Not tested
 `build.sh` refuses a generic build with any of those settings filled in rather than ignoring them. `verify.sh` then
 checks that nothing personal is inside: no NetworkManager profile and no PSK or password in its files, no
 `authorized_keys`, root locked, no ssh host keys, machine-id `uninitialized`, no `random-seed`, `credential.secret` or
-NetworkManager `secret_key`, no private key anywhere in `/etc`, `/root`, `/var` and `/boot`, and the first-boot units
-enabled.
+NetworkManager `secret_key`, no private key anywhere in `/etc`, `/root`, `/var`, `/boot`, `/home`, `/opt`, `/srv` and
+`/usr/local`, nothing in `/root` but `.bashrc`, `.profile` and an empty `.ssh`, the first-boot units enabled, and a
+unit preset `disable *` (with an uninitialized machine-id systemd applies the presets at the first boot, and
+Debian's would switch on units this image leaves off, such as systemd-networkd).
 
 Why sshd stays on: with keys only and no key, it is closed in practice (the firewall lets the LAN reach port 22 and
-sshd only shows its version), and the setup service, or someone at the device with a USB keyboard, just has to drop a
-key in place; no unit has to be switched on later.
+sshd only shows its version), and the Wi-Fi setup just has to drop a key in place; no unit has to be switched on
+later. Root is locked, so there is no login at the console either: **the ssh key given in the Wi-Fi setup is the
+only way in**, which is why the setup page asks for one as long as the device has none.
 
-**Getting it on the network needs a setup service that is not in this version**: `thinksmart-setup` (a separate piece
-of work) will open a setup access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the
-network, and optionally an ssh public key and a host name. The generic image leaves exactly that state: no profile,
-an empty `/root/.ssh` (0700), no `/etc/hostname` unless one was configured. Until then a generic image is only
-useful with a `CUSTOMIZE` script that brings its own way in, or for checking what such an image contains.
+**Getting it on the network**: `thinksmart-setup` ([docs/wifi-setup.md](../docs/wifi-setup.md)) opens a setup
+access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the network, an ssh public key
+and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
+no `/etc/hostname` unless one was configured. The setup is tested on a device that already had a network; a generic
+image itself has not been booted on a device.
 
 Shared partition UUIDs: every device written with the same generic image has the same `pmOS_boot`/`pmOS_root` UUIDs.
 That is harmless here: each device has one such disk, and the initramfs only looks at the device's own eMMC. Making

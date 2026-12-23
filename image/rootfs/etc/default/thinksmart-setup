@@ -10,8 +10,8 @@
 CONSOLE=auto
 # virtual terminal for it (logind starts login prompts on 1-6 when they are shown)
 CONSOLE_VT=8
-# turn that console for the stand: fbcon rotation 0-3 (3 = 90 degrees counter-clockwise: the panel is 800x1280
-# portrait, the device stands in landscape); empty leaves it as it is
+# turn the picture for the stand: 3 = 90 degrees counter-clockwise (the panel is 800x1280 portrait, the device
+# stands in landscape), 1 = clockwise; anything else: plain text, not turned
 CONSOLE_ROTATE=3
 # with a saved Wi-Fi network: back to it after this many minutes without changes
 FALLBACK_MINUTES=15
