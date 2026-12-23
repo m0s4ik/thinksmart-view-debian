@@ -72,8 +72,15 @@ An application starts it the same way (as root, or through its own root helper).
 keys belong to the applications: they already read `gpio-keys` for the volume, sleep and their own gestures, and
 a system daemon reading the same input device would run all the time (the image has no daemon that sits idle for this)
 and could clash with what an application does with a long press. An application that wants a key, a menu entry or a
-gesture for it runs `systemctl start thinksmart-setup`. Without an application, a device whose saved network is gone
-(moved house, new router password) needs ssh over another way, or a reflash with a new image: see the open points.
+gesture for it runs `systemctl start thinksmart-setup`.
+
+**When the saved network stays away** (moved house, new router, new password), the device starts the setup by
+itself: `thinksmart-setup-watch.timer` looks once a minute, and after **10 minutes without any network** (Wi-Fi or
+Ethernet; `OFFLINE_MINUTES` in `/etc/default/thinksmart-setup`, `0` turns it off) it starts the service. The setup
+ends after its 15 minutes without changes and the saved network is tried again, so the two alternate: a router
+that was only switched off is found again, at worst 15 minutes after it comes back. Wi-Fi switched off on purpose
+(`nmcli radio wifi off`) and time spent suspended do not count. The logic is covered by unit tests; it has not
+been watched on a device through a real outage.
 
 ## On the screen
 
@@ -219,7 +226,7 @@ the terminal before the access point starts (the screen may belong to an applica
 
 ## Open points
 
-- WPA2 on the access point: worth trying on a device (`802-11-wireless-security.key-mgmt wpa-psk` on the access
-  point profile, the key shown in the QR code); if it works, the password no longer crosses the air in clear.
-- A way into setup without an application when the saved network is gone: e.g. start it when no Wi-Fi connection
-  came up within some minutes after boot (alternating with retries of the saved network).
+- The access point stays **open** (decided for v0.6: simplest for the person, and the code on the screen is the
+  protection). WPA2 on it remains worth trying on a device (`802-11-wireless-security.key-mgmt wpa-psk` on the
+  access point profile, the key shown in the QR code): if the firmware can do it, the password would no longer
+  cross the air in clear.

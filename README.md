@@ -97,7 +97,8 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
 - **Wi-Fi setup from a phone** (tested on one device with an iPhone): a device without a saved Wi-Fi network opens its own
   network `thinksmart-setup-xxxxxx`; a phone joins it (QR code on the screen), enters the code shown on the screen at
   `http://10.42.0.1/` and picks the real network, optionally with an ssh key, host name and time zone. Also on demand
-  (`systemctl start thinksmart-setup`), and readable by applications from a state file
+  (`systemctl start thinksmart-setup`), by itself after 10 minutes without any network when the saved one stays
+  away (new router, new password), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).
 - **Your own boot picture**: `thinksmart-splash` replaces the Lenovo logo that the
   first bootloader shows, keeping a copy of the original; a neutral picture comes with the image, and

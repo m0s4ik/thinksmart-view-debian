@@ -451,7 +451,7 @@ awk '/^[[:space:]]*chain setup \{/{c=1; next} c && /^[[:space:]]*\}/{exit} c && 
     "$V/etc/nftables.conf" && grep -q '^[[:space:]]*jump setup' "$V/etc/nftables.conf" \
     && ok "nftables: empty chain setup, jumped to from input (Wi-Fi setup)" || no "nftables: chain setup missing, not empty or not used"
 echo "-- Wi-Fi setup"
-for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-needed; do check "$f" test -x "$V$f"; done
+for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-needed /usr/local/sbin/thinksmart-setup-watch; do check "$f" test -x "$V$f"; done
 # Boot picture: the tool and the neutral picture are there; nothing writes the splash partition by itself
 check "/usr/local/sbin/thinksmart-splash" test -x "$V/usr/local/sbin/thinksmart-splash"
 check "thinksmart-splash (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-splash"
@@ -460,6 +460,9 @@ for f in /usr/local/share/thinksmart-setup/index.html /etc/default/thinksmart-se
          /etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf /etc/systemd/system/thinksmart-setup.service; do
     check "$f" test -s "$V$f"
 done
+sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-setup-watch (sh -n)" || no "thinksmart-setup-watch (sh -n)"
+[ -L "$V/etc/systemd/system/timers.target.wants/thinksmart-setup-watch.timer" ] && [ -s "$V/etc/systemd/system/thinksmart-setup-watch.service" ] \
+    && ok "thinksmart-setup-watch.timer: enabled (setup when the saved network stays away)" || no "thinksmart-setup-watch.timer not enabled"
 sh -n "$V/usr/local/sbin/thinksmart-setup-needed" 2>/dev/null && ok "thinksmart-setup-needed (sh -n)" || no "thinksmart-setup-needed (sh -n)"
 ! grep -q '^\[Install\]' "$V/etc/systemd/system/thinksmart-setup.service" && [ "$(enabled thinksmart-setup)" != enabled ] \
     && ok "thinksmart-setup.service only on demand or from thinksmart-setup-boot (no [Install])" || no "thinksmart-setup.service enabled by itself"

@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# Run every minute by thinksmart-setup-watch.timer: a device with a saved Wi-Fi network that has had no network at
+# all for OFFLINE_MINUTES (the router was replaced, the password changed, the device moved) starts the Wi-Fi setup
+# by itself. The setup gives up after FALLBACK_MINUTES without changes and goes back to the saved network, so the two
+# alternate: a router that was only switched off is found again, at worst FALLBACK_MINUTES after it comes back.
+# OFFLINE_MINUTES=0 in /etc/default/thinksmart-setup turns this off. A device without any saved network is
+# thinksmart-setup-boot's business, not this script's.
+set -u
+OFFLINE_MINUTES=10
+# shellcheck disable=SC1090
+[ -r "${SETUP_DEFAULTS:=/etc/default/thinksmart-setup}" ] && . "$SETUP_DEFAULTS"
+STAMP=${WATCH_STAMP:-/run/thinksmart-setup-watch}
+NEEDED=${SETUP_NEEDED:-/usr/local/sbin/thinksmart-setup-needed}
+
+case "$OFFLINE_MINUTES" in ''|*[!0-9]*|0) rm -f "$STAMP"; exit 0 ;; esac
+# the setup is running, or there is no saved network (the setup at boot handles that): nothing to time
+if systemctl is-active --quiet thinksmart-setup.service || "$NEEDED" >/dev/null 2>&1; then rm -f "$STAMP"; exit 0; fi
+# Wi-Fi switched off on purpose is not a lost network
+[ "$(nmcli -t -f WIFI radio 2>/dev/null)" = enabled ] || { rm -f "$STAMP"; exit 0; }
+# any connection that is up (Wi-Fi, or Ethernet on a USB adapter) counts as online
+if nmcli -t -f TYPE,STATE device 2>/dev/null | grep -Eq '^(wifi|ethernet):connected'; then rm -f "$STAMP"; exit 0; fi
+
+now=$(cut -d. -f1 "${WATCH_UPTIME:-/proc/uptime}")       # seconds awake since boot (a suspended device does not count)
+since=$(cat "$STAMP" 2>/dev/null || true)
+case "$since" in ''|*[!0-9]*) echo "$now" > "$STAMP"; exit 0 ;; esac
+[ "$now" -ge "$since" ] || { echo "$now" > "$STAMP"; exit 0; }
+[ $((now - since)) -ge $((OFFLINE_MINUTES * 60)) ] || exit 0
+rm -f "$STAMP"
+echo "no network for $OFFLINE_MINUTES minutes with a saved Wi-Fi network: starting the Wi-Fi setup"
+exec systemctl --no-block start thinksmart-setup.service

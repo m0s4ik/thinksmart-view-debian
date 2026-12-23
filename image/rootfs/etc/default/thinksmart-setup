@@ -15,3 +15,6 @@ CONSOLE_VT=8
 CONSOLE_ROTATE=3
 # with a saved Wi-Fi network: back to it after this many minutes without changes
 FALLBACK_MINUTES=15
+# with a saved Wi-Fi network: start the setup by itself after this many minutes without any network (the router was
+# replaced, the password changed); it alternates with FALLBACK_MINUTES of retrying the saved network. 0 = never
+OFFLINE_MINUTES=10

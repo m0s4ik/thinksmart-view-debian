@@ -549,8 +549,9 @@ step "services"
 # thinksmart-boot-report: one journal line per boot (time, CPU speed), details when a boot is slow (docs/boot.md)
 # thinksmart-setup-boot: starts the Wi-Fi setup when no Wi-Fi network is saved (docs/wifi-setup.md); with one it only
 # reads the keyfiles. thinksmart-setup.service itself has no [Install]: started by it or on demand
+# thinksmart-setup-watch.timer: starts it when a saved network has been away for OFFLINE_MINUTES
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console \
-    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot
+    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 if [ "$GENERIC" = 1 ]; then
     in_chroot systemctl enable thinksmart-ssh-keygen.service
