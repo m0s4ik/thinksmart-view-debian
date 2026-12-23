@@ -379,7 +379,7 @@ else
 fi
 
 echo "-- services"
-for s in NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-audio thinksmart-light \
+for s in NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console thinksmart-audio thinksmart-light \
          thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot; do
     st=$(enabled "$s"); [ "$st" = enabled ] && ok "$s: $st" || no "$s: $st"
 done

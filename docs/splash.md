@@ -6,8 +6,9 @@ black, with the project's name in small letters); nothing replaces the picture b
 
 Tested on one device (Himax panel): the neutral picture shows at power-on in place of the logo. lk2nd then writes
 its board name and version at the bottom of the screen, over the picture; the lk2nd built by
-[`image/build-lk2nd.sh`](../image/build-lk2nd.sh) leaves the screen alone (`LK2ND_QUIET=1`, the default: not booted on
-a device yet). Not known: whether the bootloader takes a picture larger than the factory one (120 KB packed).
+[`image/build-lk2nd.sh`](../image/build-lk2nd.sh) leaves the screen alone (`LK2ND_QUIET=1`, the default; booted on
+that device). Later the initramfs's "NOTE: Skipping framebuffer ..." lines used to show for a moment when the
+display driver loaded: `thinksmart-clear-console.service` clears the console before that. Not known: whether the bootloader takes a picture larger than the factory one (120 KB packed).
 
 ## What it is
 
