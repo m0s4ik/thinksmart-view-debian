@@ -34,17 +34,25 @@ Firefox kiosk; the code here is our own.
    `/etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` every name resolves to the device, so phones that look
    for a captive portal usually open the page by themselves). One self-contained HTML page, English, no external
    resources: the networks found with their signal (strongest first), "Other network" for a name typed by hand with
-   "Hidden network", the password, and under "More options": an ssh public key for root, a host name, a time zone.
-   On a device that nobody can log in to (no ssh key and no password for root: a generic image before its setup) the
-   page opens those options and asks for the key, or for a tick on "I do not need to log in": after the setup the
-   key is the only way in, and without one the only way back is writing the image again.
-5. **Joining**. The optional settings are applied first (the key is appended to `/root/.ssh/authorized_keys` unless
-   it is already there; `hostnamectl` and `/etc/hosts`, avahi restarted; `timedatectl`). Then the access point goes
+   "Hidden network", the Wi-Fi password, then **Login**, as when writing a Raspberry Pi card: a **user name** with
+   a **password**, and/or a **GitHub user name** whose public SSH keys the device fetches once it is online
+   (`https://github.com/<name>.keys`), and/or a pasted SSH public key (easier from a computer that joined the setup
+   network). Under "More options": a host name, a time zone. The user is created like a Pi's first user: a home,
+   `sudo` without a password prompt, the groups for sound, video and input; a login password also switches on ssh
+   logins with a password (`/etc/ssh/sshd_config.d/10-thinksmart-setup.conf`; the firewall lets only the LAN reach
+   ssh). Root stays locked. A key pasted without a user name goes to root, as before. On a device that nobody can
+   log in to (no password and no key anywhere: a generic image before its setup) the page does not go on without
+   the account: without one the only way in later would be writing the image again.
+5. **Joining**. The account and the optional settings are applied first (`useradd`, the password through
+   `chpasswd`'s input, a pasted key appended to the user's `authorized_keys` unless it is already there; `hostnamectl` and `/etc/hosts`, avahi restarted; `timedatectl`). Then the access point goes
    down and the network is tried with an in-memory profile; the password goes into that keyfile (0600), never on a
    command line. When it connects (60 s at most), `nmcli connection modify` saves it to
    `/etc/NetworkManager/system-connections` as the image's own profile is (autoconnect, priority 100, endless
    retries, the fixed MAC of an older profile if it had one), older profiles of the **same network name** are deleted,
-   the screen shows "Connected to … / Address …" for 20 s and the service ends. Other saved networks stay.
+   the screen shows "Connected to … / Address …" for 20 s and the service ends. Other saved networks stay. With a
+   GitHub user name the keys are fetched right after connecting; if that fails (no such user, no keys, no internet)
+   the network is **not kept** and the setup network comes back with the reason, so nobody is left with a device
+   that is online and closed.
 6. **Failure**. When it does not connect, the in-memory profile is deleted, the networks are scanned again and the
    access point comes back with the reason on the screen and on the page ("wrong password", "not found", "no address
    from DHCP", ...). The code and the session stay the same, so the person only joins the setup network again and
@@ -210,8 +218,9 @@ while the setup runs:
   (as before v0.6), which never opens a setup network.
 - **An impostor network** with the same name could show a copy of the page and collect the password; the real code
   is only on the device's screen, but a copy of the page does not need it to ask for a password.
-- What a person with the code can do is limited to what the page offers: join a network, add an ssh key for root,
-  set the host name and the time zone. That is root access by design: whoever stands at the device and reads its
+- What a person with the code can do is limited to what the page offers: join a network, make a user with sudo (password or
+  keys), add an ssh key for root, set the host name and the time zone. The login password crosses the open setup
+  network in clear like the Wi-Fi password does; keys (pasted or from GitHub) are public and do not matter. That is root access by design: whoever stands at the device and reads its
   screen owns it.
 
 ## Testing on a device

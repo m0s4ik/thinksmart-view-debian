@@ -19,6 +19,7 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, sans-serif; }
 main { max-width: 30rem; margin: 0 auto; padding: 1rem; }
 h1 { font-size: 1.4rem; margin: .5rem 0 1rem; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); }
 section { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
 label { display: block; font-weight: 600; margin: .8rem 0 .3rem; }
 input, textarea, button { font: inherit; width: 100%; padding: .65rem .75rem; border-radius: .5rem;
@@ -71,17 +72,26 @@ summary { cursor: pointer; font-weight: 600; }
     </div>
     <label for="psk">Password</label>
     <input id="psk" type="password" autocomplete="off" maxlength="64">
-    <label class="check"><input type="checkbox" id="show"> Show password</label>
+    <label class="check"><input type="checkbox" id="show"> Show passwords</label>
     <p class="muted">Leave the password empty for an open network.</p>
+    <h2>Login</h2>
+    <p class="muted">The account to log in to the device with (ssh, or a keyboard): it gets <code>sudo</code>.</p>
+    <label for="user">User name</label>
+    <input id="user" maxlength="31" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off">
+    <label for="login-pw">Password</label>
+    <input id="login-pw" type="password" autocomplete="new-password" maxlength="128">
+    <label for="github">GitHub user name (optional)</label>
+    <input id="github" maxlength="39" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off">
+    <p class="muted">Instead of a password, or with it: once online, the device takes your public SSH keys from
+      github.com/&lt;name&gt;.keys.</p>
+    <details>
+      <summary>Paste an SSH public key</summary>
+      <textarea id="ssh" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false" aria-label="SSH public key"></textarea>
+      <p class="muted">Easier from a computer: join this setup network with it and open this page there.</p>
+    </details>
+    <p id="key-needed" class="muted" hidden>Nobody can log in to this device yet: the account is needed.</p>
     <details id="more">
       <summary>More options</summary>
-      <label for="ssh" id="ssh-label">SSH public key for root (optional)</label>
-      <textarea id="ssh" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false"></textarea>
-      <div id="key-needed" hidden>
-        <p class="muted">This device has no key and no password yet: without a key nobody can log in to it,
-          and the only way back is writing the image again.</p>
-        <label class="check"><input type="checkbox" id="no-key"> I do not need to log in</label>
-      </div>
       <label for="host">Host name (optional)</label>
       <input id="host" maxlength="63" autocapitalize="off" spellcheck="false" placeholder="thinksmart">
       <label for="tz">Time zone (optional)</label>
@@ -160,11 +170,7 @@ async function refresh() {
     return;
   }
   show("s-net");
-  if (s.key_required && $("key-needed").hidden) {
-    $("key-needed").hidden = false;
-    $("more").open = true;
-    $("ssh-label").textContent = "SSH public key for root";
-  }
+  $("key-needed").hidden = !s.login_required;
   if (!nets.length && s.networks) listNetworks(s.networks);
   else if (!$("nets").children.length) listNetworks([]);
   $("last-error").hidden = !s.error;
@@ -187,7 +193,9 @@ $("f-code").addEventListener("submit", async (e) => {
   } catch (err) { $("code-msg").textContent = "No answer from the device."; }
 });
 
-$("show").addEventListener("change", () => { $("psk").type = $("show").checked ? "text" : "password"; });
+$("show").addEventListener("change", () => {
+  $("psk").type = $("login-pw").type = $("show").checked ? "text" : "password";
+});
 
 $("f-net").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -195,8 +203,8 @@ $("f-net").addEventListener("submit", async (e) => {
   const other = !v || v.value === "other";
   const ssid = other ? $("ssid").value : nets[Number(v.value)].ssid;
   const body = { ssid, psk: $("psk").value, hidden: other && $("hidden-net").checked,
-                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value,
-                 no_key: $("no-key").checked };
+                 username: $("user").value, password: $("login-pw").value, github: $("github").value,
+                 ssh_key: $("ssh").value, hostname: $("host").value, timezone: $("tz").value };
   $("net-msg").textContent = "";
   $("go").disabled = true;
   try {

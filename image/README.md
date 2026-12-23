@@ -213,12 +213,13 @@ Debian's would switch on units this image leaves off, such as systemd-networkd).
 
 Why sshd stays on: with keys only and no key, it is closed in practice (the firewall lets the LAN reach port 22 and
 sshd only shows its version), and the Wi-Fi setup just has to drop a key in place; no unit has to be switched on
-later. Root is locked, so there is no login at the console either: **the ssh key given in the Wi-Fi setup is the
-only way in**, which is why the setup page asks for one as long as the device has none.
+later. Root is locked, so there is no login at the console either: **the account made in the Wi-Fi setup is the only
+way in** (a user with a password, or with SSH keys), which is why the setup page asks for one as long as nobody can
+log in.
 
 **Getting it on the network**: `thinksmart-setup` ([docs/wifi-setup.md](../docs/wifi-setup.md)) opens a setup
-access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the network, an ssh public key
-and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
+access point when NetworkManager has no Wi-Fi profile, so that a phone can give it the network, a login
+(user name with password or SSH keys) and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
 no `/etc/hostname` unless one was configured. The setup is tested on a device that already had a network; a generic
 image itself has not been booted on a device.
 

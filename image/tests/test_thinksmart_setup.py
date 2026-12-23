@@ -110,8 +110,8 @@ class FakeSystem:
     def restore(self, iface):
         self.calls.append("restore")
 
-    def add_ssh_key(self, key):
-        self.calls.append(("ssh", key))
+    def add_ssh_key(self, key, user="root"):
+        self.calls.append(("ssh", key) if user == "root" else ("ssh", key, user))
 
     def set_hostname(self, name):
         self.calls.append(("hostname", name))
@@ -125,8 +125,20 @@ class FakeSystem:
     def ap_alive(self):
         return self.alive
 
-    def needs_key(self):
+    def needs_login(self):
         return self.no_way_in
+
+    def add_account(self, name, password):
+        self.calls.append(("account", name, bool(password)))
+
+    def github_keys(self, name):
+        self.calls.append(("github", name))
+        if name == "nobody-here":
+            raise ts.SystemError_(f"GitHub has no user {name}.")
+        return [ssh_key()]
+
+    def forget(self, ssid):
+        self.calls.append(("forget", ssid))
 
 
 def make(profiles=(), join_results=(), ap_failures=0):
@@ -195,7 +207,7 @@ class Validation(unittest.TestCase):
     def test_request(self):
         r = ts.validate_request({"ssid": "Home", "psk": "12345678", "hidden": True}, ZONES)
         self.assertEqual(r, {"ssid": "Home", "psk": "12345678", "hidden": True, "ssh_key": "", "hostname": "",
-                             "timezone": "", "no_key": False})
+                             "timezone": "", "username": "", "password": "", "github": ""})
         self.assertFalse(ts.validate_request({"ssid": "Home", "hidden": "yes"}, ZONES)["hidden"])
         for bad in ([], {"ssid": 5}, {"ssid": "Home", "psk": ["x"]}):
             with self.assertRaises(ts.Invalid):
@@ -489,12 +501,54 @@ class StateMachine(unittest.TestCase):
         system.no_way_in = True
         ctl.start()
         _, token = ctl.check_code(ctl.code)
-        self.assertTrue(ctl.status(token)["key_required"])
+        self.assertTrue(ctl.status(token)["login_required"])
         ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678"})
         self.assertFalse(ok)
-        self.assertIn("SSH public key", msg)
-        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678", "no_key": True})
+        self.assertIn("user name", msg)
+        ok, msg = ctl.submit(token, {"ssid": "Home", "psk": "12345678", "username": "andrea", "password": "12345678"})
         self.assertTrue(ok, msg)
+
+    def test_account_with_password_like_a_raspberry_pi(self):
+        ctl, system, clock, states = make(join_results=[(True, "")])
+        system.no_way_in = True
+        ctl.start()
+        self.submit(ctl, username="Andrea", password="correct horse")
+        ctl.step()
+        self.assertEqual(ctl.phase, "connected")
+        self.assertEqual(system.calls[3], ("account", "andrea", True))
+
+    def test_keys_from_github_go_to_the_user(self):
+        ctl, system, clock, states = make(join_results=[(True, "")])
+        ctl.start()
+        self.submit(ctl, username="andrea", github="@octocat")
+        ctl.step()
+        self.assertEqual(ctl.phase, "connected")
+        self.assertEqual(system.calls[3], ("account", "andrea", False))
+        self.assertEqual(system.calls[-2:], [("github", "octocat"), ("ssh", ssh_key(), "andrea")])
+
+    def test_github_keys_missing_is_a_failed_setup(self):
+        ctl, system, clock, states = make(join_results=[(True, "")])
+        ctl.start()
+        self.submit(ctl, username="andrea", github="nobody-here")
+        ctl.step()
+        self.assertEqual(ctl.phase, "waiting")                       # the access point is back, with the reason
+        self.assertIn("GitHub has no user", ctl.error)
+        self.assertIn(("forget", "Home"), system.calls)
+
+    def test_account_rules(self):
+        ok = {"ssid": "Home", "psk": "12345678"}
+        for extra, field in (({"username": "andrea"}, "password"), ({"password": "12345678"}, "username"),
+                             ({"github": "octocat"}, "username"), ({"username": "root", "password": "12345678"}, "username"),
+                             ({"username": "Andrea Rossi", "password": "12345678"}, "username"),
+                             ({"username": "andrea", "password": "short"}, "password"),
+                             ({"username": "andrea", "github": "a b"}, "github")):
+            with self.subTest(extra):
+                with self.assertRaises(ts.Invalid) as e:
+                    ts.validate_request(dict(ok, **extra), ZONES)
+                self.assertEqual(e.exception.field, field)
+        r = ts.validate_request(dict(ok, username="andrea", ssh_key=ssh_key()), ZONES)
+        self.assertEqual((r["username"], r["password"]), ("andrea", ""))
+        self.assertEqual(ts.parse_keys("junk\n" + ssh_key() + "\n\nssh-rsa notbase64!\n"), [ssh_key()])
 
     def test_ap_fails_with_saved_network_gives_up(self):
         ctl, system, clock, states = make(profiles=SAVED, ap_failures=3)

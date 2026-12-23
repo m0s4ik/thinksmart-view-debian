@@ -92,8 +92,8 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - `fetch-parts-mirror.sh` pins the kernel package by sha256: the mirror keeps only the current package, so when it
   moves on the script stops (keep its cache). Never swap in another kernel build: our modules need this exact one.
   Its initramfs (postmarketOS 3.12) has not booted on a device: tell the person, and keep the backup at hand.
-- A `GENERIC=1` image has no Wi-Fi profile, no ssh key and a locked root: the only way in is the ssh key given in
-  the Wi-Fi setup from a phone (`docs/wifi-setup.md`). It has not been booted on a device: do not flash one as
+- A `GENERIC=1` image has no Wi-Fi profile, no ssh key and a locked root: the only way in is the account (user and
+  password, or SSH keys) made in the Wi-Fi setup from a phone (`docs/wifi-setup.md`). It has not been booted on a device: do not flash one as
   someone's only system. `build.sh` refuses it with Wi-Fi, key or password settings filled in.
 - The USB-C port has no CC resistors: if EDL does not see the device, suggest a USB-A to USB-C cable.
 - Mesa lives in `/usr` as the package `mesa-freedreno`, which provides `libgbm1`, `libegl-mesa0` and `libglx-mesa0`:

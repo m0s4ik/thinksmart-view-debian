@@ -88,7 +88,7 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
   initramfs, which is a newer postmarketOS version (3.12): **not booted on a device yet**
   ([docs/kernel.md](docs/kernel.md#without-a-device)).
-- **Generic image** (`GENERIC=1`): no Wi-Fi profile, ssh key, password, host keys or machine-id inside; host keys,
+- **Generic image** (`GENERIC=1`): no Wi-Fi profile, user, ssh key, password, host keys or machine-id inside; host keys,
   machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup from a phone (below). **Not tested on a device**
   ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a test and keeps only its
   checksum.
@@ -96,7 +96,8 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   redistributed would have to leave out. Built images are still not to be redistributed.
 - **Wi-Fi setup from a phone** (tested on one device with an iPhone): a device without a saved Wi-Fi network opens its own
   network `thinksmart-setup-xxxxxx`; a phone joins it (QR code on the screen), enters the code shown on the screen at
-  `http://10.42.0.1/` and picks the real network, optionally with an ssh key, host name and time zone. Also on demand
+  `http://10.42.0.1/` and picks the real network and a login as on a Raspberry Pi (user name and password, or the SSH keys of a GitHub
+  account, or a pasted key), optionally a host name and time zone. Also on demand
   (`systemctl start thinksmart-setup`), by itself after 10 minutes without any network when the saved one stays
   away (new router, new password), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).

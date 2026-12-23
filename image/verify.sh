@@ -466,7 +466,7 @@ sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-s
 sh -n "$V/usr/local/sbin/thinksmart-setup-needed" 2>/dev/null && ok "thinksmart-setup-needed (sh -n)" || no "thinksmart-setup-needed (sh -n)"
 ! grep -q '^\[Install\]' "$V/etc/systemd/system/thinksmart-setup.service" && [ "$(enabled thinksmart-setup)" != enabled ] \
     && ok "thinksmart-setup.service only on demand or from thinksmart-setup-boot (no [Install])" || no "thinksmart-setup.service enabled by itself"
-for p in qrencode dnsmasq-base; do
+for p in qrencode dnsmasq-base sudo; do
     if installed $p; then ok "$p $(dpkgq -W -f='${Version}' $p)"; else no "$p not installed"; fi
 done
 [ -z "$(find "$V/usr/local/sbin" "$V/usr/local/share/thinksmart-setup" -name '__pycache__' 2>/dev/null)" ] \

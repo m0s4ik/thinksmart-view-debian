@@ -26,7 +26,9 @@ import fcntl
 import hmac
 import http.server
 import json
+import grp
 import os
+import pwd
 import re
 import secrets
 import shutil
@@ -37,7 +39,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid as uuidlib
 
 AP_CON = "thinksmart-setup-ap"      # in-memory profiles (/run/NetworkManager): gone at reboot
@@ -52,6 +56,8 @@ DEFAULTS = "/etc/default/thinksmart-setup"
 NM_RUN = "/run/NetworkManager/system-connections"
 NFT_TABLE = "inet filter"
 MAX_CONNECTIONS = 32                # of the page at once
+USER_GROUPS = ("sudo", "audio", "video", "render", "input", "netdev", "plugdev", "dialout")
+SSHD_PASSWORD_CONF = "/etc/ssh/sshd_config.d/10-thinksmart-setup.conf"
 AP_CHECK_S = 10                     # while waiting: is the access point still there?
 NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
 MAX_TRIES = 5                       # wrong codes before a new one
@@ -126,6 +132,49 @@ def valid_ssh_key(key):
     return " ".join(parts)
 
 
+def valid_username(name):
+    name = name.strip().lower()
+    if not name:
+        return ""
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", name):
+        raise Invalid("username", "User name: a lowercase letter, then up to 30 lowercase letters, digits, - or _.")
+    if name == "root":
+        raise Invalid("username", "User name: root stays locked, choose another name (it gets sudo).")
+    return name
+
+
+def valid_password(password):
+    if password == "":
+        return ""
+    if not 8 <= len(password) <= 128:
+        raise Invalid("password", "Login password: 8 to 128 characters.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in password):
+        raise Invalid("password", "Login password: no control characters.")
+    return password
+
+
+def valid_github(name):
+    name = name.strip().lstrip("@")
+    if not name:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?", name):
+        raise Invalid("github", "GitHub user name: letters, digits and hyphens.")
+    return name
+
+
+def parse_keys(text):
+    """The lines of a key list (github.com/<user>.keys) that are valid public keys."""
+    keys = []
+    for line in text.splitlines()[:50]:
+        try:
+            key = valid_ssh_key(line)
+        except Invalid:
+            continue
+        if key:
+            keys.append(key)
+    return keys
+
+
 def valid_hostname(name):
     name = name.strip().lower()
     if not name:
@@ -157,15 +206,23 @@ def validate_request(data, zones):
             raise Invalid(k, "Bad request.")
         return v
 
-    return {
+    req = {
         "ssid": valid_ssid(text("ssid")),
         "psk": valid_psk(text("psk")),
         "hidden": data.get("hidden") is True,
+        "username": valid_username(text("username")),
+        "password": valid_password(text("password")),
+        "github": valid_github(text("github")),
         "ssh_key": valid_ssh_key(text("ssh_key")),
         "hostname": valid_hostname(text("hostname")),
         "timezone": valid_timezone(text("timezone"), zones),
-        "no_key": data.get("no_key") is True,
     }
+    # the account: a user name with at least one way to log in (a key alone, without a name, is root's)
+    if req["username"] and not (req["password"] or req["github"] or req["ssh_key"]):
+        raise Invalid("password", "Give the user a password, a GitHub user name or an SSH key.")
+    if (req["password"] or req["github"]) and not req["username"]:
+        raise Invalid("username", "User name: needed for the password or the GitHub keys.")
+    return req
 
 
 def wifi_qr(ssid):
@@ -441,25 +498,93 @@ class NmSystem:
         rc, out, _ = self.run("nft", "list", "chain", *NFT_TABLE.split(), NFT_CHAIN)
         return rc != 0 or "dport" in out
 
-    def needs_key(self):
-        """Nobody can log in: root has no ssh key and no password (a generic image before its setup)."""
+    def needs_login(self):
+        """Nobody can log in: no account with a password, no ssh key anywhere (a generic image before its setup)."""
         try:
-            with open("/root/.ssh/authorized_keys", "rb") as f:
-                if any(len(line.split()) > 1 and not line.lstrip().startswith(b"#") for line in f):
+            with open("/etc/shadow", "rb") as f:
+                if any(line.split(b":")[1][:1] == b"$" for line in f if line.count(b":") > 1):
                     return False
         except OSError:
             pass
+        homes = ["/root"]
         try:
-            with open("/etc/shadow", "rb") as f:
-                for line in f:
-                    if line.startswith(b"root:"):
-                        return line.split(b":")[1][:1] in (b"!", b"*")
+            homes += [e.path for e in os.scandir("/home") if e.is_dir()]
         except OSError:
             pass
-        return False
+        for home in homes:
+            try:
+                with open(home + "/.ssh/authorized_keys", "rb") as f:
+                    if any(len(line.split()) > 1 and not line.lstrip().startswith(b"#") for line in f):
+                        return False
+            except OSError:
+                pass
+        return True
 
-    def add_ssh_key(self, key):
-        d = "/root/.ssh"
+    def add_account(self, name, password):
+        """A user like the first one of a Raspberry Pi: a home, sudo without asking, ssh with its password."""
+        try:
+            entry = pwd.getpwnam(name)
+        except KeyError:
+            entry = None
+        if entry is not None and entry.pw_uid < 1000:
+            raise SystemError_(f"User name: {name} is a system account, choose another.")
+        if entry is None:
+            groups = [g for g in USER_GROUPS if self._group(g)]
+            rc, _, err = self.run("useradd", "--create-home", "--shell", "/bin/bash", "--groups", ",".join(groups), name)
+            if rc:
+                raise SystemError_("User: " + (err.strip().splitlines() or ["useradd failed"])[-1])
+            fd = os.open(f"/etc/sudoers.d/010_{name}-nopasswd", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o440)
+            with os.fdopen(fd, "w") as f:
+                f.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
+        if password:
+            rc, _, err = self.run("chpasswd", input_=f"{name}:{password}\n")       # never on a command line
+            if rc:
+                raise SystemError_("Login password: " + (err.strip().splitlines() or ["chpasswd failed"])[-1])
+            # sshd takes the first value it reads: this file sorts before the image's thinksmart.conf (keys only)
+            fd = os.open(SSHD_PASSWORD_CONF, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            with os.fdopen(fd, "w") as f:
+                f.write("# written by thinksmart-setup: a login password was chosen in the Wi-Fi setup\n"
+                        "PasswordAuthentication yes\n")
+            self.run("systemctl", "try-reload-or-restart", "ssh.service")
+
+    @staticmethod
+    def _group(name):
+        try:
+            grp.getgrnam(name)
+            return True
+        except KeyError:
+            return False
+
+    def github_keys(self, name):
+        """The public keys of a GitHub account (https://github.com/<name>.keys), or SystemError_ with the reason."""
+        url = f"https://github.com/{name}.keys"
+        last = "no answer"
+        for attempt in range(4):
+            if attempt:
+                time.sleep(3)                    # the connection is seconds old: name lookups may not work yet
+            try:
+                with urllib.request.urlopen(url, timeout=15) as r:
+                    keys = parse_keys(r.read(65536).decode("ascii", "replace"))
+                if not keys:
+                    raise SystemError_(f"GitHub user {name} has no SSH keys (github.com/settings/keys).")
+                return keys
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    raise SystemError_(f"GitHub has no user {name}.") from None
+                last = f"HTTP {e.code}"
+            except (OSError, ValueError) as e:
+                last = str(getattr(e, "reason", e))
+        raise SystemError_(f"The keys of GitHub user {name} could not be fetched ({last}).")
+
+    def forget(self, ssid):
+        """Undo a join: the network is not kept."""
+        for p in self.client_profiles():
+            if p["ssid"] == ssid:
+                self.run("nmcli", "connection", "delete", p["uuid"], timeout=30)
+
+    def add_ssh_key(self, key, user="root"):
+        entry = pwd.getpwnam(user)
+        d = entry.pw_dir + "/.ssh"
         os.makedirs(d, mode=0o700, exist_ok=True)
         path = d + "/authorized_keys"
         blob = key.split()[1].encode()
@@ -469,11 +594,12 @@ class NmSystem:
                 old = f.read()
         except FileNotFoundError:
             pass
-        if any(blob in line.split() for line in old.splitlines()):
-            return
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "ab") as f:
-            f.write((b"" if not old or old.endswith(b"\n") else b"\n") + key.encode() + b"\n")
+        if not any(blob in line.split() for line in old.splitlines()):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "ab") as f:
+                f.write((b"" if not old or old.endswith(b"\n") else b"\n") + key.encode() + b"\n")
+        for p in (d, path):
+            os.chown(p, entry.pw_uid, entry.pw_gid)
 
     def set_hostname(self, name):
         rc, _, err = self.run("hostnamectl", "set-hostname", name)
@@ -980,9 +1106,9 @@ class Controller:
             s = {"state": self.phase, "authenticated": authed, "ssid": self.ssid}
             if authed:
                 if self.key_required is None:
-                    self.key_required = bool(self.sys.needs_key())
+                    self.key_required = bool(self.sys.needs_login())
                 s.update(error=self.error, networks=self.networks, network=self.network,
-                         key_required=self.key_required,
+                         login_required=self.key_required,
                          saved=[p["ssid"] for p in self.saved],
                          fallback_in=max(0, int(self.deadline - self.clock())) if self.deadline else None)
             return s
@@ -1023,8 +1149,8 @@ class Controller:
                 req = validate_request(data, self.zones)
             except Invalid as e:
                 return False, str(e)
-            if not req["ssh_key"] and not req["no_key"] and self.sys.needs_key():
-                return False, "Nobody can log in to this device yet: give an SSH public key, or tick that you do not need one."
+            if not (req["username"] or req["ssh_key"]) and self.sys.needs_login():
+                return False, "Nobody can log in to this device yet: choose a user name and a password (or SSH keys)."
             self.pending = req
             return True, f"Connecting to {req['ssid']}."
 
@@ -1154,8 +1280,11 @@ class Controller:
 
     def _connect(self, req):
         try:
+            user = req["username"] or "root"
+            if req["username"]:
+                self.sys.add_account(user, req["password"])
             if req["ssh_key"]:
-                self.sys.add_ssh_key(req["ssh_key"])
+                self.sys.add_ssh_key(req["ssh_key"], user)
             if req["hostname"]:
                 self.sys.set_hostname(req["hostname"])
             if req["timezone"]:
@@ -1169,7 +1298,16 @@ class Controller:
         self.sys.ap_down()
         mac = next((p["mac"] for p in self.saved if p["mac"]), "")
         ok, reason = self.sys.join(self.iface, req, mac)
+        if ok and req["github"]:
+            try:
+                for key in self.sys.github_keys(req["github"]):
+                    self.sys.add_ssh_key(key, user)
+            except (SystemError_, OSError) as e:
+                # connected, but nobody could log in: not kept, so that the person can correct it
+                ok, reason = False, f"Connected to {req['ssid']}, but: {e}"
+                self.sys.forget(req["ssid"])
         if ok:
+            self.key_required = None
             log(f"thinksmart-setup: connected to {req['ssid']!r}")
             self._set(phase="connected", network_address=self.sys.address(self.iface),
                       done_at=self.clock() + CONNECTED_SHOW_S, deadline=None)
