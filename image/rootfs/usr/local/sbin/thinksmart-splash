@@ -8,7 +8,7 @@
 #   thinksmart-splash status                 what is in the partition now, and whether a copy of the original exists
 #   thinksmart-splash backup                 copy the whole partition to /var/lib/thinksmart/splash-original.img
 #   thinksmart-splash write FILE             write a picture (a file from make-splash.py); backs up first, checks
-#   thinksmart-splash write debian           the neutral picture that comes with the image (the Debian swirl on black)
+#   thinksmart-splash write debian           the neutral picture that comes with the image (Debian swirl, project name)
 #   thinksmart-splash restore                put the copy of the original back
 # It never runs by itself: the image leaves the partition alone. Run it as root.
 # Test without the device: SPLASH_PART=<file> stands for the partition, SPLASH_KEEP=<file> for the copy.

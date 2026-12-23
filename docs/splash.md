@@ -2,11 +2,12 @@
 
 The first thing on the screen after power is a picture drawn by the device's first bootloader: from the factory, the
 Lenovo logo. It can be replaced. The image comes with a tool for it and with one neutral picture (the Debian swirl on
-black); nothing replaces the picture by itself.
+black, with the project's name in small letters); nothing replaces the picture by itself.
 
-**Not tested on a device yet**: the format is decoded from the factory partition and the tool is tested on a copy of
-it, but no replaced picture has been booted. What is not known: how long the picture stays once lk2nd starts, and
-whether the bootloader takes a picture larger than the factory one (120 KB packed).
+Tested on one device (Himax panel): the neutral picture shows at power-on in place of the logo. lk2nd then writes
+its board name and version at the bottom of the screen, over the picture; the lk2nd built by
+[`image/build-lk2nd.sh`](../image/build-lk2nd.sh) leaves the screen alone (`LK2ND_QUIET=1`, the default: not booted on
+a device yet). Not known: whether the bootloader takes a picture larger than the factory one (120 KB packed).
 
 ## What it is
 
@@ -53,5 +54,5 @@ can be several megabytes, which has not been tried. Do not put a logo there that
 
 [`image/splash/debian.png`](../image/splash/debian.png) is the source of
 `/usr/local/share/thinksmart-splash/debian.splash`: the Debian Open Use Logo (without the word "Debian"), small, on
-black. The logo is Copyright 1999 Software in the Public Interest, Inc., under LGPL-3.0-or-later or CC BY-SA 3.0, at
+black, and "ThinkSmart View Debian" in small grey letters at the bottom (DejaVu Sans). The logo is Copyright 1999 Software in the Public Interest, Inc., under LGPL-3.0-or-later or CC BY-SA 3.0, at
 your option ([debian.org/logos](https://www.debian.org/logos/)). This project is not affiliated with Debian.

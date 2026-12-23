@@ -92,7 +92,7 @@ On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a 
   `http://10.42.0.1/` and picks the real network, optionally with an ssh key, host name and time zone. Also on demand
   (`systemctl start thinksmart-setup`), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).
-- **Your own boot picture** (not tested on a device yet): `thinksmart-splash` replaces the Lenovo logo that the
+- **Your own boot picture**: `thinksmart-splash` replaces the Lenovo logo that the
   first bootloader shows, keeping a copy of the original; a neutral picture comes with the image, and
   `image/tools/make-splash.py` makes one from any picture ([docs/splash.md](docs/splash.md)).
 

@@ -37,7 +37,11 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${PARTS_DIR:-$REPO/image/parts}
 W=${LK2ND_WORK:-/var/tmp/lk2nd-build}
 SRC=$W/lk2nd-$TAG
-IMG_NAME=lk2nd-$TAG-cd-18781y.img
+# LK2ND_QUIET=1 (default): lk2nd does not write its name and version over the boot picture
+# (image/lk2nd-patches/0001-quiet-boot.patch, docs/splash.md). LK2ND_QUIET=0: lk2nd as released.
+QUIET=${LK2ND_QUIET:-1}
+if [ "$QUIET" = 1 ]; then VERSION=$TAG-quiet; else VERSION=$TAG; fi
+IMG_NAME=lk2nd-$VERSION-cd-18781y.img
 
 mkdir -p "$W" "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -76,12 +80,19 @@ if [ "$got" != "$COMMIT" ]; then
     exit 1
 fi
 echo "lk2nd $TAG = $COMMIT"
+# Our changes on top of the release (image/lk2nd-patches/*.patch; each says why in its header)
+for p in "$REPO"/image/lk2nd-patches/*.patch; do
+    [ -e "$p" ] || continue
+    echo "patch: $(basename "$p")"
+    git -C "$SRC" apply "$p"
+done
 
 make -C "$SRC" -j"${LK2ND_JOBS:-$(nproc)}" \
     TOOLCHAIN_PREFIX=arm-none-eabi- \
     SIGN_BOOTIMG=1 \
     LK2ND_QCDTBS='' \
-    LK2ND_VERSION="$TAG" \
+    LK2ND_VERSION="$VERSION" \
+    LK2ND_QUIET_BOOT="$QUIET" \
     lk2nd-msm8953
 
 IMG=$SRC/build-lk2nd-msm8953/lk2nd.img
