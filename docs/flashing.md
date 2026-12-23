@@ -31,6 +31,27 @@ From Android with adb enabled (LineageOS, for example) `adb reboot edl` does the
 The device does not stay in EDL forever: on one unit it dropped off the bus a few minutes after the last command.
 Run the commands one after the other, and if `05c6:9008` is gone, enter EDL again.
 
+## In one command
+
+**Not tried on a device yet.** `image/tools/install.py` does chapters 1 to 4 below by itself, from Lenovo's Android
+or over an earlier install; it is tested against a file that stands for the eMMC, with a stand-in for `edl`.
+
+```bash
+python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img --dry-run   # reads only, says what it would do
+python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img
+python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img --app home-companion
+python3 image/tools/install.py --restore thinksmart-backup                        # back to what was there
+```
+
+It needs Python 3.9+, `edl` (below), about 8 GB free for the backup, and the device in EDL mode. It refuses a device
+whose partition table is not a ThinkSmart View's, copies the whole eMMC to the computer before it writes anything, and
+asks before writing. `--splash PICTURE.splash` also replaces the boot picture. After the restart the device opens its
+setup ([wifi-setup.md](wifi-setup.md)).
+
+`--app ID` has that application's box already ticked in the setup; the image is the same for everybody, the script
+writes the choice into the image file first (and a run without `--app` clears it again). Which applications there are:
+[wifi-setup.md](wifi-setup.md#applications).
+
 ## 1. Full backup
 
 ```bash

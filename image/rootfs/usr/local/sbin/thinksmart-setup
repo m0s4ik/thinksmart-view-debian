@@ -68,6 +68,7 @@ MAX_CONNECTIONS = 32                # of the page at once
 USER_GROUPS = ("sudo", "audio", "video", "render", "input", "netdev", "plugdev", "dialout")
 SSHD_PASSWORD_CONF = "/etc/ssh/sshd_config.d/10-thinksmart-setup.conf"
 APPS_DIR = os.environ.get("THINKSMART_APPS_DIR", "/etc/thinksmart-setup/apps.d")    # docs/wifi-setup.md, Applications
+TICKED_FILE = os.environ.get("THINKSMART_TICKED", "/etc/thinksmart-setup/ticked")
 APPS_REQUEST = "/var/lib/thinksmart-setup/apps.request"
 APPS_STATUS = "/run/thinksmart-app-install/status"
 APPS_UNIT = "thinksmart-app-install.service"
@@ -472,6 +473,17 @@ def refine_reason(reason, ssid, seen, has_password):
     return reason
 
 
+def read_ticked(path=None):
+    """Applications ticked by the installer (image/tools/install.py --app): ids, one per line, in a file of fixed
+    size whose first line is a marker (the installer finds the file inside the image by it)."""
+    try:
+        with open(path or TICKED_FILE, encoding="ascii", errors="replace") as f:
+            lines = f.read(4096).split("\n")
+    except OSError:
+        return []
+    return [ln for ln in lines[1:] if re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", ln)]
+
+
 def load_defaults(path=DEFAULTS):
     cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15", "APPS_TICKED": ""}
     try:
@@ -507,7 +519,7 @@ class NmSystem:
             return 127, "", str(e)
 
     def apps(self):
-        ticked = load_defaults()["APPS_TICKED"].split()
+        ticked = load_defaults()["APPS_TICKED"].split() + read_ticked()
         return [dict(a, ticked=a["id"] in ticked and not a["installed"]) for a in read_apps()]
 
     def apps_info(self):

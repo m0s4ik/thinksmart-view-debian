@@ -277,6 +277,24 @@ among its ids. Remove a file to stop offering it; add one to offer your own. `AP
 `/etc/default/thinksmart-setup` (and in `config.env` when building) names the ones whose box starts ticked, for an image
 made for one application. `thinksmart-app-install list` shows them.
 
+The same image can be installed with a box ticked: `image/tools/install.py --app home-companion` (the installer over
+EDL, [flashing.md](flashing.md#in-one-command)) writes the ids into `/etc/thinksmart-setup/ticked` of the image file
+before sending it. That file is 256 bytes: a marker line, by which the installer finds it inside the image, then one id
+per line and line feeds to the end. Do not edit it by hand and do not change its size; without `--app` it stays empty.
+
+### Adding an application
+
+The list is open: a pull request that adds `<id>.json` (and an icon) to `image/rootfs/etc/thinksmart-setup/apps.d/`
+puts another card on that step, and `--app <id>` then works for it with no other change. Because its installer runs
+as root on every device that ticks it, an application is accepted only if
+
+- its source is public under a free licence, and it is meant for this device;
+- it publishes GitHub releases with one arm64 bundle and a checksum file, as in the example above;
+- its installer can run unattended, says what it changes, and leaves the system's own files alone;
+- it is never ticked by default: `APPS_TICKED` stays empty in the image of this repository.
+
+The maintainers read the installer before merging and again when it changes much; a card can be removed.
+
 Not tried on a device yet: the download and the checksum were run against the real home-companion release on the
 build machine, the rest with made-up releases in the tests.
 

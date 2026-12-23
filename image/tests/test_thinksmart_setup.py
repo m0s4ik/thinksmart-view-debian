@@ -525,6 +525,19 @@ class Code(unittest.TestCase):
         self.assertEqual(self.ctl.act("scan", token, []), (False, "Bad request."))
 
 
+class TickedByTheInstaller(unittest.TestCase):
+    def test_read_ticked(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ticked")
+            self.assertEqual(ts.read_ticked(p), [])                       # no file: an image built before it
+            with open(p, "w") as f:
+                f.write("#@marker@#\n" + "\n" * 100)
+            self.assertEqual(ts.read_ticked(p), [])
+            with open(p, "w") as f:
+                f.write("#@marker@#\nhome-companion\nother.app\nNot An Id\n../x\n" + "\n" * 50)
+            self.assertEqual(ts.read_ticked(p), ["home-companion", "other.app"])
+
+
 class Wizard(unittest.TestCase):
     def test_all_steps_in_order(self):
         ctl, system, clock, states, do = opened(join_results=[(True, "")], no_way_in=True, apps=[ALFRED])
