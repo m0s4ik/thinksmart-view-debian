@@ -6,13 +6,13 @@
 # own source package of a newer release against trixie. Optional: only for a web view on the device (not in the
 # image yet). WebKit is a large build: run it on a fast arm64 machine with Docker, natively (no emulation):
 # an Apple Silicon Mac (Docker Desktop, OrbStack, Rancher Desktop) or an arm64 Linux box. Measured: 46 minutes on a
-# 20-core arm64 machine with 120 GB of RAM. Each parallel job needs ~3 GB of memory when linking.
+# 20-core arm64 machine with 120 GB of RAM (2.54.2), 20 minutes with 10 jobs there (2.54.5). Each parallel job needs ~3 GB of memory when linking.
 #   ./image/build-wpe.sh [OUT_DIR]          default OUT_DIR: image/parts
 # Output: libwpewebkit-2.0-1, libwpewebkit-2.0-dev and wpewebkit-webdriver .deb files, version <ver>~bpo13+1.
 # Work directory: $WPE_WORK (default ~/wpe-backport): sources, build.log; the build itself runs inside the container.
 set -euo pipefail
 
-VER=${WPE_VERSION:-2.54.2-1}
+VER=${WPE_VERSION:-2.54.5-1}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$REPO/image/parts}
 W=${WPE_WORK:-$HOME/wpe-backport}
