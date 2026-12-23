@@ -525,6 +525,38 @@ class Code(unittest.TestCase):
         self.assertEqual(self.ctl.act("scan", token, []), (False, "Bad request."))
 
 
+class StatusScreen(unittest.TestCase):
+    INFO = {"hostname": "kitchen-display", "network": "Home", "address": "198.51.100.7", "users": ["alex"],
+            "mdns": True, "version": "thinksmart-view-debian v0.6", "setup_minutes": 10}
+
+    def test_ready_says_how_to_log_in(self):
+        text = ts.render_info(self.INFO, 160, 50).plain()
+        for want in ("Home", "198.51.100.7", "$ ssh alex@kitchen-display.local", "$ ssh alex@198.51.100.7", "ready"):
+            self.assertIn(want, text)
+        self.assertNotIn(".local", ts.render_info(dict(self.INFO, mdns=False), 160, 50).plain())
+
+    def test_offline_and_nobody(self):
+        off = ts.render_info(dict(self.INFO, network="", address=""), 160, 50).plain()
+        self.assertIn("not on a network", off)
+        self.assertIn("10 minutes", off)
+        self.assertNotIn("$ ssh", off)
+        nobody = ts.render_info(dict(self.INFO, users=[]), 160, 50).plain()
+        self.assertIn("nobody can log in", nobody)
+        self.assertNotIn("$ ssh", nobody)
+
+    def test_it_fits_a_small_console(self):
+        for cols, rows in ((100, 30), (80, 25)):
+            ts.render_info(self.INFO, cols, rows)
+
+    def test_logins(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "passwd")
+            with open(p, "w") as f:
+                f.write("root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000::/home/alex:/bin/bash\n"
+                        "svc:x:1001:1001::/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534::/:/usr/sbin/nologin\n")
+            self.assertEqual(ts.read_logins(p), ["alex"])
+
+
 class TickedByTheInstaller(unittest.TestCase):
     def test_read_ticked(self):
         with tempfile.TemporaryDirectory() as d:

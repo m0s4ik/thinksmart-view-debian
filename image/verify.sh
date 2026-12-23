@@ -469,6 +469,8 @@ done
 [ "$(stat -c %s "$V/etc/thinksmart-setup/ticked" 2>/dev/null)" = 256 ] \
     && [ "$(head -n 1 "$V/etc/thinksmart-setup/ticked")" = '#@thinksmart-setup-ticked-applications@#' ] \
     && ok "/etc/thinksmart-setup/ticked (room for install.py --app)" || no "/etc/thinksmart-setup/ticked: missing or changed"
+[ "$(enabled thinksmart-info)" = enabled ] && [ -x "$V/etc/NetworkManager/dispatcher.d/90-thinksmart-info" ] \
+    && ok "thinksmart-info: status screen at boot and when the network changes" || no "thinksmart-info not enabled, or its dispatcher script missing"
 sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-setup-watch (sh -n)" || no "thinksmart-setup-watch (sh -n)"
 [ -L "$V/etc/systemd/system/timers.target.wants/thinksmart-setup-watch.timer" ] && [ -s "$V/etc/systemd/system/thinksmart-setup-watch.service" ] \
     && ok "thinksmart-setup-watch.timer: enabled (setup when the saved network stays away)" || no "thinksmart-setup-watch.timer not enabled"

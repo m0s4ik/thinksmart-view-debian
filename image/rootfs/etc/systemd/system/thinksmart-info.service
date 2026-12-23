@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# The status screen (docs/wifi-setup.md, "When nothing else is on the screen"): the network, the address and the ssh
+# line, drawn once and left on the console. Started at boot, by NetworkManager when the Wi-Fi connection changes
+# (dispatcher.d/90-thinksmart-info) and when the setup ends. It draws nothing while the setup runs or an application
+# shows its own picture, and it does not stay in memory.
+[Unit]
+Description=Status screen: network, address, how to log in
+After=NetworkManager.service thinksmart-setup-boot.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinksmart-setup info --wait 20
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

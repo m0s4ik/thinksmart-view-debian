@@ -20,6 +20,8 @@ Type=simple
 ExecStart=/usr/local/sbin/thinksmart-setup run
 # a killed run leaves no access point, no ap0 interface and no open port behind
 ExecStopPost=/usr/local/sbin/thinksmart-setup cleanup
+# then the status screen (network, address, the ssh line) instead of an empty console
+ExecStopPost=-/usr/bin/systemctl --no-block start thinksmart-info.service
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60

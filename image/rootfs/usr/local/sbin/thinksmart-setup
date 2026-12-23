@@ -1149,7 +1149,7 @@ def render(state, cols, rows, matrix=None, clock=time.localtime, tick=0):
                 y += 3
             if state.get("network_address"):
                 scr.text(x, y + 2, f"address {state['network_address']}", fg=MUTED)
-            scr.text(x, y + 4, "This setup network turns off in a minute.", fg=MUTED)
+            scr.text(x, y + 4, "Done. This screen stays; the setup network turns off in a minute.", fg=MUTED)
         foot = "   ".join(v for v in (state.get("url"), state.get("code") and "code " + state["code"],
                                       state.get("ssid") and "Wi-Fi " + state["ssid"]) if v)
     else:
@@ -1166,6 +1166,66 @@ def render(state, cols, rows, matrix=None, clock=time.localtime, tick=0):
         scr.text(x, rows - 4, f"Without changes the setup closes at {at}.", fg=MUTED)
     if foot:
         scr.text(x, rows - 3, foot, fg=MUTED)
+    return scr
+
+
+def read_logins(passwd="/etc/passwd"):
+    """The accounts a person logs in with: ordinary users with a shell."""
+    out = []
+    try:
+        with open(passwd) as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) >= 7 and p[2].isdigit() and 1000 <= int(p[2]) < 60000 and not p[6].endswith(("nologin", "false")):
+                    out.append(p[0])
+    except OSError:
+        pass
+    return out
+
+
+def render_info(info, cols, rows):
+    """What the screen shows when nothing else does: is the device on a network, at which address, how to log in.
+    info: hostname, network, address, users, mdns, version, setup_minutes."""
+    scr = Screen(cols, rows)
+    x = 6 if cols >= 120 else 2
+    tx, width = x + 4 + 12, cols - x - 20
+    scr.text(x, 3, "ThinkSmart View", fg=WHITE, bold=True)
+    scr.text(x + 16, 3, info.get("hostname", ""), fg=MUTED)
+    online = bool(info.get("address"))
+    users = info.get("users") or []
+    rows_ = [("wifi", info.get("network") or "not connected", online),
+             ("address", info.get("address") or "none", online),
+             ("login", ", ".join(users) if users else "no account yet", bool(users))]
+    y = 6
+    for label, text, good in rows_:
+        colour = OK if good else WARN
+        scr.text(x, y, "[", fg=colour)
+        scr.text(x + 1, y, CHECK if good else "!", fg=colour)
+        scr.text(x + 2, y, "]", fg=colour)
+        scr.text(x + 4, y, label)
+        scr.text(tx, y, text, fg=WHITE if good else WARN)
+        y += 2
+    y += 1
+    if online and users:
+        scr.text(x, y, CHECK + " ready", fg=OK, bold=True)
+        scr.text(x, y + 2, "log in from a computer on the same network", fg=MUTED)
+        y += 3
+        if info.get("mdns"):
+            scr.text(x, y, f"$ ssh {users[0]}@{info['hostname']}.local", fg=ACCENT)
+            y += 1
+        scr.text(x, y, f"$ ssh {users[0]}@{info['address']}", fg=ACCENT)
+        y += 2
+        scr.wrap(x, y, "Another network or account: sudo systemctl start thinksmart-setup", width, fg=MUTED)
+    elif not online:
+        scr.text(x, y, "! not on a network", fg=WARN, bold=True)
+        minutes = info.get("setup_minutes")
+        y = scr.wrap(x, y + 2, (f"If it stays so for {minutes} minutes the setup opens here by itself, with a QR code."
+                                if minutes else "Restart the device to open the setup."), width)
+    else:
+        scr.text(x, y, "! nobody can log in yet", fg=WARN, bold=True)
+        scr.wrap(x, y + 2, "Restart the device: the setup opens again and asks for the login.", width)
+    if info.get("version"):
+        scr.text(x, rows - 3, info["version"], fg=MUTED)
     return scr
 
 
@@ -1457,6 +1517,23 @@ class Console:
                 self.last = data
             except OSError:
                 pass
+
+    def leave(self, scr):
+        """Draw a last screen and go, leaving it there: it stays until a program takes the screen."""
+        if self.mode == "off" or (self.fd is None and not self.open()):
+            return False
+        try:
+            if self.fb is not None:
+                self.fb.draw(scr)
+                os.close(self.fb.fd)
+                self.fb = None
+            else:
+                os.write(self.fd, scr.ansi(self.unimap).encode())
+        except OSError:
+            return False
+        os.close(self.fd)
+        self.fd = None
+        return True
 
     def close(self):
         if self.fd is None:
@@ -2379,6 +2456,60 @@ def cmd_run(args):
     return code
 
 
+def gather_info(system):
+    """The facts of render_info, from the running system."""
+    rc, out, _ = system.run("nmcli", "-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS", "device", "show", system.wifi_device() or "wlan0")
+    net, addr, up = "", "", False
+    for line in out.splitlines() if rc == 0 else []:
+        key, _, val = line.partition(":")
+        if key == "GENERAL.STATE":
+            up = val.startswith("100")
+        elif key == "GENERAL.CONNECTION":
+            net = val.replace("\\:", ":")
+        elif key.startswith("IP4.ADDRESS") and not addr:
+            addr = val.split("/")[0]
+    if not up:
+        net, addr = "", ""
+    version = ""
+    try:
+        with open("/etc/thinksmart-version") as f:
+            version = f.readline().strip().split(",")[0]
+    except OSError:
+        pass
+    minutes = None
+    try:
+        with open("/etc/default/thinksmart-setup") as f:
+            m = re.search(r'^OFFLINE_MINUTES="?([0-9]+)', f.read(), re.M)
+            minutes = int(m.group(1)) if m else 10
+    except OSError:
+        pass
+    return {"hostname": socket.gethostname(), "network": net, "address": addr, "users": read_logins(),
+            "mdns": os.path.exists("/usr/sbin/avahi-daemon"), "version": version, "setup_minutes": minutes}
+
+
+def cmd_info(args):
+    """Leave the status screen on the console (thinksmart-info.service: at boot, when the network changes, after the
+    setup). Nothing is drawn while the setup runs or a program shows its own picture."""
+    system = NmSystem()
+    if "--plain" in args:
+        sys.stdout.write(render_info(gather_info(system), 160, 50).plain() + "\n")
+        return 0
+    if system.run("systemctl", "is-active", "-q", "thinksmart-setup.service")[0] == 0:
+        return 0
+    wait = int(args[args.index("--wait") + 1]) if "--wait" in args else 0
+    info = gather_info(system)
+    while wait > 0 and not info["address"]:
+        time.sleep(2)
+        wait -= 2
+        info = gather_info(system)
+    console = Console(load_defaults())
+    if not console.open():
+        return 0
+    cols, rows = console.size()
+    console.leave(render_info(info, cols, rows))
+    return 0
+
+
 def cmd_cleanup(_args):
     """ExecStopPost: after a crash or a kill, nothing of the setup may stay (an open port, an access point)."""
     s = NmSystem()
@@ -2443,6 +2574,14 @@ def cmd_render(args):
     """An example screen, without Wi-Fi."""
     def opt(name, default):
         return args[args.index(name) + 1] if name in args else default
+    infos = {"info": {"network": "Home", "address": "198.51.100.7", "users": ["alex"]},
+             "info-offline": {"users": ["alex"]}, "info-nobody": {"network": "Home", "address": "198.51.100.7"}}
+    if opt("--state", "") in infos:
+        info = dict({"hostname": "kitchen-display", "mdns": True, "version": "thinksmart-view-debian v0.6",
+                     "setup_minutes": 10}, **infos[opt("--state", "")])
+        scr = render_info(info, int(opt("--cols", "160")), int(opt("--rows", "50")))
+        sys.stdout.write((scr.plain() if "--plain" in args else scr.ansi({ord(CHECK): 0})) + "\n")
+        return 0
     states = example_states()
     st = states.get(opt("--state", "waiting"))
     if st is None:
@@ -2454,11 +2593,11 @@ def cmd_render(args):
 
 
 def main(argv):
-    cmds = {"run": cmd_run, "cleanup": cmd_cleanup, "status": cmd_status, "render": cmd_render}
+    cmds = {"run": cmd_run, "cleanup": cmd_cleanup, "status": cmd_status, "render": cmd_render, "info": cmd_info}
     if len(argv) < 2 or argv[1] not in cmds:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    if argv[1] in ("run", "cleanup") and os.geteuid() != 0:
+    if (argv[1] in ("run", "cleanup") or argv[1:] == ["info"] or argv[1:2] == ["info"] and "--plain" not in argv) and os.geteuid() != 0:
         print("must be run as root", file=sys.stderr)
         return 1
     return cmds[argv[1]](argv[2:])

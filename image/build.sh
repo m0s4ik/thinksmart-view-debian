@@ -559,7 +559,7 @@ if [ -n "$APPS_TICKED" ]; then
     sed -i "s|^APPS_TICKED=.*|APPS_TICKED=\"$APPS_TICKED\"|" "$R/etc/default/thinksmart-setup"
 fi
 in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console \
-    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer
+    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer thinksmart-info
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 if [ "$GENERIC" = 1 ]; then
     in_chroot systemctl enable thinksmart-ssh-keygen.service
