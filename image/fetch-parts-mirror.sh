@@ -164,6 +164,14 @@ grep -q '^linux-postmarketos-qcom-msm8953-7.1.3-r2$' <("$APK" --root "$R" info -
 echo "$PINNED_BOOT" | while read -r s f; do
     [ -z "$s" ] || [ "$(sum "$R/boot/$f")" = "$s" ] || { echo "the root's /boot/$f is not the tested kernel" >&2; exit 1; }
 done
+# Alpine edge is moving programs from /usr/sbin to /usr/bin (seen 2026-12: eudev's udevd), while postmarketOS's
+# file lists still name /sbin/<program>: make each program reachable under both directories
+for pair in "sbin bin" "bin sbin"; do
+    set -- $pair
+    for f in "$R/usr/$2"/*; do
+        [ -e "$R/usr/$1/${f##*/}" ] || [ -L "$R/usr/$1/${f##*/}" ] || ln -s "../$2/${f##*/}" "$R/usr/$1/${f##*/}"
+    done
+done
 rm -f "$R/boot/initramfs"
 mount -t proc proc "$R/proc"
 mount -t sysfs sys "$R/sys"
