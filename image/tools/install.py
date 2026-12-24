@@ -265,6 +265,18 @@ def pause(args, ask, what="go on"):
             raise Stop("nothing was written")
 
 
+def confirm(ask, question):
+    """Only a typed yes goes on, only no or q stops; anything else (an Enter by mistake) asks again."""
+    while True:
+        answer = ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} {question} Type {paint('yes', BOLD)} to go on, "
+                     f"{paint('no', BOLD)} to stop: ").strip().lower()
+        if answer == "yes":
+            return
+        if answer in ("no", "n", "q", "quit"):
+            raise Stop("nothing written")
+        say(paint("    Neither yes nor no: nothing has been done yet.", AMBER))
+
+
 def explain(text):
     say(paint("  " + text, DIM))
 
@@ -746,9 +758,7 @@ def install(args, edl, ask=input):
         note("ok", "--dry-run: nothing is copied or written; the writes are only listed")
     elif not args.yes:
         say()
-        answer = ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Everything on the device is replaced. Type {paint('yes', BOLD)} to go on: ")
-        if answer.strip().lower() != "yes":
-            raise Stop("nothing written")
+        confirm(ask, "Everything on the device is replaced.")
 
     step(4, "Backup")
     explain("Everything on the device is copied to this computer first: the only way back to what it has now.")
@@ -815,8 +825,8 @@ def restore(args, edl, ask=input):
         raise Stop(f"{full} does not match its checksum: not written")
     note("ok", "The backup is whole")
     edl.find_device(os.path.join(args.restore, "gpt-now.bin"))
-    if not args.yes and ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} The whole device is replaced by the backup. Type yes to go on: ").strip().lower() != "yes":
-        raise Stop("nothing written")
+    if not args.yes:
+        confirm(ask, "The whole device is replaced by the backup.")
     edl.write(0, full, "the backup (about 25 minutes)")
     edl.reset()
     say()

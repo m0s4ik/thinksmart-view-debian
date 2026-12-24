@@ -95,6 +95,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.at(790528, 8), bytes(8))
         self.assertNotIn(" ws ", " " + open(self.emmc + ".log").read().replace("\n", " "))
 
+    def test_an_enter_by_mistake_asks_again(self):
+        self.assertEqual(self.run_install("--skip-backup", answers=["", "yess", "no"]), 1)
+        self.assertEqual(self.at(790528, 8), bytes(8))
+        self.assertEqual(self.run_install("--skip-backup", answers=["", "YES"]), 0)
+        self.assertEqual(self.at(790528, 8), b"ANDROID!")
+
     def test_no_means_no(self):
         self.assertEqual(self.run_install("--skip-backup", answers=["no"]), 1)
         self.assertEqual(self.at(790528, 8), bytes(8))
