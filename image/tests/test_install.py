@@ -13,6 +13,7 @@ spec = importlib.util.spec_from_file_location("install", os.path.join(HERE, ".."
 inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 S = inst.SECTOR
+inst.usb_seen = lambda: None          # the stand-in for edl is not on USB: the installer just tries to read
 
 
 def stock_table():
@@ -99,8 +100,10 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.at(790528, 8), bytes(8))
 
     def test_stock_to_installed(self):
-        os.environ["FAKE_FAIL"] = "1"                                # the first read fails: asked once, then goes on
-        self.assertEqual(self.run_install("--skip-backup", answers=["", "yes"]), 0)
+        # the device is not there at the first look (the script keeps looking by itself), then the connection
+        # drops at the first write: asked once to put it in EDL again, then it goes on
+        os.environ["FAKE_FAIL"] = "2"
+        self.assertEqual(self.run_install("--skip-backup", answers=["yes", ""]), 0)
         main = inst.blob(inst.GPT_MAIN, inst.GPT_MAIN_SHA)
         tail = inst.blob(inst.GPT_BACKUP, inst.GPT_BACKUP_SHA)
         self.assertEqual(self.at(0, len(main)), main)
@@ -148,6 +151,75 @@ class Flow(unittest.TestCase):
                                                                      "rs 8 2 " + self.backup + "/part-00000008.bin.part"])
         self.assertEqual(open(out + ".sha256").read().split()[0], inst.sha256(small))
         self.assertEqual([f for f in os.listdir(self.backup) if f.startswith("part-")], [])
+
+
+class Guided(unittest.TestCase):
+    """What keeps someone from staring at a screen that says nothing."""
+
+    def test_edl_missing_is_explained_and_offered(self):
+        asked = []
+        with self.assertRaises(inst.Stop):
+            inst.get_edl("/nowhere/edl", asked.append)               # --edl that does not exist: said, not installed
+        self.assertEqual(asked, [])
+        old, inst.find_edl = inst.find_edl, lambda given: None
+        try:
+            with self.assertRaises(inst.Stop) as e:
+                inst.get_edl(None, lambda q: asked.append(q) or "n")
+        finally:
+            inst.find_edl = old
+        self.assertIn("Install it now", asked[0])
+        self.assertIn("run this script again", str(e.exception))
+
+    def test_edl_installed_by_the_script_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(os.path.join(inst.EDL_VENV, "bin"))
+                open(os.path.join(inst.EDL_VENV, "bin", "edl"), "w").close()
+                old, inst.shutil.which = inst.shutil.which, lambda c: None
+                try:
+                    self.assertEqual(inst.find_edl(None), [os.path.join(inst.EDL_VENV, "bin/edl")])
+                finally:
+                    inst.shutil.which = old
+            finally:
+                os.chdir(cwd)
+
+    def test_waits_for_the_device_without_asking(self):
+        with tempfile.TemporaryDirectory() as d:
+            emmc = os.path.join(d, "emmc")
+            with open(emmc, "wb") as f:
+                f.write(stock_table())
+            os.environ["FAKE_EMMC"] = emmc
+            os.environ.pop("FAKE_FAIL", None)
+            looks = iter([False, False, False, True])
+            old, inst.usb_seen = inst.usb_seen, lambda: next(looks)
+            waits = []
+            try:
+                edl = inst.Edl([sys.executable, os.path.join(HERE, "fake-edl.py")], ask=lambda _: self.fail("asked"))
+                edl.find_device(os.path.join(d, "gpt.bin"), wait=waits.append)
+            finally:
+                inst.usb_seen = old
+            self.assertEqual(len(waits), 3)                          # not on USB three times: no edl started
+            with open(emmc + ".log") as f:
+                self.assertEqual(len(f.read().splitlines()), 1)
+            self.assertEqual(os.path.getsize(os.path.join(d, "gpt.bin")), 34 * S)
+
+    def test_a_talkative_edl_does_not_hang(self):
+        code = "import sys\nfor i in range(101):\n    sys.stdout.write('x' * 4000 + 'Progress: |###| %d.0%% Write\\r' % i)\n"
+        edl = inst.Edl([sys.executable, "-c", code])
+        self.assertTrue(edl.run("ws"))
+        self.assertIn("100.0%", edl.last)
+        self.assertFalse(inst.Edl([sys.executable, "-c", "import sys; print('USBError'); sys.exit(1)"]).run("ws"))
+
+    def test_no_room_is_said_before_anything_else(self):
+        old = inst.shutil.disk_usage
+        inst.shutil.disk_usage = lambda p: type("U", (), {"free": 5 << 30})()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(inst.main(["--backup-dir", d, "--edl", sys.executable], ask=lambda _: self.fail("asked")), 1)
+        finally:
+            inst.shutil.disk_usage = old
 
 
 class FromARelease(Flow):

@@ -45,7 +45,11 @@ python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img     # your
 python3 image/tools/install.py --restore thinksmart-backup                # back to what was there
 ```
 
-It needs Python 3.9+, `edl` (below), about 10 GB free (the backup and the unpacked image) and the device in EDL mode.
+It leads through five steps and says at each one what to do: what is needed (Python 3.9+, about 12 GB free, `edl`:
+when `edl` is missing it offers to install it into `./edl-venv`), the download, connecting the device (it shows the
+buttons to press and waits until the device is on USB, with what usually is wrong when it does not appear), the
+backup and the install, each with its progress. A dropped connection is said, with what to do, and the script goes
+on from where it was.
 Without `--image` it downloads the image, lk2nd and the neutral boot picture of the release into the backup folder and
 checks each against the release's `SHA256SUMS` before anything is written; a second run does not download them
 again. It refuses a device whose partition table is not a ThinkSmart View's, copies the whole eMMC to the computer
