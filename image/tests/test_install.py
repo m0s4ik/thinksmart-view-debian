@@ -150,6 +150,85 @@ class Flow(unittest.TestCase):
         self.assertEqual([f for f in os.listdir(self.backup) if f.startswith("part-")], [])
 
 
+class FromARelease(Flow):
+    """Without --image the files come from a release, each checked against its SHA256SUMS."""
+
+    def setUp(self):
+        super().setUp()
+        import gzip
+        import hashlib
+        d = self.tmp.name
+        packed = os.path.join(d, "thinksmart-debian-generic-20260101.img.gz")
+        with open(self.image, "rb") as f, gzip.open(packed, "wb") as g:
+            g.write(f.read())
+        self.files = {os.path.basename(packed): packed, "lk2nd-23.1-quiet-cd-18781y.img": self.lk2nd,
+                      "debian.splash": self.splash}
+        sums = os.path.join(d, "SHA256SUMS")
+        with open(sums, "w") as f:
+            for name, path in self.files.items():
+                with open(path, "rb") as src:
+                    f.write(f"{hashlib.sha256(src.read()).hexdigest()}  {name}\n")
+        self.files["SHA256SUMS"] = sums
+        self.asked, self.fetched = [], []
+        self.release = {"tag_name": "v9.9", "assets": [{"name": n, "browser_download_url": "https://x.invalid/" + n}
+                                                       for n in self.files]}
+
+        def json(url):
+            self.asked.append(url)
+            return self.release
+
+        def download(url, path):
+            name = url.rsplit("/", 1)[1]
+            self.fetched.append(name)
+            with open(self.files[name], "rb") as src, open(path, "wb") as dst:
+                dst.write(src.read())
+
+        self.old = inst.http_json, inst.http_download
+        inst.http_json, inst.http_download = json, download
+        self.addCleanup(lambda: (setattr(inst, "http_json", self.old[0]), setattr(inst, "http_download", self.old[1])))
+
+    def go(self, *extra, answers=("yes",)):
+        answers = iter(answers)
+        return inst.main(["--backup-dir", self.backup, "--edl", self.edl, "--skip-backup", *extra],
+                         ask=lambda _: next(answers))
+
+    def test_latest_release_downloaded_checked_and_written(self):
+        self.assertEqual(self.go(), 0)
+        self.assertTrue(self.asked[0].endswith("/releases/latest"))
+        self.assertEqual(self.at(790528, 8), b"ANDROID!")
+        self.assertEqual(self.at(inst.SYSTEM_START, 4), b"\x11" * 4)
+        self.assertEqual(self.at(inst.by_name(inst.parse_gpt(self.at(0, 34 * S))[1], "splash")[1] + inst.SPLASH_OFFSET, 8),
+                         b"SPLASH!!")
+        self.fetched.clear()
+        self.assertEqual(self.go("--release", "v9.9"), 0)             # a second run downloads only the sums
+        self.assertTrue(self.asked[-1].endswith("/releases/tags/v9.9"))
+        self.assertEqual(self.fetched, ["SHA256SUMS"])
+
+    def test_no_splash_and_own_files(self):
+        self.assertEqual(self.go("--no-splash"), 0)
+        self.assertNotIn("debian.splash", self.fetched)
+        self.fetched.clear()
+        self.assertEqual(self.go("--image", self.image, "--lk2nd", self.lk2nd), 0)
+        self.assertEqual(self.fetched, [])                           # nothing asked of GitHub with one's own files
+
+    def test_a_wrong_checksum_writes_nothing(self):
+        with open(self.files["lk2nd-23.1-quiet-cd-18781y.img"], "ab") as f:
+            f.write(b"tampered")
+        self.assertEqual(self.go(), 1)
+        self.assertEqual(self.at(790528, 8), bytes(8))
+        self.assertFalse(os.path.exists(os.path.join(self.backup, "lk2nd-23.1-quiet-cd-18781y.img")))
+
+    def test_releases_that_cannot_be_used(self):
+        keep = self.release["assets"]
+        self.release["assets"] = [a for a in keep if not a["name"].endswith(".img.gz")]
+        self.assertEqual(self.go(), 1)                               # no image (a release before v0.6)
+        self.release["assets"] = [a for a in keep if a["name"] != "SHA256SUMS"]
+        self.assertEqual(self.go(), 1)                               # nothing to check against
+        self.release["assets"] = keep + [{"name": "lk2nd-other.img", "browser_download_url": "https://x.invalid/l"}]
+        self.assertEqual(self.go(), 1)                               # two lk2nd: which one?
+        self.assertEqual(self.at(790528, 8), bytes(8))
+
+
 class Ticked(unittest.TestCase):
     """--app: the list of ticked applications inside the image file."""
 

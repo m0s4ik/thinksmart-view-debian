@@ -37,15 +37,21 @@ Run the commands one after the other, and if `05c6:9008` is gone, enter EDL agai
 or over an earlier install; it is tested against a file that stands for the eMMC, with a stand-in for `edl`.
 
 ```bash
-python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img --dry-run   # reads only, says what it would do
-python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img
-python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img --app home-companion
-python3 image/tools/install.py --restore thinksmart-backup                        # back to what was there
+python3 image/tools/install.py --dry-run               # downloads, reads the device, says what it would do
+python3 image/tools/install.py                         # the latest release
+python3 image/tools/install.py --app home-companion    # the same, with that application ticked in the setup
+python3 image/tools/install.py --release v0.6-rc1      # a release by name (candidates are never "the latest")
+python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img     # your own files, nothing downloaded
+python3 image/tools/install.py --restore thinksmart-backup                # back to what was there
 ```
 
-It needs Python 3.9+, `edl` (below), about 8 GB free for the backup, and the device in EDL mode. It refuses a device
-whose partition table is not a ThinkSmart View's, copies the whole eMMC to the computer before it writes anything, and
-asks before writing. `--splash PICTURE.splash` also replaces the boot picture. After the restart the device opens its
+It needs Python 3.9+, `edl` (below), about 10 GB free (the backup and the unpacked image) and the device in EDL mode.
+Without `--image` it downloads the image, lk2nd and the neutral boot picture of the release into the backup folder and
+checks each against the release's `SHA256SUMS` before anything is written; a second run does not download them
+again. It refuses a device whose partition table is not a ThinkSmart View's, copies the whole eMMC to the computer
+before it writes anything, and asks before writing. `--splash PICTURE.splash` writes your own boot picture,
+`--no-splash` leaves the one on the device. The script alone is enough, without a clone of the repository. After
+the restart the device opens its
 setup ([wifi-setup.md](wifi-setup.md)).
 
 `--app ID` has that application's box already ticked in the setup; the image is the same for everybody, the script

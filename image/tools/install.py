@@ -6,7 +6,9 @@
 The device is in EDL mode (unplug the power, hold Vol+ and Vol-, plug it in, release after 5-10 s) and connected
 with a USB-A to USB-C cable. What is on it does not matter: Lenovo's Android, or an earlier install.
 
-    install.py --image IMAGE.img.gz --lk2nd lk2nd.img [--splash PICTURE.splash] [--app ID ...]
+    install.py [--app ID ...]       downloads the image, lk2nd and the boot picture of the latest release
+    install.py --release v0.6-rc1   the same from that release (a candidate, for instance)
+    install.py --image IMAGE.img.gz --lk2nd lk2nd.img [--splash PICTURE.splash]     your own files, no download
     install.py --dry-run ...        reads the partition table and prints every step, writes nothing
     install.py --restore DIR        writes a backup made by this script back (the whole eMMC)
 
@@ -18,6 +20,9 @@ and give it the network and a login (docs/wifi-setup.md).
 --app ID (may be repeated) has that application's box ticked in the setup, e.g. --app home-companion: the image
 is the same, the script writes the choice into it before sending it (the list a device offers is
 /etc/thinksmart-setup/apps.d of the image). Without --app no box is ticked.
+
+What is downloaded is checked against the release's SHA256SUMS before anything is written, and kept in the backup
+folder: a second run does not download it again.
 
 Needs Python 3.9+ and bkerler/edl (https://github.com/bkerler/edl) as `edl` in PATH, or --edl. Every step by hand,
 and what to do when something stops half way: docs/flashing.md.
@@ -33,6 +38,8 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 import zlib
 
 SECTOR = 512
@@ -94,6 +101,13 @@ GPT_BACKUP = (
 # this line (file data of ext4 is neither compressed nor checksummed, and the file fits in one block).
 TICKED_MAGIC = b"#@thinksmart-setup-ticked-applications@#\n"
 TICKED_SIZE = 256
+
+
+REPO = "m0s4ik/thinksmart-view-debian"
+# What a release carries for this script: (what, pattern of the file's name, needed).
+RELEASE_FILES = (("image", r"thinksmart-debian-generic-.*\.img\.gz", True),
+                 ("lk2nd", r"lk2nd-.*\.img", True),
+                 ("splash", r".*\.splash", False))
 
 
 class Stop(Exception):
@@ -160,6 +174,82 @@ def sha256(path):
 
 def say(msg):
     print(msg, flush=True)
+
+
+def http_json(url):
+    import json
+    req = urllib.request.Request(url, headers={"User-Agent": "thinksmart-install", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def http_download(url, path):
+    """To path, through path.part; an interrupted download starts again."""
+    req = urllib.request.Request(url, headers={"User-Agent": "thinksmart-install"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(path + ".part", "wb") as f:
+        total, done, shown = int(r.headers.get("Content-Length") or 0), 0, -1
+        for chunk in iter(lambda: r.read(1 << 20), b""):
+            f.write(chunk)
+            done += len(chunk)
+            pct = done * 100 // total if total else 0
+            if pct // 10 != shown:
+                shown = pct // 10
+                say(f"    {done >> 20} MB" + (f" of {total >> 20}" if total else ""))
+    os.replace(path + ".part", path)
+
+
+def fetch_release(tag, folder, want=("image", "lk2nd", "splash"), repo=REPO):
+    """The files of a release into folder, each checked against the release's SHA256SUMS. -> {what: path}
+
+    tag None: the latest release (candidates are never "latest": name them)."""
+    api = f"https://api.github.com/repos/{repo}/releases/" + (f"tags/{tag}" if tag else "latest")
+    try:
+        rel = http_json(api)
+    except urllib.error.HTTPError as e:
+        raise Stop(f"release {tag or 'latest'} of {repo}: not found ({e.code})") from None
+    except OSError as e:
+        raise Stop(f"cannot reach GitHub ({e}): download the files by hand and give --image and --lk2nd") from None
+    name = rel.get("tag_name", tag or "latest")
+    assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+    picked = {}
+    for what, pattern, needed in RELEASE_FILES:
+        if what not in want:
+            continue
+        names = sorted(n for n in assets if re.fullmatch(pattern, n))
+        if len(names) > 1:
+            raise Stop(f"release {name} has more than one {what} ({', '.join(names)}): give it with --{what}")
+        if names:
+            picked[what] = names[0]
+        elif needed:
+            raise Stop(f"release {name} of {repo} has no {what} to download"
+                       + (" (images come with releases from v0.6: name one with --release)" if not tag else ""))
+    if not picked:
+        return {}
+    if "SHA256SUMS" not in assets:
+        raise Stop(f"release {name} has no SHA256SUMS: nothing downloaded")
+    os.makedirs(folder, exist_ok=True)
+    sums_path = os.path.join(folder, f"SHA256SUMS-{name}")
+    try:
+        http_download(assets["SHA256SUMS"], sums_path)
+        with open(sums_path) as f:
+            sums = {parts[1].lstrip("*"): parts[0] for parts in (line.split() for line in f) if len(parts) == 2}
+        out = {}
+        for what, fname in picked.items():
+            if fname not in sums:
+                raise Stop(f"{fname} is not in the SHA256SUMS of release {name}: not used")
+            path = os.path.join(folder, fname)
+            if not (os.path.exists(path) and sha256(path) == sums[fname]):
+                say(f"Downloading {fname} (release {name})")
+                http_download(assets[fname], path)
+                if sha256(path) != sums[fname]:
+                    os.remove(path)
+                    raise Stop(f"{fname} does not match the checksum of release {name}: removed, nothing written")
+            else:
+                say(f"{fname}: already here, checksum right")
+            out[what] = path
+    except OSError as e:
+        raise Stop(f"download failed ({e}); run the script again") from None
+    return out
 
 
 class Edl:
@@ -408,9 +498,12 @@ def restore(args, edl, ask=input):
 
 def main(argv=None, ask=input):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--image", help="the system image (.img or .img.gz)")
-    ap.add_argument("--lk2nd", help="lk2nd for this device (from the release, or build-lk2nd.sh)")
-    ap.add_argument("--splash", help="boot picture to put in place of the Lenovo logo (optional)")
+    ap.add_argument("--image", help="the system image (.img or .img.gz); without it: downloaded from the release")
+    ap.add_argument("--lk2nd", help="lk2nd for this device; without it: downloaded from the release")
+    ap.add_argument("--splash", help="boot picture to put in place of the Lenovo logo; without it: the release's")
+    ap.add_argument("--no-splash", action="store_true", help="leave the boot picture on the device as it is")
+    ap.add_argument("--release", metavar="TAG", help="the release to download from (default: the latest; "
+                    "a candidate must be named, e.g. v0.6-rc1)")
     ap.add_argument("--app", action="append", default=[], metavar="ID",
                     help="tick this application in the device's setup (may be repeated), e.g. home-companion")
     ap.add_argument("--backup-dir", default="thinksmart-backup", help="where the backup of the device goes")
@@ -428,8 +521,15 @@ def main(argv=None, ask=input):
         if args.restore:
             restore(args, edl, ask)
         else:
-            if not (args.image and args.lk2nd):
-                ap.error("--image and --lk2nd are needed")
+            if args.no_splash and args.splash:
+                ap.error("--splash and --no-splash together")
+            want = [w for w in ("image", "lk2nd") if not getattr(args, w)]
+            if not (args.splash or args.no_splash) and (want or args.release):
+                want.append("splash")
+            if want or args.release:
+                got = fetch_release(args.release, args.backup_dir, want)
+                for what, path in got.items():
+                    setattr(args, what, path)
             for f in (args.image, args.lk2nd, args.splash):
                 if f and not os.path.isfile(f):
                     ap.error(f"{f}: no such file")
