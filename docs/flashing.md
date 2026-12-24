@@ -45,6 +45,7 @@ the file is on the `v0.6` branch: `v0.6` in place of `main`, with `--release v0.
 `sh -s --`:
 
 ```bash
+... | sh -s -- --demo                    # every step on a made-up device, in a minute: no cable, nothing touched
 ... | sh -s -- --dry-run                 # everything is checked and read, nothing is written
 ... | sh -s -- --app home-companion      # with that application ticked in the device's setup
 ... | sh -s -- --release v0.6-rc1        # a release by name (candidates are never "the latest")

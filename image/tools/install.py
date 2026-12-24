@@ -542,6 +542,52 @@ class Edl:
             wait(1)
 
 
+class DemoEdl(Edl):
+    """--demo: no device and no edl. Every command takes a few seconds and moves its bar; a read gives a made-up
+    device with Lenovo's partition table, a write goes nowhere."""
+
+    def __init__(self, ask=input):
+        super().__init__(["edl"], ask=ask)
+
+    def run(self, *args, grows=None, expect=0, label=None, **kw):
+        cmd = args[0]
+        seconds = {"reset": 0.3}.get(cmd, 1.2 if cmd == "rs" else 4.0 if "system" in (label or "") else 1.0)
+        t0 = time.monotonic()
+        while label and time.monotonic() - t0 < seconds:
+            status(label, int((time.monotonic() - t0) * 100 / seconds))
+            time.sleep(0.05)
+        if cmd == "rs":
+            start, count, out = int(args[1]), int(args[2]), args[3]
+            data = bytearray(count * SECTOR)
+            if start == 0:                            # Lenovo's table: `system` short, the old persist after it
+                table = bytearray(blob(GPT_MAIN, GPT_MAIN_SHA))
+                struct.pack_into("<Q", table, 2 * SECTOR + 23 * 128 + 40, SYSTEM_START + STOCK_SYSTEM_SECTORS - 1)
+                struct.pack_into("<QQ", table, 2 * SECTOR + 26 * 128 + 32, 5238784, 5238784 + 65536 - 1)
+                data[:len(table)] = table[:len(data)]
+            with open(out, "wb") as f:
+                f.write(data)
+        return True
+
+
+def demo_files(folder):
+    """Stand-ins for the release's files, 'downloaded' with their bar."""
+    made = {"image": ("thinksmart-debian-generic-demo.img", b"\0" * 510 + b"\x55\xaa" + TICKED_MAGIC
+                      + b"\n" * (TICKED_SIZE - len(TICKED_MAGIC)), 369),
+            "lk2nd": ("lk2nd-demo.img", b"ANDROID!" + bytes(64), 1),
+            "splash": ("demo.splash", b"SPLASH!!" + bytes(64), 1)}
+    out = {}
+    for what, (name, data, megabytes) in made.items():
+        out[what] = os.path.join(folder, name)
+        with open(out[what], "wb") as f:
+            f.write(data)
+        steps = 40 if megabytes > 10 else 6
+        for i in range(steps + 1):
+            status(f"{name[:28]} {megabytes * i // steps}/{megabytes} MB", i * 100 // steps)
+            time.sleep(0.06)
+        note("ok", f"{name} {paint('downloaded, checksum right', DIM)}")
+    return out
+
+
 def backup(edl, folder, total=TOTAL, part=PART):
     """The whole eMMC into folder/emmc.bin, with its checksum. Parts already read are kept between runs."""
     out = os.path.join(folder, "emmc.bin")
@@ -696,7 +742,7 @@ def install(args, edl, ask=input):
     elif args.skip_backup:
         note("warn", "skipped (--skip-backup)")
     else:
-        full = backup(edl, args.backup_dir)
+        full = backup(edl, args.backup_dir, *((15 * 8, 8) if args.demo else ()))
 
     step(5, "Install")
     edl.write(boot[1], args.lk2nd, "lk2nd")
@@ -776,6 +822,8 @@ def main(argv=None, ask=input):
     ap.add_argument("--edl", help="the edl command (default: `edl` in PATH, or the one this script installed)")
     ap.add_argument("--dry-run", action="store_true", help="read the partition table, print the steps, write nothing")
     ap.add_argument("--yes", action="store_true", help="do not ask before writing")
+    ap.add_argument("--demo", action="store_true", help="show every step with a made-up device: nothing is "
+                    "downloaded, read or written, no device and no edl are needed")
     args = ap.parse_args(argv)
     if sys.version_info < (3, 9):
         ap.error("Python 3.9 or newer is needed")
@@ -785,6 +833,8 @@ def main(argv=None, ask=input):
         if f and not os.path.isfile(f):
             ap.error(f"{f}: no such file")
     try:
+        if args.demo:
+            return demo(args, ask)
         if args.restore:
             banner("back to a backup")
             say("  The whole device is rewritten from " + paint(args.restore, BOLD))
@@ -828,6 +878,43 @@ def main(argv=None, ask=input):
         say()
         note("warn", "Interrupted. Nothing is lost: run it again to go on from here.")
         return 130
+    return 0
+
+
+def demo(args, ask=input):
+    """The whole install as a person sees it, on a made-up device, in about a minute."""
+    import tempfile
+    global usb_seen
+    banner("Debian  \u00b7  demo" if UTF else "Debian - demo")
+    note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")
+    say("  Five steps, about 30 minutes, most of it waiting." + paint("  (Here: a minute.)", DIM))
+    real, t0 = usb_seen, [None]
+
+    def seen():                                       # the device "appears" 8 seconds after the wait begins
+        t0[0] = t0[0] or time.monotonic()
+        return time.monotonic() - t0[0] > 8
+
+    shown, cwd = os.path.abspath("thinksmart-backup"), os.getcwd()
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            usb_seen = seen
+            os.chdir(folder)                          # the made-up files live here; the names shown are the real ones
+            args.backup_dir, args.dry_run, args.skip_backup = "thinksmart-backup", False, False
+            os.makedirs(args.backup_dir)
+            step(1, "What is needed")
+            note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
+            note("ok", f"12 GB of disk in {shown} "
+                       f"{paint(f'({shutil.disk_usage(folder).free >> 30} GB free)', DIM)}")
+            note("ok", "edl")
+            step(2, "Download")
+            for what, path in demo_files(args.backup_dir).items():
+                setattr(args, what, path)
+            install(args, DemoEdl(ask), ask)
+        finally:
+            usb_seen = real
+            os.chdir(cwd)
+    say()
+    note("warn", "That was the demo: nothing was touched. Without --demo it is the real install.")
     return 0
 
 

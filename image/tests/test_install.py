@@ -212,6 +212,22 @@ class Guided(unittest.TestCase):
         self.assertIn("100.0%", edl.last)
         self.assertFalse(inst.Edl([sys.executable, "-c", "import sys; print('USBError'); sys.exit(1)"]).run("ws"))
 
+    def test_the_demo_needs_nothing_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            cwd, old = os.getcwd(), inst.time.sleep
+            os.chdir(d)
+            inst.time.sleep = lambda s: None           # the bars and the wait for the "device" without their seconds
+            clock = iter(range(0, 10 ** 6, 3))
+            real, inst.time.monotonic = inst.time.monotonic, lambda: next(clock)
+            try:
+                self.assertEqual(inst.main(["--demo", "--app", "home-companion", "--edl", "/nowhere/edl"],
+                                           ask=lambda q: "yes"), 0)
+                self.assertEqual(os.listdir(d), [])
+                self.assertEqual(inst.main(["--demo"], ask=lambda q: "no"), 1)
+            finally:
+                inst.time.sleep, inst.time.monotonic = old, real
+                os.chdir(cwd)
+
     def test_no_room_is_said_before_anything_else(self):
         old = inst.shutil.disk_usage
         inst.shutil.disk_usage = lambda p: type("U", (), {"free": 5 << 30})()
