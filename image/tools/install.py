@@ -176,14 +176,33 @@ def sha256(path):
 
 
 TTY = sys.stdout.isatty()
+COLOR = TTY and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+UTF = "utf" in (getattr(sys.stdout, "encoding", "") or "").lower()
 STEPS = 5
 EDL_VENV = "edl-venv"
 EDL_SOURCE = "git+https://github.com/bkerler/edl"
-ENTER_EDL = ("  1. Unplug the power supply of the ThinkSmart View.\n"
-             "  2. Connect its USB-C port to this computer (a USB-A to USB-C cable: C-to-C often is not seen).\n"
-             "  3. Hold Vol+ and Vol- together, plug the power supply in, keep holding 10 seconds, release.\n"
-             "     The screen stays black: that is right.")
 _live = False
+
+
+def paint(text, *codes):
+    """Colour for a terminal that shows it; plain text otherwise (a pipe, NO_COLOR)."""
+    return f"\033[{';'.join(codes)}m{text}\033[0m" if COLOR and codes else text
+
+
+BOLD, DIM, ACCENT, GREEN, AMBER, RED = "1", "2", "38;5;161", "38;5;77", "38;5;215", "38;5;203"
+MARK = {"ok": ("\u2713" if UTF else "ok", GREEN), "do": ("\u203a" if UTF else ">", ACCENT),
+        "warn": ("!", AMBER), "stop": ("\u2717" if UTF else "x", RED)}
+
+# The device seen from the front: the speaker on the left, the screen, the camera in its corner.
+DEVICE = ("\u256d\u2500\u2500\u2500\u2500\u2500\u2500\u252c" + "\u2500" * 27 + "\u256e",
+          "\u2502 \u2591\u2591\u2591\u2591 \u2502" + " " * 24 + "\u25cf  \u2502",
+          "\u2502 \u2591\u2591\u2591\u2591 \u2502" + " " * 27 + "\u2502",
+          "\u2502 \u2591\u2591\u2591\u2591 \u2502{title}\u2502",
+          "\u2502 \u2591\u2591\u2591\u2591 \u2502{sub}\u2502",
+          "\u2502 \u2591\u2591\u2591\u2591 \u2502" + " " * 27 + "\u2502",
+          "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2534" + "\u2500" * 27 + "\u256f")
+DEVICE_ASCII = ("+------+" + "-" * 27 + "+", "| :::: |" + " " * 24 + "o  |", "| :::: |" + " " * 27 + "|",
+                "| :::: |{title}|", "| :::: |{sub}|", "| :::: |" + " " * 27 + "|", "+------+" + "-" * 27 + "+")
 
 
 def say(msg=""):
@@ -194,17 +213,60 @@ def say(msg=""):
     print(msg, flush=True)
 
 
-def status(msg):
-    """One line that is rewritten in place: what is going on right now. Nothing when the output is not a terminal."""
+def note(kind, msg):
+    """One line with its mark: ok (done or right), do (yours to do), warn, stop."""
+    mark, colour = MARK[kind]
+    say(f"  {paint(mark, colour, BOLD)} {msg}")
+
+
+def bar(pct, width=24):
+    full = max(0, min(width, pct * width // 100))
+    if UTF:
+        return paint("\u2588" * full, ACCENT) + paint("\u2591" * (width - full), DIM)
+    return "[" + "#" * full + "." * (width - full) + "]"
+
+
+def status(msg, pct=None):
+    """One line that is rewritten in place: what is going on right now, with a bar when there is a percentage.
+    Nothing when the output is not a terminal."""
     global _live
     if TTY:
-        sys.stdout.write("\r\033[K  " + msg[:76])
+        line = f"  {msg[:44]:<44} {bar(pct)} {pct:3d}%" if pct is not None else "  " + paint(msg[:76], DIM)
+        sys.stdout.write("\r\033[K" + line)
         sys.stdout.flush()
         _live = True
 
 
+def banner(sub):
+    rows = DEVICE if UTF else DEVICE_ASCII
+    say()
+    for row in rows:
+        if "{title}" in row:
+            left, right = row.split("{title}")
+            say("   " + paint(left, DIM) + paint("ThinkSmart View".center(27), BOLD) + paint(right, DIM))
+        elif "{sub}" in row:
+            left, right = row.split("{sub}")
+            say("   " + paint(left, DIM) + paint(sub.center(27), ACCENT) + paint(right, DIM))
+        else:
+            say("   " + paint(row, DIM))
+    say()
+
+
 def step(n, title):
-    say(f"\n[{n}/{STEPS}] {title}")
+    say()
+    say(f"{paint(chr(0x25a0) if UTF else '#', ACCENT)} {paint(f'Step {n} of {STEPS}', DIM)}  {paint(title, BOLD)}")
+
+
+def enter_edl():
+    """The three things to do at the device, as a list one cannot misread."""
+    b = paint
+    return "\n".join((
+        f"    {b('1', ACCENT, BOLD)}  {b('Unplug', BOLD)} the power supply of the ThinkSmart View.",
+        f"    {b('2', ACCENT, BOLD)}  {b('Connect', BOLD)} its USB-C port to this computer",
+        f"       {b('with a USB-A to USB-C cable: C-to-C often is not seen.', DIM)}",
+        f"    {b('3', ACCENT, BOLD)}  {b('Hold both volume buttons', BOLD)}, plug the power supply in,",
+        f"       keep holding {b('10 seconds', BOLD)}, release.",
+        f"       {b('The screen stays black: that is right.', DIM)}"))
 
 
 def usb_seen():
@@ -250,16 +312,16 @@ def get_edl(given, ask):
         return cmd
     if given:
         raise Stop(f"`{given.split()[0]}` (--edl) is not a program on this computer")
-    say("  `edl` is missing: the program that talks to the device (https://github.com/bkerler/edl).")
+    note("warn", "edl is missing: the program that talks to the device (https://github.com/bkerler/edl).")
     if sys.platform == "darwin" and not shutil.which("brew"):
-        say("  It needs libusb, which on macOS comes with Homebrew (https://brew.sh): install Homebrew first.")
+        say("    It needs libusb, which on macOS comes with Homebrew (https://brew.sh): install Homebrew first.")
     lines = ([["brew", "install", "libusb"]] if sys.platform == "darwin" and shutil.which("brew") else []) + [
         [sys.executable, "-m", "venv", EDL_VENV],
         [os.path.join(EDL_VENV, "Scripts" if os.name == "nt" else "bin", "pip"), "install", EDL_SOURCE]]
-    say("  This installs it in the folder ./" + EDL_VENV + " (needs git; 1-2 minutes):")
+    say("    This installs it in the folder ./" + EDL_VENV + " (needs git; 1-2 minutes):")
     for line in lines:
-        say("      " + " ".join(line))
-    if ask("  Install it now? Enter = yes, n = no: ").strip().lower() in ("n", "no", "q"):
+        say("      " + paint(" ".join(line), DIM))
+    if ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Install it now? Enter = yes, n = no: ").strip().lower() in ("n", "no", "q"):
         raise Stop("install edl with the lines above, then run this script again")
     for line in lines:
         status(" ".join(line)[:60] + " ...")
@@ -273,7 +335,7 @@ def get_edl(given, ask):
     cmd = find_edl(None)
     if not cmd:
         raise Stop("edl was installed but is not where it should be: run this script again with --edl PATH")
-    say("  edl installed.")
+    note("ok", "edl installed")
     return cmd
 
 
@@ -292,7 +354,10 @@ def http_download(url, path):
         for chunk in iter(lambda: r.read(1 << 20), b""):
             f.write(chunk)
             done += len(chunk)
-            status(f"{os.path.basename(path)}: {done >> 20} MB" + (f" of {total >> 20} ({done * 100 // total}%)" if total else ""))
+            if total:
+                status(f"{os.path.basename(path)[:28]} {done >> 20}/{total >> 20} MB", done * 100 // total)
+            else:
+                status(f"{os.path.basename(path)}: {done >> 20} MB")
     os.replace(path + ".part", path)
 
 
@@ -337,15 +402,14 @@ def fetch_release(tag, folder, want=("image", "lk2nd", "splash"), repo=REPO):
                 raise Stop(f"{fname} is not in the SHA256SUMS of release {name}: not used")
             path = os.path.join(folder, fname)
             if not (os.path.exists(path) and sha256(path) == sums[fname]):
-                say(f"  downloading {fname}")
                 http_download(assets[fname], path)
                 if sha256(path) != sums[fname]:
                     os.remove(path)
                     raise Stop(f"{fname} does not match the checksum of release {name}: removed, nothing written")
+                note("ok", f"{fname} {paint('downloaded, checksum right', DIM)}")
             else:
-                say(f"  {fname}: already downloaded")
+                note("ok", f"{fname} {paint('already here, checksum right', DIM)}")
             out[what] = path
-        say(f"  Release {name}: checksums right.")
     except OSError as e:
         raise Stop(f"download failed ({e}); run the script again") from None
     return out
@@ -389,7 +453,10 @@ class Edl:
                 if expect:
                     pct = sz * 100 // expect
             if label:
-                status(f"{label}: {pct}%" if pct is not None else f"{label} ... {int(now - start)} s")
+                if pct is not None:
+                    status(label, min(100, pct))
+                else:
+                    status(f"{label} ... {int(now - start)} s")
             if now - start > timeout or (grows and now - moved > 90) or (not grows and now - seen["at"] > quiet):
                 p.kill()                 # edl does not always exit by itself when the connection drops
                 p.wait()
@@ -403,9 +470,10 @@ class Edl:
         while True:
             if self.run(*args, label=what, **kw) and check():
                 return
-            say(f"\n  {what} stopped: the connection to the device dropped. Nothing is lost, what is done stays done.\n"
-                "  Put the device in EDL mode again:\n" + ENTER_EDL)
-            if self.ask("  Enter when that is done (q = stop here): ").strip().lower() == "q":
+            say()
+            note("warn", f"{what} stopped: the connection to the device dropped.")
+            say("    Nothing is lost, what is done stays done. Put the device in EDL mode again:\n" + enter_edl())
+            if self.ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Enter when that is done (q = stop here): ").strip().lower() == "q":
                 raise Stop("stopped; run the script again to go on from here")
 
     def read(self, start, count, path, what):
@@ -422,10 +490,10 @@ class Edl:
     def write(self, start, path, what):
         size = os.path.getsize(path)
         if self.dry:
-            say(f"  would write {what}: {size} bytes at sector {start}")
+            say(f"  {paint('would write', DIM)} {what} {paint(f'({size} bytes at sector {start})', DIM)}")
             return
         self.retry(f"Writing {what}", "ws", start, path)
-        say(f"  {what}: written ({size >> 20} MB)" if size >> 20 else f"  {what}: written")
+        note("ok", re.sub(r" \(about[^)]*\)", "", what) + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
 
     def reset(self):
         if not self.dry:
@@ -434,8 +502,9 @@ class Edl:
     def find_device(self, path, wait=time.sleep):
         """Wait for the device in EDL mode and read its partition table into path. Says what to do, then what it
         sees, and after a while what usually is wrong. Ends only with the table read, or Ctrl-C."""
-        say("  Put the device in EDL mode:\n" + ENTER_EDL)
-        say("  Waiting for it (Ctrl-C stops)...")
+        say("  Put the device in EDL mode:\n" + enter_edl())
+        say()
+        say(paint("  Waiting for the device. Nothing to type: this goes on by itself (Ctrl-C stops).", DIM))
         tmp, start, tries, hinted = path + ".part", time.monotonic(), 0, False
         while True:
             seen = usb_seen()
@@ -444,11 +513,11 @@ class Edl:
                 status(f"not on USB yet ... {waited} s")
                 if waited >= 45 and not hinted:
                     hinted = True
-                    say("  Still not seen. What usually helps:\n"
-                        "    - a USB-A to USB-C cable, or a hub with a USB-A port (not C-to-C)\n"
-                        "    - holding BOTH volume buttons before the power goes in, and 10 full seconds after\n"
-                        "    - another USB port (USB 2.0 is the safest)\n"
-                        "  Unplug the power and do the three steps again; this keeps looking.")
+                    note("warn", "Still not seen. What usually helps:")
+                    say("      - a USB-A to USB-C cable, or a hub with a USB-A port (not C-to-C)\n"
+                        "      - holding BOTH volume buttons before the power goes in, and 10 full seconds after\n"
+                        "      - another USB port (USB 2.0 is the safest)\n"
+                        "    Unplug the power and do the three steps again; this keeps looking.")
                 wait(1)
                 continue
             status("device on USB, reading its partition table ..." if seen else f"looking for the device ... {waited} s")
@@ -457,19 +526,19 @@ class Edl:
             ok = self.run("rs", 0, 34, tmp, grows=tmp, timeout=60 if seen else 25)
             if ok and os.path.exists(tmp) and os.path.getsize(tmp) == 34 * SECTOR:
                 os.replace(tmp, path)
-                say("  Device found.")
+                note("ok", "Device found")
                 return
             tries += 1
             if seen and tries == 2:
-                say("  The device is on USB but does not answer. Usually:\n"
-                    + ("    - no access to USB: run this script with sudo, or install edl's udev rules\n"
-                       "    - ModemManager took it: sudo systemctl stop ModemManager\n"
-                       if sys.platform.startswith("linux") else "")
-                    + "    - it sat in EDL too long: unplug the power and do the three steps again")
+                note("warn", "The device is on USB but does not answer. Usually:")
+                say(("      - no access to USB: run this script with sudo, or install edl's udev rules\n"
+                     "      - ModemManager took it: sudo systemctl stop ModemManager\n"
+                     if sys.platform.startswith("linux") else "")
+                    + "      - it sat in EDL too long: unplug the power and do the three steps again")
             if seen is None and waited >= 45 and not hinted:
                 hinted = True
-                say("  Still not found. Use a USB-A to USB-C cable (not C-to-C), hold BOTH volume buttons before the\n"
-                    "  power goes in and 10 full seconds after, try another USB port. This keeps looking.")
+                note("warn", "Still not found. Use a USB-A to USB-C cable (not C-to-C), hold BOTH volume buttons")
+                say("    before the power goes in and 10 full seconds after, try another USB port. This keeps looking.")
             wait(1)
 
 
@@ -477,7 +546,7 @@ def backup(edl, folder, total=TOTAL, part=PART):
     """The whole eMMC into folder/emmc.bin, with its checksum. Parts already read are kept between runs."""
     out = os.path.join(folder, "emmc.bin")
     if os.path.exists(out) and os.path.getsize(out) == total * SECTOR and os.path.exists(out + ".sha256"):
-        say(f"  {out} is already complete.")
+        note("ok", f"already complete: {out}")
         return out
     free = shutil.disk_usage(folder).free
     done = sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder) if f.startswith("part-") and f.endswith(".bin"))
@@ -502,7 +571,8 @@ def backup(edl, folder, total=TOTAL, part=PART):
     os.replace(out + ".tmp", out)
     with open(out + ".sha256", "w") as f:
         f.write(f"{h.hexdigest()}  emmc.bin\n")
-    say(f"  Backup complete: {out}\n  Keep it: it is the only way back to what was on the device.")
+    note("ok", f"Backup complete: {out}")
+    say(paint("    Keep it: it is the only way back to what was on the device.", DIM))
     return out
 
 
@@ -589,9 +659,9 @@ def install(args, edl, ask=input):
     with open(gpt_path, "rb") as f:
         primary = f.read()
     state, parts = classify(primary)
-    say({"installed": "  It already runs this system: a new install over the old one.",
-         "stock": "  It runs Lenovo's Android.",
-         "other": "  It runs another system on the ThinkSmart View's layout."}[state])
+    note("ok", {"installed": "It already runs this system: a new install over the old one",
+                "stock": "It runs Lenovo's Android",
+                "other": "It runs another system on the ThinkSmart View's layout"}[state])
     boot, splash_part = by_name(parts, "boot"), by_name(parts, "splash")
     image = args.image if args.dry_run and args.image.endswith(".gz") else unpacked(args.image, args.backup_dir)
     if not (args.dry_run and image.endswith(".gz")):
@@ -600,24 +670,31 @@ def install(args, edl, ask=input):
             # always set, also to "none": an image file used before with --app does not keep that choice
             tick_apps(image, args.app)
 
-    say("\n  What happens next:")
-    say(f"    - the whole device is copied to {args.backup_dir} (about 20 minutes)" if not args.skip_backup
-        else "    - NO backup (--skip-backup): what is on the device cannot be brought back")
-    say("    - the new system is written (about 5 minutes)"
-        + (": " + ", ".join(args.app) + " ticked in its setup" if args.app else ""))
-    say("    - the device restarts and shows a QR code for its setup")
-    say("  Leave the cable and the power alone until this says Done.")
+    say()
+    say(paint("  What happens next", BOLD))
+    if args.skip_backup:
+        note("warn", "NO backup (--skip-backup): what is on the device cannot be brought back")
+    else:
+        say(f"    1. the whole device is copied to {paint(args.backup_dir, BOLD)}  {paint('about 20 minutes', DIM)}")
+    say(f"    2. the new system is written  {paint('about 5 minutes', DIM)}"
+        + (f"\n       {paint(', '.join(args.app), BOLD)} ticked in its setup" if args.app else ""))
+    say("    3. the device restarts and shows a QR code for its setup")
+    say(paint("  Leave the cable and the power alone until this says Done.", AMBER))
     if args.dry_run:
-        say("\n  --dry-run: nothing is copied or written; the writes are only listed.")
-    elif not args.yes and ask("\n  Everything on the device is replaced. Type yes to go on: ").strip().lower() != "yes":
-        raise Stop("nothing written")
+        say()
+        note("ok", "--dry-run: nothing is copied or written; the writes are only listed")
+    elif not args.yes:
+        say()
+        answer = ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Everything on the device is replaced. Type {paint('yes', BOLD)} to go on: ")
+        if answer.strip().lower() != "yes":
+            raise Stop("nothing written")
 
     step(4, "Backup")
     full = None
     if args.dry_run:
-        say("  (skipped in a dry run)")
+        say(paint("  skipped in a dry run", DIM))
     elif args.skip_backup:
-        say("  Skipped (--skip-backup).")
+        note("warn", "skipped (--skip-backup)")
     else:
         full = backup(edl, args.backup_dir)
 
@@ -646,16 +723,22 @@ def install(args, edl, ask=input):
         edl.write(splash_part[1] + SPLASH_OFFSET, args.splash, "the boot picture")
     edl.reset()
     if args.dry_run:
-        say("\n--dry-run: nothing was written. Run it again without --dry-run to install.")
+        say()
+        note("ok", "--dry-run: nothing was written. Run it again without --dry-run to install.")
         return
-    say("\nDone. The device restarts by itself (if the screen stays black for a minute, unplug the power and plug\n"
-        "it in again). Then:\n"
-        "  1. Its screen shows a QR code: scan it with a phone, or join the Wi-Fi \"thinksmart-setup-...\" from a\n"
-        "     computer and open http://10.42.0.1/\n"
-        "  2. Type the code shown on the screen and follow the page: Wi-Fi, login"
-        + (", applications (" + ", ".join(args.app) + " is ticked)." if args.app else ", applications."))
+    banner("Debian is installed")
+    say(paint("  Done.", GREEN, BOLD) + " The device restarts by itself.")
+    say(paint("  If its screen stays black for a minute, unplug the power and plug it in again.", DIM))
+    say()
+    say(paint("  Now, at the device", BOLD))
+    say(f"    {paint('1', ACCENT, BOLD)}  Its screen shows a QR code: scan it with a phone,")
+    say(f"       or join the Wi-Fi {paint('thinksmart-setup-...', BOLD)} from a computer and open {paint('http://10.42.0.1/', BOLD)}")
+    say(f"    {paint('2', ACCENT, BOLD)}  Type the code shown on the screen and follow the page: Wi-Fi, login, applications"
+        + (f"\n       {paint('(' + ', '.join(args.app) + ' is already ticked)', DIM)}" if args.app else ""))
     if full:
-        say(f"Your backup is {full}: keep it. To go back: install.py --restore {args.backup_dir}")
+        say()
+        say(f"  Your backup: {paint(full, BOLD)}")
+        say(paint(f"  Keep it. To go back to what was there: install --restore {args.backup_dir}", DIM))
 
 
 def restore(args, edl, ask=input):
@@ -667,13 +750,14 @@ def restore(args, edl, ask=input):
     status("Checking the backup (a minute) ...")
     if sha256(full) != want:
         raise Stop(f"{full} does not match its checksum: not written")
-    say("  The backup is whole.")
+    note("ok", "The backup is whole")
     edl.find_device(os.path.join(args.restore, "gpt-now.bin"))
-    if not args.yes and ask("  The whole device is replaced by the backup. Type yes to go on: ").strip().lower() != "yes":
+    if not args.yes and ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} The whole device is replaced by the backup. Type yes to go on: ").strip().lower() != "yes":
         raise Stop("nothing written")
     edl.write(0, full, "the backup (about 25 minutes)")
     edl.reset()
-    say("\nDone. The device restarts with what the backup holds.")
+    say()
+    note("ok", "Done. The device restarts with what the backup holds.")
 
 
 def main(argv=None, ask=input):
@@ -702,14 +786,17 @@ def main(argv=None, ask=input):
             ap.error(f"{f}: no such file")
     try:
         if args.restore:
-            say("Back to a backup: the whole ThinkSmart View is rewritten from " + args.restore)
+            banner("back to a backup")
+            say("  The whole device is rewritten from " + paint(args.restore, BOLD))
             edl = Edl(get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
             restore(args, edl, ask)
             return 0
-        say("Debian on a Lenovo ThinkSmart View. Five steps, about 30 minutes, most of it waiting."
-            + ("\n(--dry-run: everything is checked and read, nothing is written.)" if args.dry_run else ""))
+        banner("Debian  ·  install" if UTF else "Debian - install")
+        say("  Five steps, about 30 minutes, most of it waiting." + paint("  Ctrl-C stops at any time; nothing is lost.", DIM))
+        if args.dry_run:
+            note("ok", "--dry-run: everything is checked and read, nothing is written")
         step(1, "What is needed")
-        say("  - a USB-A to USB-C cable between the device and this computer")
+        note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
         os.makedirs(args.backup_dir, exist_ok=True)
         have = os.path.exists(os.path.join(args.backup_dir, "emmc.bin.sha256"))
         need = 3 + (0 if args.skip_backup or args.dry_run or have else 9)
@@ -717,9 +804,9 @@ def main(argv=None, ask=input):
         if free < need:
             raise Stop(f"{need} GB are needed in {os.path.abspath(args.backup_dir)}, {free} GB are free: "
                        "make room, or give another folder with --backup-dir")
-        say(f"  - {need} GB of disk in {os.path.abspath(args.backup_dir)}: ok ({free} GB free)")
+        note("ok", f"{need} GB of disk in {os.path.abspath(args.backup_dir)} {paint(f'({free} GB free)', DIM)}")
         edl = Edl(get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
-        say(f"  - edl: ok ({' '.join(edl.cmd)})")
+        note("ok", "edl" + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
 
         step(2, "Download")
         want = [w for w in ("image", "lk2nd") if not getattr(args, w)]
@@ -727,17 +814,19 @@ def main(argv=None, ask=input):
             want.append("splash")
         if want or args.release:
             if args.image and args.lk2nd and not want:
-                say("  Your own files: nothing to download.")
+                note("ok", "your own files: nothing to download")
             for what, path in fetch_release(args.release, args.backup_dir, want).items():
                 setattr(args, what, path)
         else:
-            say("  Your own files: nothing to download.")
+            note("ok", "your own files: nothing to download")
         install(args, edl, ask)
     except Stop as e:
-        say(f"\nStopped: {e}")
+        say()
+        note("stop", "Stopped: " + str(e).replace(": ", ":\n    ", 1) if len(str(e)) > 70 else f"Stopped: {e}")
         return 1
     except KeyboardInterrupt:
-        say("\nInterrupted. Nothing is lost: run the script again to go on.")
+        say()
+        note("warn", "Interrupted. Nothing is lost: run it again to go on from here.")
         return 130
     return 0
 
