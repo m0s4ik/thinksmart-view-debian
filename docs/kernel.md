@@ -73,11 +73,11 @@ sudo ./image/fetch-parts-mirror.sh            # -> image/parts/boot.tar, modules
 
 What to keep in mind:
 
-- **The initramfs is untested.** postmarketOS has moved on since our device made its initramfs: 3.12 brings up early
+- **The initramfs is little tested.** postmarketOS has moved on since our device made its initramfs: 3.12 brings up early
   userspace with mdev instead of eudev, parses the kernel command line itself and checks `/usr/lib/os-release` of the
   root. What this image depends on is still there (`pmos_boot_uuid`/`pmos_root_uuid`, the sub-partitions mapped with
-  kpartx, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to systemd), but **no image with it
-  has booted on a device yet**. The old 3.7.2 initramfs is not on any mirror and no published image carries it.
+  kpartx, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to systemd), and one generic image with it
+  has booted on one device (v0.6, 10-11 s). The old 3.7.2 initramfs is not on any mirror and no published image carries it.
   `/etc/thinksmart-version` names the initramfs version of every image.
 - **Only today's packages.** The mirror keeps the current package of each branch only (7.1.3-r0 and -r1 are gone).
   When the kernel package is updated there, the download stops matching the pinned sum and the script stops: the

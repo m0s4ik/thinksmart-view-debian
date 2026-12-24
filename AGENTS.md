@@ -32,8 +32,9 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `docs/boot.md`, `docs/hardware.md`, `docs/known-issues.md` | what is in the system, what works, what does not |
 | `image/build.sh` | builds the image (root); `image/verify.sh` checks it read-only (build.sh runs it) |
 | `image/fetch-parts.sh` | copies kernel parts from a device running postmarketOS 7.1.3 |
-| `image/fetch-parts-mirror.sh` | the same parts without a device, from pinned postmarketOS packages; the initramfs is generated (3.12, untested on a device) |
-| `GENERIC=1` in `config.env` | image with no Wi-Fi profile, keys, password, host keys or machine-id (made at the first boot); `image/rootfs-generic/`; untested on a device |
+| `image/fetch-parts-mirror.sh` | the same parts without a device, from pinned postmarketOS packages; the initramfs is generated (3.12; one generic image booted with it on one device) |
+| `GENERIC=1` in `config.env` | image with no Wi-Fi profile, keys, password, host keys or machine-id (made at the first boot); `image/rootfs-generic/`; booted and set up on one device |
+| `thinksmart-console.service`, `image/rootfs/usr/local/sbin/thinksmart-console` | the screen when no application has it: status (network, address, ssh line) and a keyboard login, in `fbterm` turned as the device stands, in place of `getty@tty1` (`docs/wifi-setup.md`, "When nothing else is on the screen") |
 | `docs/redistribution.md` | licences of what a built image contains (not legal advice); built images are still not to be redistributed |
 | `.github/workflows/image.yml` | by-hand (`workflow_dispatch`) build of a generic image, its checksum and contents list as a 3-day artifact (the image itself is not uploaded); untested |
 | `image/build-mesa.sh` | reduced Mesa (freedreno, Wayland platform, libglvnd vendor) as the package `mesa-freedreno_*_arm64.deb` |
@@ -42,8 +43,8 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `AIRPLAY=1` in `config.env` | optional GStreamer runtime for an AirPlay receiver built on UxPlay (Debian packages only) |
 | `image/config.env.example` | every setting, with comments; copy to `image/config.env` |
 | `image/rootfs/` | files copied into the image |
-| `docs/wifi-setup.md` | Wi-Fi setup, a web page in steps (v0.6; the steps are not tried on a device yet): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; `thinksmart-setup render --state NAME` prints its screens; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
-| `image/rootfs/usr/local/sbin/thinksmart-app-install` | installs the applications ticked in the Wi-Fi setup: latest GitHub release of what `/etc/thinksmart-setup/apps.d/*.json` lists, SHA-256 checked, its installer run as root (`docs/wifi-setup.md`, Applications); untested on a device |
+| `docs/wifi-setup.md` | Wi-Fi setup, a web page in steps (v0.6; done from an iPhone on one device): `thinksmart-setup` (Python, `image/rootfs/usr/local/sbin/`), its page, units and state file; `thinksmart-setup render --state NAME` prints its screens; unit tests in `image/tests/` (`python3 -m unittest discover -s image/tests`) |
+| `image/rootfs/usr/local/sbin/thinksmart-app-install` | installs the applications ticked in the Wi-Fi setup: latest GitHub release of what `/etc/thinksmart-setup/apps.d/*.json` lists, SHA-256 checked, its installer run as root (`docs/wifi-setup.md`, Applications); one application installed with it on one device |
 | `image/tools/install.py` | the install over EDL in one command (backup, lk2nd, partition table, image, boot picture); `--app ID` ticks an application in the setup; tests with a stand-in for `edl` (`image/tests/test_install.py`); **not tried on a device**: every write over EDL still needs the person's yes |
 | `image/tools/setup-device-test.sh` | guarded test of the Wi-Fi setup on a device with a saved network (a watchdog cleans up and brings the network back): only with the person at the device |
 | `driver/tas5782m/` | speaker driver (GPL-2.0-only), its build recipe and `install-module.sh` |
@@ -93,9 +94,9 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   rickx's layout fixes it at 14280671 on every device.
 - `fetch-parts-mirror.sh` pins the kernel package by sha256: the mirror keeps only the current package, so when it
   moves on the script stops (keep its cache). Never swap in another kernel build: our modules need this exact one.
-  Its initramfs (postmarketOS 3.12) has not booted on a device: tell the person, and keep the backup at hand.
+  Its initramfs (postmarketOS 3.12) has booted on one device only: tell the person, and keep the backup at hand.
 - A `GENERIC=1` image has no Wi-Fi profile, no ssh key and a locked root: the only way in is the account (user and
-  password, or SSH keys) made in the Wi-Fi setup (`docs/wifi-setup.md`). It has not been booted on a device: do not flash one as
+  password, or SSH keys) made in the Wi-Fi setup (`docs/wifi-setup.md`). It has been booted and set up on one device only: say so before flashing one as
   someone's only system. `build.sh` refuses it with Wi-Fi, key or password settings filled in.
 - The USB-C port has no CC resistors: if EDL does not see the device, suggest a USB-A to USB-C cable.
 - Mesa lives in `/usr` as the package `mesa-freedreno`, which provides `libgbm1`, `libegl-mesa0` and `libglx-mesa0`:

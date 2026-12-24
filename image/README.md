@@ -68,7 +68,7 @@ when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt
   work without options. Playback is converted to 16 bit (24-bit playback is silent on this card).
 - **Network**: one Wi-Fi profile from `config.env`; firewall open only to `LAN_TCP_PORTS` (default 22) and mDNS from
   your LAN, plus what applications add in `/etc/nftables.d/`; `<hostname>.local` through avahi.
-- **Wi-Fi setup** (v0.6, its steps not tried on a device yet): without a saved Wi-Fi network at boot, or on demand
+- **Wi-Fi setup** (v0.6, done from an iPhone on one device): without a saved Wi-Fi network at boot, or on demand
   (`systemctl start thinksmart-setup`), an open network `thinksmart-setup-xxxxxx` with a page on `http://10.42.0.1/`
   where a phone or a computer enters the code shown on the screen, then sets network, login and applications
   ([docs/wifi-setup.md](../docs/wifi-setup.md)). With a profile from `config.env` it only reads the keyfiles at boot.
@@ -221,7 +221,7 @@ log in.
 access point when NetworkManager has no Wi-Fi profile, so that a phone or a computer can give it the network, a login
 (user name with password or SSH keys) and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
 no `/etc/hostname` unless one was configured. The steps of the setup are covered by unit tests; a generic
-image itself has not been booted on a device.
+image has been booted and set up on one device.
 
 Shared partition UUIDs: every device written with the same generic image has the same `pmOS_boot`/`pmOS_root` UUIDs.
 That is harmless here: each device has one such disk, and the initramfs only looks at the device's own eMMC. Making

@@ -329,8 +329,8 @@ as root on every device that ticks it, an application is accepted only if
 
 The maintainers read the installer before merging and again when it changes much; a card can be removed.
 
-Not tried on a device yet: the download and the checksum were run against the real home-companion release on the
-build machine, the rest with made-up releases in the tests.
+Tried on one device: home-companion 0.5.0 installed from the box in the setup in about two and a half minutes. The
+tests use made-up releases.
 
 ## Firewall
 

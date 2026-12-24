@@ -71,7 +71,7 @@ halt` before unplugging). See [known issues](docs/known-issues.md).
 
 ## Coming in v0.6
 
-On the `v0.6` branch, tested on one device as an upgrade in place (not yet as a written image).
+On the `v0.6` branch, tested on one device: as an upgrade in place, and as a generic image written to it and set up from a phone.
 
 - **Faster boot, 14 s → 11 s**: the firmware loader makes the same links with about 60 processes instead of 500
   (2.4 s → 0.3 s before udev can start), and the audio setup waits for the mixer controls instead of a fixed second.

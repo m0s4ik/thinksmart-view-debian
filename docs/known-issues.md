@@ -165,7 +165,8 @@
 - The sensor's flips change the Bayer order and keep the value the last program set (libcamera sets both): a raw
   capture sets them first ([driver/s5kc505a](../driver/s5kc505a/README.md#capturing-a-raw-frame)). They cannot change
   while streaming. trixie's own libcamera 0.4 does not follow the changing Bayer order (expected to fail at stream
-  start with this driver, from its code, not tried): use 0.7 from trixie-backports, as `CAMERA=1` does.
+  start with this driver, from its code, not tried): use the one from trixie-backports, as `CAMERA=1` does (0.8 since v0.6: frames at 1280x960 on one device, the
+  picture not looked at; 0.7 before).
 - With libcamera 0.7.1, `multifilesink` wrote no file (no error, not investigated); `filesink` works.
 - The lens cover does not cut the sensor's power: software reads the switch before capturing
   ([lens cover](../driver/s5kc505a/README.md#lens-cover)).
