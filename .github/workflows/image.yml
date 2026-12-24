@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 # Builds a GENERIC image (image/README.md, "Generic image") for testing, by hand only: Actions -> Image -> Run workflow.
 # Kernel parts from the postmarketOS package mirror (image/fetch-parts-mirror.sh), our modules and Mesa from the CI jobs
-# of ci.yml. The result is a workflow artifact kept for 3 days, never a release: the policy is still "do not
-# redistribute built images" (docs/redistribution.md lists what a redistributable image would have to leave out).
+# of ci.yml. The result is a workflow artifact kept for 3 days, never a release: the image attached to a
+# release is built and checked by hand (docs/redistribution.md says what has to go with it).
 # UNTESTED: this workflow has not run yet.
 name: Image
 
@@ -58,8 +58,8 @@ jobs:
             ./image/fetch-parts-mirror.sh /tmp/job/parts
             ./image/build.sh /tmp/job/generic.env
           '
-      # The image itself is not uploaded: it holds firmware nobody may redistribute (docs/redistribution.md), and an
-      # artifact of a public repository can be downloaded by anyone. What is kept says that it builds and what it is.
+      # The image itself is not uploaded: the one attached to a release is built and checked by hand, with its sources
+      # (docs/redistribution.md). What is kept says that it builds and what it is.
       - uses: actions/upload-artifact@v7
         with:
           name: thinksmart-debian-generic-checksums

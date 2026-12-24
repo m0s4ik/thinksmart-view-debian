@@ -1,9 +1,15 @@
 # Licences of a built image
 
-What a built image contains besides Debian, under which terms each part could be passed on, and what a
-redistributable variant would have to leave out. The project's policy is unchanged: **do not redistribute built
-images** ([README](../README.md#license)); no image is published. This page is the groundwork for deciding whether a
-[generic image](../image/README.md#generic-image) could ever be published.
+What a built image contains besides Debian, under which terms each part is passed on, and where the source of the
+free parts is.
+
+**Since v0.6 a [generic image](../image/README.md#generic-image) is attached to each release**: it holds no Wi-Fi
+profile, key, password or host key. An image built with someone's `config.env` holds their secrets and is never to be
+passed on. The published image contains, unmodified, a few firmware files of the device that come with **no licence
+statement** (the table below): they are there only so that the hardware they were shipped with keeps working, as in
+postmarketOS's packages for this device, and are removed if whoever holds the rights asks
+([open an issue](https://github.com/m0s4ik/thinksmart-view-debian/issues)). The same text travels inside the image as
+`/usr/share/doc/thinksmart/THIRD-PARTY.md`.
 
 **This is not legal advice.** It is a careful reading of the licence statements that come with each component, done
 on 2026-12-09. Where a component has no licence statement, it says so; the absence of a statement is not a permission.
@@ -62,40 +68,49 @@ the stock zap shader lives) does not survive repartitioning, which is why the za
 - **Our files** (`image/rootfs/`, `rootfs-generic/`, scripts): GPL-3.0-or-later; `msm-firmware-loader.sh` MIT.
   Source: this repository.
 - **`mesa-freedreno`** (our build of Mesa 26.3.3): MIT for the most part (some files under other permissive
-  licences: see Mesa's `docs/license.rst`). OK; ship the copyright file (the package has none yet: a gap to close
-  before any publication) and, for good practice, the Mesa tarball and `image/mesa-patches/`.
+  licences: see Mesa's `docs/license.rst`). The image carries its licence statement as
+  `/usr/share/doc/mesa-freedreno/copyright`; our patches are in `image/mesa-patches/`.
 - **WPE WebKit backport** (`WEB=1` only): LGPL-2.1-or-later and BSD-2-Clause. LGPL needs the source of the shipped
-  binaries: Debian's `wpewebkit` source package (forky) plus `image/build-wpe.sh`. A generic image would leave `WEB=1`
-  off anyway.
+  binaries: Debian's `wpewebkit` source package (forky) plus `image/build-wpe.sh`. The published image has it (below).
 - **Debian packages**: each under its own licence (`/usr/share/doc/*/copyright`); the GPL ones need their source made
   available by whoever distributes the binaries. The usual way for a derived image is to keep the exact source packages
   (`apt-get source` of every installed version, or a `snapshot.debian.org` reference plus a written offer). The
-  AirPlay runtime (`AIRPLAY=1`) adds FFmpeg's codec libraries, with their own patent and licence questions: leave it
-  off in a published image.
+  AirPlay runtime (`AIRPLAY=1`) adds FFmpeg's codec libraries, with their own patent and licence questions (below).
 
 ## Summary
 
 | Status | Component |
 |---|---|
-| OK to redistribute | `regulatory.db` (ISC), UCM profiles (BSD-3-Clause), DTBs (BSD-3-Clause), our own files (GPL-3.0-or-later, MIT), `mesa-freedreno` (MIT; add its copyright file) |
+| OK to redistribute | `regulatory.db` (ISC), UCM profiles (BSD-3-Clause), DTBs (BSD-3-Clause), our own files (GPL-3.0-or-later, MIT), `mesa-freedreno` (MIT, with its copyright file) |
 | OK with conditions | kernel and modules (GPL-2.0: complete source with the image, or a written offer), initramfs (GPL programs: the matching Alpine/postmarketOS source), Adreno a530 microcode (linux-firmware `LICENSE.qcom`: binary, unmodified, with licence and notice), Debian packages (their licences; source for the GPL ones), WPE (LGPL, source) |
-| Not OK / unknown | ThinkSmart Wi-Fi firmware and board file (QCA9379), Bluetooth `nvm`/`rampatch`, the a506 zap shader, the other phones' files: extracted from vendor images, no licence; the TAS5782M DSP file: probably GPL-2.0 via Lenovo's kernel source, not verified |
+| No licence statement (published anyway, see the top of this page) | ThinkSmart Wi-Fi firmware and board file (QCA9379), Bluetooth `nvm`/`rampatch`, the a506 zap shader, the other phones' files: extracted from vendor images, no licence; the TAS5782M DSP file: probably GPL-2.0 via Lenovo's kernel source, not verified |
 
-## A redistributable variant
+## What goes with a published image
 
-What it would need, beyond `GENERIC=1`:
+A release that carries an image also carries, as files of the same release:
+
+- `linux-msm8953-7.1.3-source.tar.gz`: the kernel source at the tag the package was built from, its `.config` and
+  postmarketOS's build recipe (GPL-2.0 section 3(a): the source next to the binary).
+- `packages.txt`: every Debian package in the image with its version (source: `snapshot.debian.org`), and
+  `parts-mirror-packages.txt`: the postmarketOS and Alpine packages the kernel parts and the initramfs came from.
+- the image's SHA-256, and the commit it was built from in `/etc/thinksmart-version`.
+
+Inside the image, `/usr/share/doc/thinksmart/` holds `THIRD-PARTY.md` (this page in short, with an offer of the
+sources on request for three years), `LICENSE.qcom` and `NOTICE.qcom` for the Adreno microcode.
+`image/verify.sh` checks that they are there.
+
+`WEB=1` and `AIRPLAY=1` are on in the published image, because the applications people install on it need them: WPE
+WebKit (LGPL, Debian's source package) and Debian's own GStreamer and FFmpeg packages, unmodified. FFmpeg's codecs
+have patent questions of their own in some countries; they come exactly as Debian distributes them.
+
+## An image without the files that have no licence
+
+Not made, and not planned while nobody objects. It would have to:
 
 1. Leave out of `firmware.tar`: the QCA9379 Wi-Fi firmware and `board-2.bin`, the Bluetooth files, the zap shader, the
    other phones' files, and the TAS5782M DSP file until its provenance is confirmed.
-2. Get them **on the device** instead, from that device's own copy: the Wi-Fi firmware can be rebuilt at the first boot
-   from `otp30.bin` and `qwlan30.bin` on the `modem` partition (`ath10k-fwencoder` of qca-swiss-army-knife, ISC), and
-   `board-2.bin` from `bdwlan30.bin`; the Bluetooth files are on `modem` too. The zap shader and the DSP file are not
-   on any partition that survives repartitioning: they would have to come from the person's own EDL backup
-   (`stock-full-emmc.bin`, the stock `vendor` partition and kernel) before flashing. **None of this exists yet**, and
-   without the Wi-Fi firmware a generic image cannot even reach the network for its setup.
-3. Ship the source of everything under GPL/LGPL in the same place, as above.
-4. Keep `WEB=0` and `AIRPLAY=0`.
-
-The [image workflow](../.github/workflows/image.yml) builds a generic image with all of `firmware.tar` as it is today,
-as a test that it builds: the image is not such a variant, so the workflow keeps only its checksum and the list of
-what went in, and uploads no image.
+2. Get them on the person's computer or device instead: from postmarketOS's package at install time (as
+   `image/fetch-parts-mirror.sh` does for a build), or from that device's own copy (the Wi-Fi firmware can be rebuilt
+   from `otp30.bin` and `qwlan30.bin` on the `modem` partition with `ath10k-fwencoder`; the zap shader and the DSP
+   file only from the person's own EDL backup). Without the Wi-Fi firmware a generic image cannot reach the network
+   for its setup.

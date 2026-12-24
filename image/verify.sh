@@ -456,6 +456,10 @@ for f in /usr/local/sbin/thinksmart-setup /usr/local/sbin/thinksmart-setup-neede
 check "/usr/local/sbin/thinksmart-splash" test -x "$V/usr/local/sbin/thinksmart-splash"
 check "thinksmart-splash (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-splash"
 check "neutral boot picture" test -s "$V/usr/local/share/thinksmart-splash/debian.splash"
+# What a published image must carry with it (docs/redistribution.md).
+for f in thinksmart/THIRD-PARTY.md thinksmart/LICENSE.qcom thinksmart/NOTICE.qcom mesa-freedreno/copyright; do
+    check "licence notice: /usr/share/doc/$f" test -s "$V/usr/share/doc/$f"
+done
 check "/usr/local/sbin/thinksmart-app-install" test -x "$V/usr/local/sbin/thinksmart-app-install"
 check "/etc/systemd/system/thinksmart-app-install.service" test -s "$V/etc/systemd/system/thinksmart-app-install.service"
 [ "$(enabled thinksmart-app-install)" != enabled ] && ok "thinksmart-app-install.service: only started by the setup" \

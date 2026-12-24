@@ -86,14 +86,14 @@ On the `v0.6` branch, tested on one device: as an upgrade in place, and as a gen
 - The front camera's device tree patch states its licence (BSD-3-Clause).
 - **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
   from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
-  initramfs, which is a newer postmarketOS version (3.12): **not booted on a device yet**
+  initramfs, which is a newer postmarketOS version (3.12): booted on one device
   ([docs/kernel.md](docs/kernel.md#without-a-device)).
 - **Generic image** (`GENERIC=1`): no Wi-Fi profile, user, ssh key, password, host keys or machine-id inside; host keys,
-  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup (below). **Not tested on a device**
-  ([image/README.md](image/README.md#generic-image)); a by-hand CI workflow builds one as a test and keeps only its
-  checksum.
-- [Licences of a built image](docs/redistribution.md): what each component allows, and what an image that could be
-  redistributed would have to leave out. Built images are still not to be redistributed.
+  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup (below). Booted and set up on one device
+  ([image/README.md](image/README.md#generic-image)). **A built generic image is attached to the release**, so
+  nobody has to build one to try the system.
+- [Licences of a built image](docs/redistribution.md): what each component allows, where the source of the free
+  parts is, and which firmware files come with no licence statement.
 - **Wi-Fi setup, step by step**: a device without a saved Wi-Fi network opens its own network
   `thinksmart-setup-xxxxxx`; a phone or a computer joins it (QR code on the screen) and enters the code shown on the
   screen at `http://10.42.0.1/`. Then one step at a time, each checked before the next: the real network, tried at once
@@ -185,7 +185,7 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 | [Installation guide](docs/install.md) | from a sealed device to Debian over ssh, step by step |
 | [Flashing over EDL](docs/flashing.md) | backup, lk2nd, repartitioning, writing the image, going back |
 | [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
-| [Licences of a built image](docs/redistribution.md) | each component's licence, and what a redistributable image would leave out (not legal advice) |
+| [Licences of a built image](docs/redistribution.md) | each component's licence, where its source is, and the firmware without a licence statement (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |
 | [Boot picture](docs/splash.md) | replacing the logo the bootloader shows, with your own or a neutral one |
 | [Hardware](docs/hardware.md) | panel, audio, Wi-Fi, sensors, keys, camera |
@@ -258,8 +258,9 @@ Copyright (C) 2026 Andrea Mattera.
 - `image/splash/debian.png` and the `debian.splash` made from it show the Debian Open Use Logo, Copyright 1999
   Software in the Public Interest, Inc.: LGPL-3.0-or-later or CC BY-SA 3.0, at your option.
 - **Built images** also contain third-party components under their own licenses: Debian packages, Mesa (MIT and
-  others), the postmarketOS kernel, initramfs, firmware and UCM profiles. The firmware is proprietary and the image
-  holds your secrets (Wi-Fi password, ssh host keys): **do not redistribute built images**. What each component
-  allows is in [docs/redistribution.md](docs/redistribution.md).
+  others), the postmarketOS kernel, initramfs, firmware and UCM profiles. An image **you** build with your settings
+  holds your secrets (Wi-Fi password, ssh host keys): never pass it on. The generic image attached to a release holds
+  none; some of its firmware files belong to Qualcomm and Lenovo and carry no licence statement. What each component
+  allows, and where the source of the free parts is: [docs/redistribution.md](docs/redistribution.md).
 
 This project is not affiliated with or endorsed by Lenovo. Lenovo and ThinkSmart are trademarks of their owner.

@@ -35,8 +35,8 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `image/fetch-parts-mirror.sh` | the same parts without a device, from pinned postmarketOS packages; the initramfs is generated (3.12; one generic image booted with it on one device) |
 | `GENERIC=1` in `config.env` | image with no Wi-Fi profile, keys, password, host keys or machine-id (made at the first boot); `image/rootfs-generic/`; booted and set up on one device |
 | `thinksmart-console.service`, `image/rootfs/usr/local/sbin/thinksmart-console` | the screen when no application has it: status (network, address, ssh line) and a keyboard login, in `fbterm` turned as the device stands, in place of `getty@tty1` (`docs/wifi-setup.md`, "When nothing else is on the screen") |
-| `docs/redistribution.md` | licences of what a built image contains (not legal advice); built images are still not to be redistributed |
-| `.github/workflows/image.yml` | by-hand (`workflow_dispatch`) build of a generic image, its checksum and contents list as a 3-day artifact (the image itself is not uploaded); untested |
+| `docs/redistribution.md` | licences of what a built image contains and where its source is (not legal advice); a generic image is published with each release, an image built with someone's settings never is |
+| `.github/workflows/image.yml` | by-hand (`workflow_dispatch`) build of a generic image, its checksum and contents list as a 3-day artifact (the image itself is not uploaded: release images are built and checked by hand); untested |
 | `image/build-mesa.sh` | reduced Mesa (freedreno, Wayland platform, libglvnd vendor) as the package `mesa-freedreno_*_arm64.deb` |
 | `image/build-lk2nd.sh` | lk2nd 23.1 for msm8953, AVB1-signed (`lk2nd-23.1-quiet-cd-18781y.img`; `LK2ND_QUIET=0`: `lk2nd-23.1-cd-18781y.img`); booted on one device, upgrade and way back in `docs/flashing.md` |
 | `image/build-wpe.sh` | WPE WebKit 2.54 backport for the optional web layer (`WEB=1`; Docker on a fast arm64 machine) |
