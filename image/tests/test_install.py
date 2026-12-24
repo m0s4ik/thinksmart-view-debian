@@ -224,6 +224,10 @@ class Guided(unittest.TestCase):
                                            ask=lambda q: "yes"), 0)
                 self.assertEqual(os.listdir(d), [])
                 self.assertEqual(inst.main(["--demo"], ask=lambda q: "no"), 1)
+                asked = []
+                self.assertEqual(inst.main(["--demo"], ask=lambda q: asked.append(q) or "q"), 1)
+                self.assertEqual(len(asked), 1)                  # q at the first pause: stopped, nothing more asked
+                self.assertIn("Enter", asked[0])
             finally:
                 inst.time.sleep, inst.time.monotonic = old, real
                 os.chdir(cwd)

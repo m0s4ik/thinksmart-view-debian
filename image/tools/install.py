@@ -257,6 +257,18 @@ def step(n, title):
     say(f"{paint(chr(0x25a0) if UTF else '#', ACCENT)} {paint(f'Step {n} of {STEPS}', DIM)}  {paint(title, BOLD)}")
 
 
+def pause(args, ask, what="go on"):
+    """A wizard's stop between steps: the person reads what comes next and says when. Not with --yes, and not when
+    nobody is at a keyboard."""
+    if getattr(args, "guided", False):
+        if ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Press {paint('Enter', BOLD)} to {what} (q stops): ").strip().lower() == "q":
+            raise Stop("nothing was written")
+
+
+def explain(text):
+    say(paint("  " + text, DIM))
+
+
 def enter_edl():
     """The three things to do at the device, as a list one cannot misread."""
     b = paint
@@ -700,6 +712,9 @@ def check_files(image, lk2nd, splash, boot_sectors, splash_sectors):
 
 def install(args, edl, ask=input):
     step(3, "Connect the device")
+    explain("The device has to be started in a service mode (EDL) so that this computer can read and write it.")
+    explain("Have the USB cable and the device's power supply at hand.")
+    pause(args, ask, "see how")
     gpt_path = os.path.join(args.backup_dir, "gpt-before.bin")
     edl.find_device(gpt_path)
     with open(gpt_path, "rb") as f:
@@ -736,6 +751,7 @@ def install(args, edl, ask=input):
             raise Stop("nothing written")
 
     step(4, "Backup")
+    explain("Everything on the device is copied to this computer first: the only way back to what it has now.")
     full = None
     if args.dry_run:
         say(paint("  skipped in a dry run", DIM))
@@ -745,6 +761,7 @@ def install(args, edl, ask=input):
         full = backup(edl, args.backup_dir, *((15 * 8, 8) if args.demo else ()))
 
     step(5, "Install")
+    explain("The device is written now: the bootloader, the partition table, the system, the boot picture.")
     edl.write(boot[1], args.lk2nd, "lk2nd")
     if state != "installed":
         main, tail = blob(GPT_MAIN, GPT_MAIN_SHA), blob(GPT_BACKUP, GPT_BACKUP_SHA)
@@ -832,6 +849,7 @@ def main(argv=None, ask=input):
     for f in (args.image, args.lk2nd, args.splash):
         if f and not os.path.isfile(f):
             ap.error(f"{f}: no such file")
+    args.guided = sys.stdin.isatty() and not args.yes
     try:
         if args.demo:
             return demo(args, ask)
@@ -845,7 +863,10 @@ def main(argv=None, ask=input):
         say("  Five steps, about 30 minutes, most of it waiting." + paint("  Ctrl-C stops at any time; nothing is lost.", DIM))
         if args.dry_run:
             note("ok", "--dry-run: everything is checked and read, nothing is written")
+        explain("Nothing is written to the device before you type yes, at the end of step 3.")
+        pause(args, ask, "start")
         step(1, "What is needed")
+        explain("A look at this computer: the disk space, and the program that talks to the device.")
         note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
         os.makedirs(args.backup_dir, exist_ok=True)
         have = os.path.exists(os.path.join(args.backup_dir, "emmc.bin.sha256"))
@@ -859,6 +880,9 @@ def main(argv=None, ask=input):
         note("ok", "edl" + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
 
         step(2, "Download")
+        explain("The system image, the bootloader and the boot picture come from the release on GitHub (about 390 MB),")
+        explain(f"into {os.path.abspath(args.backup_dir)}. Each is checked against the release's checksums.")
+        pause(args, ask, "download")
         want = [w for w in ("image", "lk2nd") if not getattr(args, w)]
         if not (args.splash or args.no_splash) and (want or args.release):
             want.append("splash")
@@ -888,6 +912,9 @@ def demo(args, ask=input):
     banner("Debian  \u00b7  demo" if UTF else "Debian - demo")
     note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")
     say("  Five steps, about 30 minutes, most of it waiting." + paint("  (Here: a minute.)", DIM))
+    explain("Nothing is written to the device before you type yes, at the end of step 3.")
+    args.guided = not args.yes
+    pause(args, ask, "start")
     real, t0 = usb_seen, [None]
 
     def seen():                                       # the device "appears" 8 seconds after the wait begins
@@ -902,11 +929,15 @@ def demo(args, ask=input):
             args.backup_dir, args.dry_run, args.skip_backup = "thinksmart-backup", False, False
             os.makedirs(args.backup_dir)
             step(1, "What is needed")
+            explain("A look at this computer: the disk space, and the program that talks to the device.")
             note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
             note("ok", f"12 GB of disk in {shown} "
                        f"{paint(f'({shutil.disk_usage(folder).free >> 30} GB free)', DIM)}")
             note("ok", "edl")
             step(2, "Download")
+            explain("The system image, the bootloader and the boot picture come from the release on GitHub (about 390 MB),")
+            explain(f"into {shown}. Each is checked against the release's checksums.")
+            pause(args, ask, "download")
             for what, path in demo_files(args.backup_dir).items():
                 setattr(args, what, path)
             install(args, DemoEdl(ask), ask)
