@@ -55,10 +55,11 @@ the file is on the `v0.6` branch: `v0.6` in place of `main`, with `--release v0.
 From a clone of the repository it is `python3 image/tools/install.py` with the same arguments, and
 `--image IMAGE.img.gz --lk2nd lk2nd.img` uses your own files, with nothing downloaded.
 
-It leads through five steps and says at each one what to do: what is needed (Python 3.9+, about 12 GB free, `edl`:
-when `edl` is missing it offers to install it into `./edl-venv`), the download, connecting the device (it shows the
-buttons to press and waits until the device is on USB, with what usually is wrong when it does not appear), the
-backup and the install, each with its progress. A dropped connection is said, with what to do, and the script goes
+It opens with what is needed (the device, its power supply, a USB-A to USB-C cable; it checks the disk space,
+about 12 GB, and `edl`, which it offers to install into `./edl-venv` when missing) and then leads through four
+steps, saying at each one what comes next: the download, connecting the device (it shows the buttons to press and
+waits until the device is on USB, with what usually is wrong when it does not appear), the backup and the install,
+each with its progress. A dropped connection is said, with what to do, and the script goes
 on from where it was.
 Without `--image` it downloads the image, lk2nd and the neutral boot picture of the release into the backup folder and
 checks each against the release's `SHA256SUMS` before anything is written; a second run does not download them

@@ -12,10 +12,11 @@ with a USB-A to USB-C cable. What is on it does not matter: Lenovo's Android, or
     install.py --dry-run ...        reads the partition table and prints every step, writes nothing
     install.py --restore DIR        writes a backup made by this script back (the whole eMMC)
 
-The script leads through five steps and says at each one what to do and what it is waiting for: what is needed
-(it can install `edl` itself), the download, connecting the device (it waits until the device shows up, with the
-buttons to press on the screen), the backup of the whole eMMC (8 GB, resumable, the only way back to Lenovo's
-firmware) and the install (lk2nd, the partition table, the image, the boot picture). Anything that is not this
+The script says first what is needed (the device, its power supply, a USB-A to USB-C cable; it checks the disk
+space and `edl`, which it can install itself) and waits for Enter. Then four steps, each saying what comes next:
+the download, connecting the device (the buttons to press, then it waits until the device shows up), the backup
+of the whole eMMC (8 GB, resumable, the only way back to Lenovo's firmware) and the install (lk2nd, the partition
+table, the image, the boot picture). Anything that is not this
 device is refused. The device then opens its setup: join "thinksmart-setup-..." with a phone or a computer and
 give it the network and a login (docs/wifi-setup.md).
 
@@ -178,7 +179,7 @@ def sha256(path):
 TTY = sys.stdout.isatty()
 COLOR = TTY and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
 UTF = "utf" in (getattr(sys.stdout, "encoding", "") or "").lower()
-STEPS = 5
+STEPS = 4
 EDL_VENV = "edl-venv"
 EDL_SOURCE = "git+https://github.com/bkerler/edl"
 _live = False
@@ -275,6 +276,22 @@ def confirm(ask, question):
         if answer in ("no", "n", "q", "quit"):
             raise Stop("nothing written")
         say(paint("    Neither yes nor no: nothing has been done yet.", AMBER))
+
+
+def intro(disk, need, free, dry=False):
+    """The first screen: what this is, what the person needs, what this computer has."""
+    say(f"  This puts Debian on a Lenovo ThinkSmart View, in {STEPS} steps: download, connect the device, backup, install.")
+    say("  About 30 minutes, most of it waiting." + paint("  Ctrl-C stops at any time; nothing is lost.", DIM))
+    if dry:
+        note("ok", "--dry-run: everything is checked and read, nothing is written")
+    say()
+    say(paint("  You need", BOLD))
+    note("do", "the ThinkSmart View and its power supply, within reach of this computer")
+    note("do", f"a USB-A to USB-C cable {paint('(C-to-C often is not seen)', DIM)}")
+    if need and free < need:
+        note("stop", f"{disk} {paint(f'(only {free} GB free)', DIM)}")
+    else:
+        note("ok", disk + (" " + paint(f"({free} GB free)", DIM) if need else ""))
 
 
 def explain(text):
@@ -723,7 +740,7 @@ def check_files(image, lk2nd, splash, boot_sectors, splash_sectors):
 
 
 def install(args, edl, ask=input):
-    step(3, "Connect the device")
+    step(2, "Connect the device")
     explain("The device has to be started in a service mode (EDL) so that this computer can read and write it.")
     explain("Have the USB cable and the device's power supply at hand.")
     pause(args, ask, "see how")
@@ -760,7 +777,7 @@ def install(args, edl, ask=input):
         say()
         confirm(ask, "Everything on the device is replaced.")
 
-    step(4, "Backup")
+    step(3, "Backup")
     explain("Everything on the device is copied to this computer first: the only way back to what it has now.")
     full = None
     if args.dry_run:
@@ -770,7 +787,7 @@ def install(args, edl, ask=input):
     else:
         full = backup(edl, args.backup_dir, *((15 * 8, 8) if args.demo else ()))
 
-    step(5, "Install")
+    step(4, "Install")
     explain("The device is written now: the bootloader, the partition table, the system, the boot picture.")
     edl.write(boot[1], args.lk2nd, "lk2nd")
     if state != "installed":
@@ -870,29 +887,24 @@ def main(argv=None, ask=input):
             restore(args, edl, ask)
             return 0
         banner("Debian  ·  install" if UTF else "Debian - install")
-        say("  Five steps, about 30 minutes, most of it waiting." + paint("  Ctrl-C stops at any time; nothing is lost.", DIM))
-        if args.dry_run:
-            note("ok", "--dry-run: everything is checked and read, nothing is written")
-        explain("Nothing is written to the device before you type yes, at the end of step 3.")
-        pause(args, ask, "start")
-        step(1, "What is needed")
-        explain("A look at this computer: the disk space, and the program that talks to the device.")
-        note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
         os.makedirs(args.backup_dir, exist_ok=True)
         have = os.path.exists(os.path.join(args.backup_dir, "emmc.bin.sha256"))
         need = 3 + (0 if args.skip_backup or args.dry_run or have else 9)
         free = shutil.disk_usage(args.backup_dir).free >> 30
+        intro(f"{need} GB of disk in {os.path.abspath(args.backup_dir)}", need, free, dry=args.dry_run)
         if free < need:
             raise Stop(f"{need} GB are needed in {os.path.abspath(args.backup_dir)}, {free} GB are free: "
                        "make room, or give another folder with --backup-dir")
-        note("ok", f"{need} GB of disk in {os.path.abspath(args.backup_dir)} {paint(f'({free} GB free)', DIM)}")
         edl = Edl(get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
-        note("ok", "edl" + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
+        note("ok", "edl, the program that talks to the device"
+             + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
+        say()
+        explain("Nothing is written to the device before you type yes.")
+        pause(args, ask, "start")
 
-        step(2, "Download")
+        step(1, "Download")
         explain("The system image, the bootloader and the boot picture come from the release on GitHub (about 390 MB),")
         explain(f"into {os.path.abspath(args.backup_dir)}. Each is checked against the release's checksums.")
-        pause(args, ask, "download")
         want = [w for w in ("image", "lk2nd") if not getattr(args, w)]
         if not (args.splash or args.no_splash) and (want or args.release):
             want.append("splash")
@@ -921,8 +933,11 @@ def demo(args, ask=input):
     global usb_seen
     banner("Debian  \u00b7  demo" if UTF else "Debian - demo")
     note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")
-    say("  Five steps, about 30 minutes, most of it waiting." + paint("  (Here: a minute.)", DIM))
-    explain("Nothing is written to the device before you type yes, at the end of step 3.")
+    shown = os.path.abspath("thinksmart-backup")
+    intro(f"12 GB of disk in {shown}", 0, 0)
+    note("ok", "edl, the program that talks to the device")
+    say()
+    explain("Nothing is written to the device before you type yes.")
     args.guided = not args.yes
     pause(args, ask, "start")
     real, t0 = usb_seen, [None]
@@ -931,23 +946,16 @@ def demo(args, ask=input):
         t0[0] = t0[0] or time.monotonic()
         return time.monotonic() - t0[0] > 8
 
-    shown, cwd = os.path.abspath("thinksmart-backup"), os.getcwd()
+    cwd = os.getcwd()
     with tempfile.TemporaryDirectory() as folder:
         try:
             usb_seen = seen
             os.chdir(folder)                          # the made-up files live here; the names shown are the real ones
             args.backup_dir, args.dry_run, args.skip_backup = "thinksmart-backup", False, False
             os.makedirs(args.backup_dir)
-            step(1, "What is needed")
-            explain("A look at this computer: the disk space, and the program that talks to the device.")
-            note("do", f"a USB-A to USB-C cable between the device and this computer {paint('(yours to have)', DIM)}")
-            note("ok", f"12 GB of disk in {shown} "
-                       f"{paint(f'({shutil.disk_usage(folder).free >> 30} GB free)', DIM)}")
-            note("ok", "edl")
-            step(2, "Download")
+            step(1, "Download")
             explain("The system image, the bootloader and the boot picture come from the release on GitHub (about 390 MB),")
             explain(f"into {shown}. Each is checked against the release's checksums.")
-            pause(args, ask, "download")
             for what, path in demo_files(args.backup_dir).items():
                 setattr(args, what, path)
             install(args, DemoEdl(ask), ask)
