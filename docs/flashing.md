@@ -37,13 +37,22 @@ Run the commands one after the other, and if `05c6:9008` is gone, enter EDL agai
 or over an earlier install; it is tested against a file that stands for the eMMC, with a stand-in for `edl`.
 
 ```bash
-python3 image/tools/install.py --dry-run               # downloads, reads the device, says what it would do
-python3 image/tools/install.py                         # the latest release
-python3 image/tools/install.py --app home-companion    # the same, with that application ticked in the setup
-python3 image/tools/install.py --release v0.6-rc1      # a release by name (candidates are never "the latest")
-python3 image/tools/install.py --image IMAGE.img.gz --lk2nd lk2nd.img     # your own files, nothing downloaded
-python3 image/tools/install.py --restore thinksmart-backup                # back to what was there
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh
 ```
+
+That is the whole install, on Linux or macOS: the line fetches the installer and starts it (until v0.6 is released
+the file is on the `v0.6` branch: `v0.6` in place of `main`, with `--release v0.6-rc1`). What it takes goes after
+`sh -s --`:
+
+```bash
+... | sh -s -- --dry-run                 # everything is checked and read, nothing is written
+... | sh -s -- --app home-companion      # with that application ticked in the device's setup
+... | sh -s -- --release v0.6-rc1        # a release by name (candidates are never "the latest")
+... | sh -s -- --restore thinksmart-backup     # back to what was on the device
+```
+
+From a clone of the repository it is `python3 image/tools/install.py` with the same arguments, and
+`--image IMAGE.img.gz --lk2nd lk2nd.img` uses your own files, with nothing downloaded.
 
 It leads through five steps and says at each one what to do: what is needed (Python 3.9+, about 12 GB free, `edl`:
 when `edl` is missing it offers to install it into `./edl-venv`), the download, connecting the device (it shows the

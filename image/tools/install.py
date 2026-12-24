@@ -677,7 +677,7 @@ def restore(args, edl, ask=input):
 
 
 def main(argv=None, ask=input):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="install", description=__doc__.split("\n")[0])
     ap.add_argument("--image", help="the system image (.img or .img.gz); without it: downloaded from the release")
     ap.add_argument("--lk2nd", help="lk2nd for this device; without it: downloaded from the release")
     ap.add_argument("--splash", help="boot picture to put in place of the Lenovo logo; without it: the release's")
