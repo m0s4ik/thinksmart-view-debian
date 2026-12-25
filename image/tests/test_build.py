@@ -275,5 +275,26 @@ class Firewall(unittest.TestCase):
                     self.assertEqual("        /etc/nftables.d/app.nft:1:" in out, not good, out)      # where it is
 
 
+class Workflows(unittest.TestCase):
+    """bash -e goes on after a command with ! in front, whatever it finds: such a check never fails."""
+
+    def test_no_check_that_cannot_fail(self):
+        for name in ("ci.yml", "image.yml"):
+            self.assertNotRegex(read("../.github/workflows/" + name), r"(?m)^\s*(?:run: *)?!\s", name)
+
+    def test_llvm_in_the_mesa_package(self):
+        checks = "\n".join(re.findall(r"^\s*if .*llvm.*$", read("../.github/workflows/ci.yml"), re.M))
+        code = f'dpkg-deb() {{ echo "$DEPENDS"; }}\ndeb=x.deb\n{checks}\necho after'
+        for files, depends, good in (("./usr/lib/libgallium.so", "libc6, libdrm2", True),
+                                     ("./usr/lib/libLLVM.so.19.1", "libc6, libdrm2", False),
+                                     ("./usr/lib/libgallium.so", "libc6, libllvm19", False)):
+            with self.subTest(files=files, depends=depends), tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "files.txt"), "w", encoding="utf-8") as f:
+                    f.write(files + "\n")
+                r = subprocess.run(["bash", "-eo", "pipefail", "-c", code], cwd=d, text=True, capture_output=True,
+                                   env=dict(os.environ, DEPENDS=depends))
+                self.assertEqual((r.returncode, "after" in r.stdout), (0, True) if good else (1, False))
+
+
 if __name__ == "__main__":
     unittest.main()

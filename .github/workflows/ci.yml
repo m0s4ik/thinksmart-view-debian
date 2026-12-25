@@ -206,8 +206,9 @@ jobs:
           grep -q 'usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0' files.txt
           grep -q 'usr/share/glvnd/egl_vendor.d/50_mesa.json' files.txt
           dpkg-deb -f "$deb" Provides | grep -q 'libgbm1 (='
-          ! grep -qi llvm files.txt
-          ! dpkg-deb -f "$deb" Depends | grep -qi llvm
+          # not "! grep": a command with ! in front never stops the step
+          if grep -i llvm files.txt; then echo "LLVM is in the package" >&2; exit 1; fi
+          if dpkg-deb -f "$deb" Depends | grep -i llvm; then echo "the package depends on LLVM" >&2; exit 1; fi
       - uses: actions/upload-artifact@v7
         with:
           name: mesa-freedreno-aarch64
