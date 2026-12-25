@@ -272,7 +272,11 @@ async function drawApps(first){
  if(!$("tz").value)$("tz").value=S.timezone;
  if(!$("zones").children.length){const zs=await call("/api/timezones")||[];for(const z of zs){const o=document.createElement("option");o.value=z;$("zones").append(o)}
   let mine="";try{mine=Intl.DateTimeFormat().resolvedOptions().timeZone}catch(e){}
-  if(!tzTyped&&zs.includes(mine))$("tz").value=mine}}
+  if(tzTyped||!zs.length)return;
+  if(zs.includes(mine)){$("tz").value=mine;return}
+  // some browsers use names that the device may not have, as Asia/Calcutta for Asia/Kolkata
+  say("apps-e","check the time zone below: the device does not know this browser's"+(mine?", "+mine:""));
+  $("det").open=true}}
 $("tz").oninput=()=>{tzTyped=true};
 function appsLabel(){const any=[...document.querySelectorAll("#apps input")].some(c=>c.checked);
  if(!$("apps-go").classList.contains("busy"))$("apps-go").textContent=any?"install and finish":S.apps.length?"finish, only the system":"finish"}

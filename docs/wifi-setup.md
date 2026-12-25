@@ -30,7 +30,7 @@ Firefox kiosk; the code here is our own.
    device looks the name up while it is typed: "2 keys found", "there is no GitHub user ...") or a pasted SSH key.
    Mandatory on a device that nobody can log in to (a generic image), otherwise it can be left as it is.
 3. **Applications.** A card for each application the image knows, with a tick box; under "details" the host name and
-   the time zone (the browser's, if the device knows it).
+   the time zone (the browser's; if the device does not know it, the page says so and opens the box).
 4. **Finish.** Now the login, the name, the time zone and the applications are done in this order, with the same lines
    on the page and on the screen. If one fails, the reason is shown, with "retry", "change it" and, except for a login
    the device needs, "finish without it"; what is already done stays done. At the end: the `ssh` line and the address.

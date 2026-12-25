@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -1537,6 +1538,43 @@ class Web(unittest.TestCase):
 
 def has_qr_tools():
     return shutil.which("qrencode") and shutil.which("zbarimg")
+
+
+@unittest.skipUnless(shutil.which("node"), "no node")
+class TimeZoneOfTheBrowser(unittest.TestCase):
+    """The page's own function that fills in the fields of the last step, run by node; the page around it is made up."""
+
+    PAGE_AROUND = """
+const [src, browser, tzTyped, zones] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const S = {checklist: [], apps: [{id: "app", installed: false}], hostname: "thinksmart", timezone: "Etc/UTC"};
+const parts = {}, part = () => ({value: "", textContent: "", open: false, children: [], append() {}});
+const $ = id => parts[id] ??= part(), document = {createElement: part, querySelector: part};
+const call = async () => zones, say = (id, text) => {$(id).textContent = text}, meta = () => "", appsLabel = () => {};
+const Intl = {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: browser})})};
+let appsKey = "appfalse";                  // its card is there already
+if (tzTyped) $("tz").value = "Asia/Tokyo";
+eval("(" + src + ")")(true).then(() =>
+    console.log(JSON.stringify([$("tz").value, $("apps-e").textContent, $("det").open])));
+"""
+
+    def fields(self, browser, typed=False, zones=("Asia/Kolkata", "Asia/Tokyo", "Etc/UTC", "Europe/Rome")):
+        with open(PAGE, encoding="utf-8") as f:
+            src = re.search(r"^async function drawApps\(first\)\{.*?\n(?=\$\(\"tz\"\))", f.read(), re.S | re.M).group()
+        out = subprocess.run(["node", "-e", self.PAGE_AROUND], input=json.dumps([src, browser, typed, zones]),
+                             capture_output=True, text=True, check=True, timeout=30).stdout
+        return json.loads(out)
+
+    def test_a_zone_the_device_knows(self):
+        self.assertEqual(self.fields("Europe/Rome"), ["Europe/Rome", "", False])
+
+    def test_a_zone_it_does_not_know_is_said(self):
+        """Chrome says Asia/Calcutta: the clock stayed on UTC, and the field was in a closed box."""
+        zone, said, details_open = self.fields("Asia/Calcutta")
+        self.assertEqual((zone, details_open), ("Etc/UTC", True))
+        self.assertIn("Asia/Calcutta", said)
+
+    def test_what_the_person_typed_stays(self):
+        self.assertEqual(self.fields("Asia/Calcutta", typed=True), ["Asia/Tokyo", "", False])
 
 
 class SharedScreen(unittest.TestCase):
