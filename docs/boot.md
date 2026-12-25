@@ -126,9 +126,11 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
   `NetworkManager-wait-online` is disabled. Without a saved Wi-Fi network, the Wi-Fi setup starts
   ([wifi-setup.md](wifi-setup.md), since v0.6).
 - **Firewall**: inbound only loopback, replies, ICMP, DHCPv6, port 22 (plus `LAN_TCP_PORTS` of `config.env`) and mDNS
-  (UDP 5353) from `LAN_V4`/`LAN_V6`. Applications add their own rules as `/etc/nftables.d/*.nft` (rule lines of the
-  input chain, with `$LAN_V4`/`$LAN_V6`; see the README in that directory), so they bring their ports with them
-  instead of the image's configuration.
+  (UDP 5353) from `LAN_V4`/`LAN_V6`. From elsewhere those TCP ports are refused at once, not left without an answer:
+  a computer on the LAN may try the device's public IPv6 address first, and goes on to the next one only then.
+  Applications add their own rules as `/etc/nftables.d/*.nft` (rule lines of the input chain, with
+  `$LAN_V4`/`$LAN_V6`; see the README in that directory), so they bring their ports with them instead of the image's
+  configuration.
 - **mDNS**: `avahi-daemon` answers for `<hostname>.local` and lets applications announce services (AirPlay, …).
 - **Firmware**: `msm-firmware-loader` (based on postmarketOS 1.5.0's, MIT; since v0.6 rewritten to start far fewer
   processes) runs before udev, mounts `modem` and

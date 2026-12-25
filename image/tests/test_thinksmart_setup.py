@@ -1250,6 +1250,20 @@ class Firewall(unittest.TestCase):
         self.assertIn('oifname "ap0" drop', forward)
         self.assertNotRegex(forward, r'"ap0"[^\n]* accept')
 
+    def test_the_images_rules(self):
+        """The order in the input chain of nftables.conf, where the first rule that matches decides."""
+        with open(os.path.join(ROOT, "image/rootfs/etc/nftables.conf.in")) as f:
+            text = f.read()
+        lines = text[text.index("chain input {"):text.index("chain forward {")].splitlines()
+        rules = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+        ports = "tcp dport @LAN_TCP_PORTS@"
+        setup = next(n for n, ln in enumerate(rules) if ln.startswith("jump setup"))
+        self.assertRegex(rules[setup + 1], '^iifname "ap0" drop')     # nothing below is for the setup network
+        self.assertGreater(min(n for n, ln in enumerate(rules) if ports in ln), setup)
+        self.assertEqual(rules[-3], 'include "/etc/nftables.d/*.nft"')
+        self.assertTrue(rules[-2].startswith(ports + " reject with tcp reset"), rules[-2])      # an ssh goes on at once
+        self.assertEqual(rules[-1], "}")
+
     def test_nft_takes_them_twice(self):
         out = nft(self.BASE + ts.firewall_rules() + ts.firewall_rules())
         if out is None:
