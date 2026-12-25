@@ -169,7 +169,7 @@ You need a ThinkSmart View CD-18781Y with its power supply, a **USB-A to USB-C c
 macOS, Python 3.10 or later and about 11 GB free. One line does the rest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/image/tools/install.sh | sh -s -- --release v0.6-rc1
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/image/tools/install.sh | sh -s -- --release v0.6-rc2
 ```
 
 1. **Download**: a ready-made image with nobody's data inside, checked against the release's checksums.

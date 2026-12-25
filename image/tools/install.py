@@ -7,7 +7,7 @@ The device is in EDL mode (unplug the power, hold Vol+ and Vol-, plug it in, rel
 with a USB-A to USB-C cable. What is on it does not matter: Lenovo's Android, or an earlier install.
 
     install.py [--app ID ...]       downloads the image, lk2nd and the boot picture of the latest release
-    install.py --release v0.6-rc1   the same from that release (a candidate, for instance)
+    install.py --release v0.6-rc2   the same from that release (a candidate, for instance)
     install.py --image IMAGE.img.gz --lk2nd lk2nd.img [--splash PICTURE.splash]     your own files, no download
     install.py --dry-run ...        reads the partition table and prints every step, writes nothing
     install.py --restore DIR        writes a backup made by this script back (the whole eMMC)
@@ -1151,7 +1151,7 @@ def main(argv=None, ask=input):
     ap.add_argument("--splash", help="boot picture to put in place of the Lenovo logo; without it: the release's")
     ap.add_argument("--no-splash", action="store_true", help="leave the boot picture on the device as it is")
     ap.add_argument("--release", metavar="TAG", help="the release to download from (default: the latest; "
-                    "a candidate must be named, e.g. v0.6-rc1)")
+                    "a candidate must be named, e.g. v0.6-rc2)")
     ap.add_argument("--app", action="append", default=[], metavar="ID",
                     help="tick this application in the device's setup (may be repeated), e.g. home-companion")
     ap.add_argument("--backup-dir", default="thinksmart-backup", help="where the backup of the device goes")

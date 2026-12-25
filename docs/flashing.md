@@ -47,14 +47,14 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/
 ```
 
 That is the whole install, on Linux or macOS: the line fetches the installer and starts it (until v0.6 is released
-the file is on the `v0.6` branch: `v0.6` in place of `main`, with `--release v0.6-rc1`). What it takes goes after
+the file is on the `v0.6` branch: `v0.6` in place of `main`, with `--release v0.6-rc2`). What it takes goes after
 `sh -s --`:
 
 ```bash
 ... | sh -s -- --demo                    # every step on a made-up device, in a minute: no cable, nothing touched
 ... | sh -s -- --dry-run                 # everything is checked and read, nothing is written
 ... | sh -s -- --app home-companion      # with that application ticked in the device's setup
-... | sh -s -- --release v0.6-rc1        # a release by name (candidates are never "the latest")
+... | sh -s -- --release v0.6-rc2        # a release by name (candidates are never "the latest")
 ... | sh -s -- --restore thinksmart-backup     # back to what was on the device
 ```
 
