@@ -1091,6 +1091,18 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(ts.SystemError_, "Name not unique"):
             s.ap_up("wlan0", "x", 6)
 
+    def test_accounts_of_the_system(self):
+        """They have no shell, or are not a person's: the setup ended "ready" for nobody, who could not log in."""
+        for name in ("root", "daemon", "nobody"):
+            with self.subTest(name):
+                with self.assertRaisesRegex(ts.Invalid, "system account"):
+                    ts.NmSystem.check_account(name)
+                s = self.system()
+                with self.assertRaisesRegex(ts.SystemError_, "system account"):
+                    s.add_account(name, "12345678")
+                self.assertEqual(s.ran, [])
+        ts.NmSystem.check_account("nobody-has-this-name")
+
     def test_cleanup_leaves_nothing(self):
         s = self.system()
         s.ap_there = True

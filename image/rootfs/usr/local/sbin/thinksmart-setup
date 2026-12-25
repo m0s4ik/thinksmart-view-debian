@@ -800,7 +800,7 @@ class NmSystem:
     def check_account(name):
         """Invalid when the name belongs to the system."""
         try:
-            if pwd.getpwnam(name).pw_uid < 1000:
+            if not 1000 <= pwd.getpwnam(name).pw_uid < 60000:         # 65534: nobody
                 raise Invalid("username", f"User name: {name} is a system account, choose another.")
         except KeyError:
             pass
@@ -811,7 +811,7 @@ class NmSystem:
             entry = pwd.getpwnam(name)
         except KeyError:
             entry = None
-        if entry is not None and entry.pw_uid < 1000:
+        if entry is not None and not 1000 <= entry.pw_uid < 60000:
             raise SystemError_(f"User name: {name} is a system account, choose another.")
         if entry is None:
             groups = [g for g in USER_GROUPS if self._group(g)]
