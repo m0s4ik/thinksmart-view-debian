@@ -3,8 +3,8 @@
 Since v0.6 every image has `thinksmart-setup`: when the device has **no saved Wi-Fi network** at boot (an image built
 without `WIFI_SSID`), it opens its own Wi-Fi network with a web page, and a phone or a computer sets it up from there,
 one step at a time: network, login, applications. Each step is checked before the next one. It can also be started on
-demand on a device that already has a network. An image built with `WIFI_SSID` behaves as before: the boot check
-finds the profile and nothing else runs.
+demand on a device that already has a network. An image built with `WIFI_SSID` does not open it at boot, but it does
+after 10 minutes without any network, unless `OFFLINE_MINUTES` is 0 ([below](#starting-it-on-demand)).
 
 **What is tested.** Measured by hand on one device (QCA9379, `ath10k_sdio`, NetworkManager with wpa_supplicant): the
 radio runs the setup access point and stays a client **at the same time**. With an access point on `ap0` (2.4 GHz):
@@ -380,8 +380,9 @@ while the setup runs:
 - **Everything on the setup network travels in clear** (plain HTTP on an open network): someone recording the radio
   traffic learns **the Wi-Fi password the person types**, the code and the session cookie, and with the cookie could
   send their own network before the person does. This is the real cost of an open setup network. Prefer a quiet
-  moment, change the password afterwards if this matters to you, or bake the profile into the image with `WIFI_SSID`
-  (as before v0.6), which never opens a setup network.
+  moment, or change the password afterwards if this matters to you. A device that must never open a setup network by
+  itself needs both the profile in the image (`WIFI_SSID`) and `OFFLINE_MINUTES=0` in `/etc/default/thinksmart-setup`:
+  with the profile alone, ten minutes with the router off are enough to open one.
 - **An impostor network** with the same name could show a copy of the page and collect the password; the real code
   is only on the device's screen, but a copy of the page does not need it to ask for a password.
 - What a person with the code can do is limited to what the page offers: join a network, make a user with sudo

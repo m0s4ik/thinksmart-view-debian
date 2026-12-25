@@ -73,7 +73,8 @@ when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt
 - **Wi-Fi setup** (v0.6, done from an iPhone on one device): without a saved Wi-Fi network at boot, or on demand
   (`systemctl start thinksmart-setup`), an open network `thinksmart-setup-xxxxxx` with a page on `http://10.42.0.1/`
   where a phone or a computer enters the code shown on the screen, then sets network, login and applications
-  ([docs/wifi-setup.md](../docs/wifi-setup.md)). With a profile from `config.env` it only reads the keyfiles at boot.
+  ([docs/wifi-setup.md](../docs/wifi-setup.md)). With a profile from `config.env` it opens after 10 minutes without any
+  network (`OFFLINE_MINUTES` in `/etc/default/thinksmart-setup`, 0 = never).
 - **Access**: `ssh root@<device>` with your key; optional root password for a login on the screen with a USB keyboard.
 
 ## Web layer (optional)

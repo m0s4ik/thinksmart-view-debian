@@ -145,8 +145,9 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
   (`/etc/asound.conf`, pcm `speaker`, control `Master`, also the `default` pcm; converted to 16 bit, see known-issues) at 100%. `alsa-restore`/`alsa-state` are
   masked.
 - **Services**: `msm-firmware-loader`, `thinksmart-audio`, `thinksmart-boot-report` and its `-done` unit
-  ([above](#boot-report)), `thinksmart-setup-boot` (a oneshot sh check of NetworkManager's keyfiles, about 15 ms: with a
-  saved Wi-Fi network nothing else runs; without one it starts `thinksmart-setup`, [wifi-setup.md](wifi-setup.md)),
+  ([above](#boot-report)), `thinksmart-setup-boot` (a oneshot sh check of NetworkManager's keyfiles, about 15 ms:
+  without a saved Wi-Fi network it starts `thinksmart-setup`, [wifi-setup.md](wifi-setup.md)),
+  `thinksmart-setup-watch.timer` (once a minute: starts it too after 10 minutes without any network),
   NetworkManager, ssh, timesyncd, nftables, avahi-daemon; status and login on the screen (`thinksmart-console`, [wifi-setup.md](wifi-setup.md#when-nothing-else-is-on-the-screen)).
 - **Splash** (optional, done by an application): the screen is free about 12 s after the kernel starts (17.5 s
   in v0.3, [above](#boot-time)). The framebuffer is `/dev/fb0` (800×1280, BGRX); a unit with
