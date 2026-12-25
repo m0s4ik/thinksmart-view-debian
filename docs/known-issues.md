@@ -15,6 +15,9 @@
   see [driver/tas5782m/README.md](../driver/tas5782m/README.md)). The first sound after standby still needs ~0.5 s for
   the DSP firmware to load, which swallows short sounds: start them with ~600 ms of silence, raise `standby_ms`, or keep
   the pcm open. Sounds within `standby_ms` of the previous one start at once.
+- **A sound that is missing, wrong or at full volume** can be a write to the amplifier that did not get through. The
+  driver repeats those that fail and says in the log when it did not manage: `journalctl -k | grep tas5782m`
+  ([what the lines mean](../driver/tas5782m/README.md#when-writes-to-the-chip-fail)). Not seen on a device yet.
 - **Playback does not restart after a stop or an underrun** (stock q6asm modules): after `snd_pcm_drop()` or an
   underrun followed by `snd_pcm_prepare()`, playback does not restart (nothing reaches the DSP) or the driver sends
   bogus buffers, depending on the period size; an underrun itself is never detected, and drain ends only on its

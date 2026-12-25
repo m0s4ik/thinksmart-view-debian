@@ -247,11 +247,11 @@ Copyright (C) 2026 Andrea Mattera.
 - **GPL-3.0-or-later** for everything written for this project (`image/`, `docs/`): see [LICENSE](LICENSE). Source
   files carry an `SPDX-License-Identifier: GPL-3.0-or-later` header.
 - **GPL-2.0-only** for the kernel code in [`driver/`](driver/): the TAS5782M driver, a modified copy of rickx's
-  driver (changes listed in [driver/tas5782m/README.md](driver/tas5782m/README.md#changes-2026-11-03)), and its
-  `install-module.sh`; `thinksmart-poweroff`; the build files and `hfi_parser.patch` of the venus and vcnl4000
-  modules, the build files, patches and `install-module.sh` of the q6asm modules (they build the kernel's own
-  sources). Like any Linux kernel module they stay under the kernel's license
-  (GPL-2.0-only is not compatible with GPL-3.0). See [driver/tas5782m/LICENSE](driver/tas5782m/LICENSE).
+  driver (changes listed in [driver/tas5782m/README.md](driver/tas5782m/README.md#changes-2026-12-25)), its
+  `install-module.sh` and the program that tests it (`image/tests/tas5782m-bench.c`); `thinksmart-poweroff`; the build
+  files and `hfi_parser.patch` of the venus and vcnl4000 modules, the build files, patches and `install-module.sh` of
+  the q6asm modules (they build the kernel's own sources). Like any Linux kernel module they stay under the kernel's
+  license (GPL-2.0-only is not compatible with GPL-3.0). See [driver/tas5782m/LICENSE](driver/tas5782m/LICENSE).
 - **BSD-3-Clause** for [`driver/s5kc505a/cd-18781y-front-camera.patch`](driver/s5kc505a/cd-18781y-front-camera.patch),
   the front camera's device tree change: the licence of the kernel's device tree file it applies to.
 - [`kernel/config-7.1.3-msm8953`](kernel/config-7.1.3-msm8953) is the kernel configuration of the postmarketOS
