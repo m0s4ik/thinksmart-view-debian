@@ -1464,6 +1464,53 @@ class ScreenTest(unittest.TestCase):
             self.assertGreaterEqual(module_px * (len(matrix) + 4), 16 * 30)   # at least ~6 cm across on the panel
 
 
+class ScreenGivenBack(unittest.TestCase):
+    """The setup draws on a terminal of its own, and when it ends the one of before is in front again: Console, with
+    the kernel's answers made up."""
+
+    def setUp(self):
+        self.front, self.mode, self.master = 1, ts.KD_TEXT, False
+
+        def ioctl(tty, op, arg):
+            if op == ts.VT_GETSTATE:
+                struct.pack_into("H", arg, 0, self.front)
+            elif op == ts.KDGETMODE:
+                struct.pack_into("I", arg, 0, self.mode)
+            elif op == ts.VT_ACTIVATE:
+                self.front = arg
+            else:
+                raise SystemExit(f"ioctl {op:#x}")      # a thread that waits for the kernel ends here
+
+        real = os.open
+        for where, name, ours in ((ts.fcntl, "ioctl", ioctl), (ts, "screen_taken", lambda: self.master),
+                                  (ts, "console_unimap", lambda fd: {}),
+                                  (ts.os, "open", lambda path, flags: real(os.devnull, flags))):
+            self.addCleanup(setattr, where, name, getattr(where, name))
+            setattr(where, name, ours)
+        self.addCleanup(delattr, ts, "open")
+        ts.open = lambda *args, **kw: open(os.devnull, "rb")
+
+    def started(self):
+        console = ts.Console({"CONSOLE_VT": "8", "CONSOLE_ROTATE": "0"})
+        self.assertTrue(console.open())
+        self.assertEqual(self.front, 8)
+        return console
+
+    def test_the_terminal_of_before(self):
+        self.started().close()
+        self.assertEqual(self.front, 1)
+
+    def test_not_taken_away_from_who_has_it(self):
+        """An application that has started meanwhile, or a person who has gone to another terminal."""
+        for taken in ({"mode": 1}, {"master": True}, {"front": 2}):
+            with self.subTest(taken):
+                self.front, self.mode, self.master = 1, ts.KD_TEXT, False
+                console = self.started()
+                self.__dict__.update(taken)
+                console.close()
+                self.assertEqual(self.front, taken.get("front", 8))
+
+
 class Applications(unittest.TestCase):
     def test_ticked_from_the_settings(self):
         with tempfile.TemporaryDirectory() as d:
