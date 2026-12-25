@@ -290,6 +290,7 @@ def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep,
                 raise Failed(f"its installer does not start: {e}") from e
         if r.returncode != 0:
             raise Failed(f"its installer ended with {r.returncode}: see {logfile}")
+        os.sync()              # new files stay in memory for half a minute, and "installed" is when somebody unplugs it
         log(f"thinksmart-app-install: {app['name']} {version} installed")
         return version
     except ValueError as e:
