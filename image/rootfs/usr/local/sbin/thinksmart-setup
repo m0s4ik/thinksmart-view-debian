@@ -557,6 +557,7 @@ class NmSystem:
 
     def install_status(self):
         """{running, app, step, percent, failure, version} of the installation in course."""
+        unit = self._unit_state()       # first: an installer that ends in between has said in the file that it did
         st = {}
         try:
             with open(APPS_STATUS, encoding="utf-8") as f:
@@ -565,7 +566,6 @@ class NmSystem:
             pass
         if not isinstance(st, dict):
             st = {}
-        unit = self._unit_state()
         # until the installer has taken the request the unit may still be waiting for its start (network-online)
         running = (unit in ("active", "activating") or (unit != "failed" and os.path.exists(APPS_REQUEST))) \
             and not st.get("done")
