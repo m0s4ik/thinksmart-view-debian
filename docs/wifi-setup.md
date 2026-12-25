@@ -210,9 +210,12 @@ drawn as the console font has it: the kernel's built-in font has none, so a squa
 **An application that shows its own picture keeps the screen.** With `CONSOLE=auto` (the default) the console is
 used only when no program is DRM master (`/sys/kernel/debug/dri/*/clients`; KMS programs often leave the terminal in
 text mode, so that alone does not tell) and the terminal is not in graphics mode. Otherwise, and with `CONSOLE=off`,
-the application shows the setup itself from the state file. Settings in `/etc/default/thinksmart-setup`: `CONSOLE`
-(`auto`, `off`, `force`), `CONSOLE_VT`, `CONSOLE_ROTATE` (`3`: the panel's top at the person's right, as on the
-ThinkSmart View's stand; `1`: at the left; `0`: plain text, not turned), `FALLBACK_MINUTES`.
+the application shows the setup itself from the state file. One that takes the screen while the setup is open (the last
+step has just installed it) keeps it too; if it stops before the setup ends, the setup draws its screen again.
+
+Settings in `/etc/default/thinksmart-setup`: `CONSOLE` (`auto`, `off`, `force`), `CONSOLE_VT`, `CONSOLE_ROTATE` (`3`:
+the panel's top at the person's right, as on the ThinkSmart View's stand; `1`: at the left; `0`: plain text, not
+turned), `FALLBACK_MINUTES`.
 
 ## When nothing else is on the screen
 
@@ -243,8 +246,11 @@ keyboard login  user:
 - A USB keyboard logs in under it: the name typed is handed to `login`. An account made with SSH keys only has no
   password, and the screen says so (`passwd` over ssh gives it one). After a session the terminal starts afresh.
 - The kernel's console cannot be turned on this device (no `CONFIG_FRAMEBUFFER_CONSOLE_ROTATION`), so the terminal is
-  `fbterm` (164 kB) with DejaVu Sans Mono, turned by `CONSOLE_ROTATE` like the setup's own screens. An application
-  that takes the screen (KMS) covers it; it is there again when the application stops.
+  `fbterm` (164 kB) with DejaVu Sans Mono, turned by `CONSOLE_ROTATE` like the setup's own screens.
+- An application that takes the screen (KMS) covers it, and when the application stops it is there again. The kernel
+  draws its own text then, an empty screen; `thinksmart-console-back` sleeps until the kernel says that it has done so
+  (no processor time, about 5 MB of memory), and has `fbterm` draw what was there. Tested in a virtual machine with a
+  screen, not on a device yet.
 - An application that draws on `/dev/fb0` by itself has to keep the status away: `fbterm` draws there too, at every
   change of the network. With `Conflicts=thinksmart-console.service` in the `[Unit]` section of its unit and
   `ExecStopPost=-+/usr/bin/systemctl --no-block start thinksmart-console.service` in `[Service]` there is no status

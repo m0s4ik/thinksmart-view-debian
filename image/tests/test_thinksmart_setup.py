@@ -22,6 +22,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "image/rootfs/usr/local/sbin/thinksmart-setup")
@@ -676,8 +677,9 @@ class Wizard(unittest.TestCase):
         self.assertEqual(ticks, [1, 2])                             # the mark turns on the screen
         later.run()
         self.assertEqual(do.status()["step"], "login")
+        ticks.clear()
         ctl.step()
-        self.assertEqual(ticks[-1], 2)                              # nothing is going on: nothing is drawn again
+        self.assertEqual(ticks, [2])                                # the mark stands still, the screen is looked after
 
     def test_unexpected_error_while_joining(self):
         ctl, system, clock, states, do = opened(join_results=[(True, "")])
@@ -1398,6 +1400,84 @@ class Web(unittest.TestCase):
 
 def has_qr_tools():
     return shutil.which("qrencode") and shutil.which("zbarimg")
+
+
+class SharedScreen(unittest.TestCase):
+    """The setup's terminal and applications that take the screen: Console, with the kernel's answers made up."""
+    STATE = ts.example_states()["waiting"]
+
+    def setUp(self):
+        self.front, self.mode, self.master = 8, ts.KD_TEXT, False
+        self.drawn = []
+        test = self
+
+        class Pixels:
+            cols, rows, cells = 160, 50, None
+
+            def draw(self, scr):
+                test.drawn.append("all" if self.cells is None else "changes")
+                self.cells = scr.cells
+        for name, value in (("Framebuffer", Pixels), ("screen_taken", lambda: self.master),
+                            ("console_unimap", lambda fd: {})):
+            patch = mock.patch.object(ts, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.console = ts.Console({"CONSOLE_VT": "8"})
+        self.console._fg_vt = lambda: (self.front, self.mode)
+
+    def start(self):
+        """Console.open(), without a terminal."""
+        self.console.fd = os.open(os.devnull, os.O_WRONLY)
+        self.addCleanup(os.close, self.console.fd)
+        self.console.fb = ts.Framebuffer()
+        self.show()
+
+    def show(self, **changes):
+        """-> what is drawn by a second of the main loop."""
+        self.drawn.clear()
+        self.console.show(dict(self.STATE, updated=ts.time.time(), **changes), None)
+        return self.drawn
+
+    def test_only_what_changes_is_drawn(self):
+        self.start()
+        self.assertEqual(self.drawn, ["all"])
+        self.assertEqual(self.show(), [])
+        self.assertEqual(self.show(code="111111"), ["changes"])
+
+    def test_an_application_has_the_screen_and_then_stops(self):
+        """Installed by the last step, it may stop before the setup ends: the screen was black until then."""
+        self.start()
+        for taken in ({"mode": 1}, {"master": True}, {"front": 1}):
+            with self.subTest(taken):
+                before = {k: getattr(self, k) for k in taken}
+                self.__dict__.update(taken)
+                self.assertEqual(self.show(code="222222"), [])
+                self.__dict__.update(before)
+                self.assertEqual(self.show(code="222222"), ["all"])
+
+    def test_an_application_that_stops_at_once(self):
+        """Between two looks of the main loop: the kernel says that it has drawn its own, empty text there."""
+        self.start()
+        answers = [InterruptedError(), 0, KeyboardInterrupt()]        # a suspension; an application; the test ends
+        with mock.patch.object(ts, "open", lambda *a, **k: open(os.devnull, "rb"), create=True), \
+                mock.patch.object(ts.fcntl, "ioctl", side_effect=answers) as ioctl, \
+                self.assertRaises(KeyboardInterrupt):
+            self.console._watch_wiped()
+        self.assertEqual(ioctl.call_args.args[1:], (ts.VT_WAITEVENT, struct.pack("7I", 4, 0, 0, 0, 0, 0, 0)))
+        self.assertEqual(self.show(), ["all"])
+        self.assertEqual(self.show(), [])
+
+    def test_nothing_of_the_setup_stays_in_front(self):
+        """thinksmart-setup cleanup, also after a run that was killed: back to the status, on terminal 1."""
+        for front, mode, wanted in ((8, ts.KD_TEXT, [(ts.VT_ACTIVATE, 1)]), (8, 1, []), (1, ts.KD_TEXT, [])):
+            did = []
+            with self.subTest(front=front, mode=mode), mock.patch.object(ts, "NmSystem"), \
+                    mock.patch.object(ts, "write_state"), mock.patch.object(ts, "load_defaults", dict), \
+                    mock.patch.object(ts.Console, "_fg_vt", lambda console: (front, mode)), \
+                    mock.patch.object(ts, "open", lambda *a, **k: open(os.devnull, "rb"), create=True), \
+                    mock.patch.object(ts.fcntl, "ioctl", lambda tty, *a: did.append(a)):
+                self.assertEqual(ts.cmd_cleanup([]), 0)
+                self.assertEqual(did, wanted)
 
 
 class ScreenTest(unittest.TestCase):

@@ -1,19 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """The status on the screen when nothing else is there: thinksmart-console in a terminal of its own, with a made-up
-status."""
+status, and thinksmart-console-back with the kernel's answers made up."""
+import importlib.machinery
+import importlib.util
+import io
 import os
 import pty
 import select
 import shutil
 import signal
+import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOTFS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rootfs")
 CONSOLE = os.path.join(ROOTFS, "usr/local/sbin/thinksmart-console")
+BACK = os.path.join(ROOTFS, "usr/local/sbin/thinksmart-console-back")
+
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("thinksmart_console_back", BACK)
+_spec = importlib.util.spec_from_loader("thinksmart_console_back", _loader)
+back = importlib.util.module_from_spec(_spec)
+_loader.exec_module(back)
 
 
 class Status(unittest.TestCase):
@@ -85,6 +98,47 @@ class Status(unittest.TestCase):
         self.assertEqual(self.p.wait(5), 0)                           # the service starts a fresh one
 
 
+class Back(unittest.TestCase):
+    """What thinksmart-console-back does when the kernel says that a terminal is in text mode again."""
+
+    def events(self, *terminals, setup_runs=False):
+        """-> what it does, for the terminals the kernel names one after the other."""
+        did, coming = [], list(terminals)
+
+        def ioctl(tty, op, arg):
+            if op == back.VT_WAITEVENT:
+                self.assertEqual(struct.unpack("7I", arg)[0], back.VT_EVENT_UNBLANK)
+                if not coming:
+                    raise SystemExit
+                vt = coming.pop(0)
+                if vt == "suspended":
+                    raise InterruptedError
+                struct.pack_into("3I", arg, 0, back.VT_EVENT_UNBLANK, vt, vt)
+            else:
+                did.append((op, arg))
+        with tempfile.NamedTemporaryFile() as state, mock.patch.object(back.fcntl, "ioctl", ioctl), \
+                mock.patch.object(back.os, "kill", lambda pid, sig: did.append((pid, sig))), \
+                mock.patch.object(back, "open", lambda *a, **k: io.BytesIO(), create=True), \
+                mock.patch.object(back, "SETUP_RUNS", state.name if setup_runs else state.name + "-no"), \
+                self.assertRaises(SystemExit):
+            back.main(4242, 8)
+        return did
+
+    def test_an_application_stopped_on_the_terminal_of_the_status(self):
+        self.assertEqual(self.events(1), [(4242, signal.SIGUSR2)])    # fbterm draws; no change of terminal
+        self.assertEqual(self.events(1, setup_runs=True), [(4242, signal.SIGUSR2)])
+
+    def test_an_application_installed_from_the_page_stopped_on_the_terminal_of_the_setup(self):
+        self.assertEqual(self.events(8), [(back.VT_ACTIVATE, 1)])
+        self.assertEqual(self.events(8, setup_runs=True), [])         # the setup draws there by itself
+
+    def test_the_other_terminals_are_left_alone(self):
+        self.assertEqual(self.events(2, 7, 63), [])
+
+    def test_it_is_still_there_after_a_suspension(self):
+        self.assertEqual(self.events("suspended", 1), [(4242, signal.SIGUSR2)])
+
+
 class Unit(unittest.TestCase):
     def test_it_never_gives_up_and_never_takes_the_screen(self):
         section, keys = "", {}
@@ -96,7 +150,9 @@ class Unit(unittest.TestCase):
                     keys[section, line.split("=")[0]] = line.split("=", 1)[1]
         self.assertEqual(keys["[Unit]", "StartLimitIntervalSec"], "0")    # systemd ignores it in [Service]
         self.assertEqual(keys["[Service]", "TTYReset"], "no")
-        self.assertIn("until [ -e /dev/fb0 ]", keys["[Service]", "ExecStart"])
+        start = keys["[Service]", "ExecStart"]
+        self.assertIn("until [ -e /dev/fb0 ]", start)
+        self.assertIn("/usr/local/sbin/thinksmart-console-back $$$$ &", start)   # $$$$: systemd makes $$ of it
 
 
 if __name__ == "__main__":

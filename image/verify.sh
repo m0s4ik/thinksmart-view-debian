@@ -516,6 +516,7 @@ done
     && ok "/etc/thinksmart-setup/ticked (room for install.py --app)" || no "/etc/thinksmart-setup/ticked: missing or changed"
 [ "$(enabled thinksmart-console)" = enabled ] && [ -x "$V/etc/NetworkManager/dispatcher.d/90-thinksmart-console" ] \
     && [ -x "$V/usr/bin/fbterm" ] && sh -n "$V/usr/local/sbin/thinksmart-console" \
+    && [ -x "$V/usr/local/sbin/thinksmart-console-back" ] \
     && ok "thinksmart-console: status and login on the screen, drawn again when the network changes" || no "thinksmart-console not enabled, or fbterm or its scripts missing"
 sh -n "$V/usr/local/sbin/thinksmart-setup-watch" 2>/dev/null && ok "thinksmart-setup-watch (sh -n)" || no "thinksmart-setup-watch (sh -n)"
 [ -L "$V/etc/systemd/system/timers.target.wants/thinksmart-setup-watch.timer" ] && [ -s "$V/etc/systemd/system/thinksmart-setup-watch.service" ] \

@@ -14,8 +14,10 @@ StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=-/etc/default/thinksmart-setup
-# /dev/fb0 comes with the display's driver, sometimes well after this unit's turn
+# /dev/fb0 comes with the display's driver, sometimes well after this unit's turn. thinksmart-console-back puts the
+# status back on the screen when an application stops: it gets the number of this process, which becomes fbterm
 ExecStart=/bin/sh -c 'until [ -e /dev/fb0 ]; do sleep 1; done; \
+    /usr/local/sbin/thinksmart-console-back $$$$ & \
     exec /usr/bin/fbterm -r "$${CONSOLE_ROTATE:-3}" -n "DejaVu Sans Mono" -s 17 -- /usr/local/sbin/thinksmart-console'
 StandardInput=tty
 StandardOutput=tty
