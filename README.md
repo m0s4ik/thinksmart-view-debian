@@ -19,7 +19,7 @@ running). This project is not affiliated with or endorsed by Lenovo; ThinkSmart 
 [<img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">](LICENSE)
 [<img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-m0s4ik-FFDD00?logo=buymeacoffee&logoColor=black">](https://buymeacoffee.com/m0s4ik)
 
-<a href="#built-on-it">Built on it</a> | <a href="docs/install.md">Installation guide 🚀</a> | <a href="docs/hardware.md">Hardware</a> |
+<a href="#built-on-it">Built on it</a> | <a href="#installation">Install it 🚀</a> | <a href="docs/hardware.md">Hardware</a> |
 <a href="docs/flashing.md">Flashing over EDL</a> | <a href="docs/known-issues.md">Known issues</a>
 
 **⭐ If you have one of these devices gathering dust, give it a second life, and star the repo if it helps!**
@@ -161,34 +161,55 @@ any: `WEB=1`, `AIRPLAY=1`, `CAMERA=1`). No repository yet? Open an issue with a 
 
 ## Installation
 
-> [!NOTE]
-> **Requirements:** a ThinkSmart View CD-18781Y (tested on the Himax panel variant; also reported working on two FT8201 units), a USB-A to USB-C cable, a
-> Debian/Ubuntu machine (or VM) with root and ~20 GB free (EDL backup, image build, kernel source and Mesa build).
-
 > [!WARNING]
-> Installing rewrites the eMMC. The guide starts with a **full backup over EDL**, the only way back to the Lenovo
-> firmware.
+> Installing rewrites the eMMC. The script first makes a **full backup** on your computer, the only way back to the
+> Lenovo firmware: keep it.
 
-There is no ready-made image: it would contain your Wi-Fi password and ssh keys, and the kernel and firmware come from
-postmarketOS and your own device. After putting the parts in `image/parts/` (kernel files, speaker driver, Mesa: see
-the guide), you build it with one script:
+You need a ThinkSmart View CD-18781Y with its power supply, a **USB-A to USB-C cable**, and a computer with Linux or
+macOS, Python 3.10 or later and about 11 GB free. One line does the rest:
 
 ```bash
-git clone https://github.com/m0s4ik/thinksmart-view-debian.git
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/image/tools/install.sh | sh -s -- --release v0.6-rc1
+```
+
+1. **Download**: a ready-made image with nobody's data inside, checked against the release's checksums.
+2. **Connect**: it shows which buttons to hold, and waits for the device.
+3. **Backup**: the whole eMMC, on your computer.
+4. **Install**: it asks before writing, and reads back what it has written.
+5. **Set up from your phone**: the device opens its own Wi-Fi network and shows a QR code; there you choose the Wi-Fi, a
+   login and, if you want, an application such as [home-companion](https://github.com/m0s4ik/home-companion)
+   ([docs/wifi-setup.md](docs/wifi-setup.md)).
+
+To see it first, put `--demo` at the end of the line (a made-up device: no cable, nothing touched) or `--dry-run`
+(your device, nothing written). `--restore thinksmart-backup` puts back what was there. Everything it does, and every
+step by hand: [docs/flashing.md](docs/flashing.md#in-one-command).
+
+> [!NOTE]
+> v0.6 is a release candidate, and **the script has not been tried on a real device yet**, only on a file that stands for
+> its eMMC. The image and the setup from a phone have. The Himax panel variant is the one we have; two units with the
+> FT8201 panel are reported working.
+
+### Build your own image
+
+For other settings or your own application inside, or with your Wi-Fi and ssh keys already there. On Debian or Ubuntu
+(or a VM) with root and about 20 GB free, after putting the parts in `image/parts/`:
+
+```bash
+git clone -b v0.6 https://github.com/m0s4ik/thinksmart-view-debian.git
 cd thinksmart-view-debian
 cp image/config.env.example image/config.env && chmod 600 image/config.env   # Wi-Fi, ssh key, time zone, firewall
 sudo ./image/build.sh image/config.env                                         # ~10 min, ends with VERIFY OK
 ```
 
-The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, flashing) is in the
-**[installation guide 📚](docs/install.md)**.
+Every step, from the parts to the flashing: the **[installation guide 📚](docs/install.md)**.
 
 ## Documentation
 
 | | |
 |---|---|
-| [Installation guide](docs/install.md) | from a sealed device to Debian over ssh, step by step |
-| [Flashing over EDL](docs/flashing.md) | backup, lk2nd, repartitioning, writing the image, going back |
+| [Flashing over EDL](docs/flashing.md) | the installation script; by hand: backup, lk2nd, repartitioning, writing the image, going back |
+| [Build and install your own image](docs/install.md) | from a sealed device to Debian over ssh, step by step |
+| [Setup from a phone](docs/wifi-setup.md) | Wi-Fi, login and applications at the first start |
 | [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
 | [Licences of a built image](docs/redistribution.md) | each component's licence, where its source is, and the firmware without a licence statement (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |
@@ -212,7 +233,8 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [ ] The GMEM fixes proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
 - [x] Wi-Fi setup from a web page at the first boot (v0.6)
-- [ ] Generic image (`GENERIC=1`, v0.6: built, not booted on a device)
+- [x] Generic image, set up from a phone (v0.6)
+- [ ] Installation in one command (v0.6: not tried on a device yet)
 - [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
 - [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
 - [x] lk2nd 23.1 with a random seed for the kernel, 11 s → 9 s (v0.6, optional)

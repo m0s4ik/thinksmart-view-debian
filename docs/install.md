@@ -4,8 +4,8 @@ From a sealed ThinkSmart View to Debian with audio, Wi-Fi and ssh, step by step.
 is waiting (backup ~10 min, image build ~10 min, flashing ~5 min).
 
 This guide builds **your own image**, with your Wi-Fi password and ssh keys in it, which is why nobody else can give it to
-you. From v0.6 there is also a ready-made one without any of these, which gets them from a phone at its first start:
-`image/tools/install.sh` downloads and installs it ([flashing.md](flashing.md)).
+you. **Most people do not need it**: from v0.6 there is a ready-made one without any of these, which gets them from a
+phone at its first start, and one command that downloads and installs it ([README](../README.md#installation)).
 
 > Everything below rewrites the eMMC of the device. Do the full backup in step 2 first: it is the only way back to
 > the original Lenovo firmware.
