@@ -224,6 +224,10 @@ fi
 for f in boot.tar modules-$KVER.tar firmware.tar ucm.tar snd-soc-tas5782m.ko; do
     [ -s "$P/$f" ] || { echo "missing $P/$f (see docs/kernel.md)" >&2; exit 1; }
 done
+if [ -s "$P/parts-mirror.txt" ] && ! grep -q "^hook: 10-thinksmart-fsck.sh" "$P/parts-mirror.txt"; then
+    echo "$P: its initramfs is from an older fetch-parts-mirror.sh and does not repair a damaged disk: run it again" >&2
+    exit 1
+fi
 for f in snd-soc-tas5782m.ko vcnl4000.ko venus-core.ko; do      # the last two are optional
     [ ! -s "$P/$f" ] || for_this_kernel "$P/$f"
 done

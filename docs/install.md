@@ -221,9 +221,9 @@ evtest                                  # touch and volume keys (apt install evt
   gives the device the right network ([wifi-setup.md](wifi-setup.md)). Correct the profile in `config.env` too, for the
   next image. With this kernel the USB port takes no keyboard: you cannot plug one in, log in on
   the screen and run `nmcli`.
-- **It worked, and now it stays black and off the network**: the disk may be waiting for a yes before it is repaired.
-  Press Volume Up a minute after plugging the device in, and read [known-issues.md](known-issues.md#boot) before you
-  write an image again, which erases what is on the device.
+- **It worked, and now it stays black and off the network**: the disk may be damaged. An image made with
+  `fetch-parts-mirror.sh` repairs it by itself; one made with `fetch-parts.sh` stops there, and no key helps. Read
+  [known-issues.md](known-issues.md#boot) before you write an image again, which erases what is on the device.
 - **It does not boot**: see "Going back" in [flashing.md](flashing.md); the original firmware is always one
   `edl wf stock-full-emmc.bin` away.
 - More in [known-issues.md](known-issues.md).
