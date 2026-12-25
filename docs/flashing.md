@@ -39,7 +39,8 @@ Run the commands one after the other, and if `05c6:9008` is gone, enter EDL agai
 ## In one command
 
 **Not tried on a device yet.** `image/tools/install.py` does chapters 1 to 4 below by itself, from Lenovo's Android
-or over an earlier install; it is tested against a file that stands for the eMMC, with a stand-in for `edl`.
+or over an earlier install; the backup, the install and the way back are tested against a file that stands for the
+eMMC, byte by byte, with a stand-in for `edl`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh
@@ -69,7 +70,9 @@ on from where it was.
 Without `--image` it downloads the image, lk2nd and the neutral boot picture of the release into the backup folder and
 checks each against the release's `SHA256SUMS` before anything is written; a second run does not download them
 again. It refuses a device whose partition table is not a ThinkSmart View's, copies the whole eMMC to the computer
-before it writes anything, and asks before writing. `--splash PICTURE.splash` writes your own boot picture,
+before it writes anything, and asks before writing. Everything it writes is read back and compared, the system in six
+places: what the device did not take is written once more, and then the script stops and says that the install is not
+finished. `--splash PICTURE.splash` writes your own boot picture,
 `--no-splash` leaves the one on the device. The script alone is enough, without a clone of the repository. After
 the restart the device opens its
 setup ([wifi-setup.md](wifi-setup.md)).

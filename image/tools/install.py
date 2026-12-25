@@ -16,7 +16,7 @@ The script says first what is needed (the device, its power supply, a USB-A to U
 space and `edl`, which it can install itself) and waits for Enter. Then four steps, each saying what comes next:
 the download, connecting the device (the buttons to press, then it waits until the device shows up), the backup
 of the whole eMMC (8 GB, resumable, the only way back to Lenovo's firmware) and the install (lk2nd, the partition
-table, the image, the boot picture). Anything that is not this
+table, the image, the boot picture). Whatever is written is read back. Anything that is not this
 device is refused. The device then opens its setup: join "thinksmart-setup-..." with a phone or a computer and
 give it the network and a login (docs/wifi-setup.md).
 
@@ -40,6 +40,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -52,6 +53,8 @@ SYSTEM_START = 923648
 SYSTEM_SECTORS = 14280671        # after repartitioning; the image must fit
 STOCK_SYSTEM_SECTORS = 3145728
 PART = 1048576                   # backup in parts of 512 MiB: a part that fails is read again, the others stay
+LOOK = 2048                      # what is read again of a large file, in each place: 1 MiB
+SMALL = 65536                    # up to 32 MiB (the size of `persist`) a file is read back whole
 SPLASH_OFFSET = 8                # sectors: the picture starts 4096 bytes into the splash partition
 FIXED = 23                       # partitions 1-23 (modem ... boot, recovery, devinfo) are never moved
 
@@ -478,8 +481,28 @@ def fetch_release(tag, folder, want=("image", "lk2nd", "splash"), repo=REPO):
     return out
 
 
+def spots(path, places):
+    """Where a file is compared with the device, as (first sector, sectors): the whole of it when it is small, otherwise
+    its beginning, its end and places between them, each where the file is not empty if there is such a place."""
+    size = -(-os.path.getsize(path) // SECTOR)
+    if size <= SMALL:
+        return [(0, size)]
+    out = []
+    with open(path, "rb") as f:
+        for i in range(places):
+            stretch = range(size * i // places, size * (i + 1) // places, LOOK)
+            for at in stretch if i < places - 1 else reversed(stretch):
+                f.seek(at * SECTOR)
+                if f.read(LOOK * SECTOR).strip(b"\0"):
+                    break
+            out.append((at, min(LOOK, size - at)))
+    return out
+
+
 class Edl:
     """bkerler/edl, one command at a time. It reconnects to the device at every call."""
+
+    total, part = TOTAL, PART                         # what is copied, and in what pieces (sectors)
 
     def __init__(self, cmd, dry=False, ask=input):
         self.cmd, self.dry, self.ask = cmd, dry, ask
@@ -550,24 +573,59 @@ class Edl:
             if self.ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Enter when that is done (q = stop here): ").strip().lower() == "q":
                 raise Stop("stopped; run the script again to go on from here")
 
-    def read(self, start, count, path, what):
+    def read(self, start, count, path, what, places=0):
+        """Sectors of the device into a file. With `places`, that many of them are read again and have to be the same:
+        a read that went wrong can have the right length."""
         tmp = path + ".part"
 
         def whole():
             return os.path.exists(tmp) and os.path.getsize(tmp) == count * SECTOR
 
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        self.retry(what, "rs", start, count, tmp, check=whole, grows=tmp, expect=count * SECTOR)
-        os.replace(tmp, path)
+        for _ in range(2):
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            self.retry(what, "rs", start, count, tmp, check=whole, grows=tmp, expect=count * SECTOR,
+                       timeout=600 + (count * SECTOR >> 20))
+            if not places or self.holds(start, tmp, places, what):
+                os.replace(tmp, path)
+                return
+            note("warn", f"{what}: read again, it is not the same.")
+        raise Stop(f"{what} reads differently every time: nothing was written to the device. "
+                   "Try another cable or another USB port, then run this again")
+
+    def sectors(self, start, count, what):
+        """Sectors of the device, as bytes."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sectors")
+            self.read(start, count, path, what)
+            with open(path, "rb") as f:
+                return f.read()
+
+    def holds(self, start, path, places, what):
+        """Is this file on the device, from this sector on? Its spots are read and compared."""
+        with open(path, "rb") as f:
+            for at, count in spots(path, places):
+                f.seek(at * SECTOR)
+                want = f.read(count * SECTOR)
+                if self.sectors(start + at, count, what)[:len(want)] != want:
+                    return False
+        return True
 
     def write(self, start, path, what):
+        """A file onto the device, from this sector on, and read back: edl ends well also when the device refused it."""
         size = os.path.getsize(path)
         if self.dry:
             say(f"  {paint('would write', DIM)} {what} {paint(f'({size} bytes at sector {start})', DIM)}")
             return
-        self.retry(f"Writing {what}", "ws", start, path, timeout=600 + (size >> 20), quiet=180)
-        note("ok", re.sub(r" \(about[^)]*\)", "", what) + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
+        name = re.sub(r" \(about[^)]*\)", "", what)
+        for _ in range(2):
+            self.retry(f"Writing {what}", "ws", start, path, timeout=600 + (size >> 20), quiet=180)
+            if self.holds(start, path, 6, f"Checking {name}"):
+                note("ok", name + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
+                return
+            note("warn", f"{name}: written, but the device does not hold it.")
+        raise Stop(f"the device did not take {name}, twice: this is NOT finished, and the device may not start as it "
+                   "is. Put it in EDL mode again and run this again, with another cable or USB port if you can")
 
     def reset(self):
         if not self.dry:
@@ -622,8 +680,13 @@ class DemoEdl(Edl):
     """--demo: no device and no edl. Every command takes a few seconds and moves its bar; a read gives a made-up
     device with Lenovo's partition table, a write goes nowhere."""
 
+    total, part = 15 * 8, 8
+
     def __init__(self, ask=input):
         super().__init__(["edl"], ask=ask)
+
+    def holds(self, *args):
+        return True
 
     def run(self, *args, grows=None, expect=0, label=None, **kw):
         cmd = args[0]
@@ -634,14 +697,12 @@ class DemoEdl(Edl):
             time.sleep(0.05)
         if cmd == "rs":
             start, count, out = int(args[1]), int(args[2]), args[3]
-            data = bytearray(count * SECTOR)
-            if start == 0:                            # Lenovo's table: `system` short, the old persist after it
-                table = bytearray(blob(GPT_MAIN, GPT_MAIN_SHA))
-                struct.pack_into("<Q", table, 2 * SECTOR + 23 * 128 + 40, SYSTEM_START + STOCK_SYSTEM_SECTORS - 1)
-                struct.pack_into("<QQ", table, 2 * SECTOR + 26 * 128 + 32, 5238784, 5238784 + 65536 - 1)
-                data[:len(table)] = table[:len(data)]
+            # Lenovo's table: `system` short, the old persist elsewhere (here inside the few sectors that are "copied")
+            table = bytearray(blob(GPT_MAIN, GPT_MAIN_SHA))
+            struct.pack_into("<Q", table, 2 * SECTOR + 23 * 128 + 40, SYSTEM_START + STOCK_SYSTEM_SECTORS - 1)
+            struct.pack_into("<QQ", table, 2 * SECTOR + 26 * 128 + 32, 104, 111)
             with open(out, "wb") as f:
-                f.write(data)
+                f.write(table[start * SECTOR:(start + count) * SECTOR].ljust(count * SECTOR, b"\0"))
         return True
 
 
@@ -664,9 +725,9 @@ def demo_files(folder):
     return out
 
 
-def backup(edl, folder, total=TOTAL, part=PART):
+def backup(edl, folder):
     """The whole eMMC into folder/emmc.bin, with its checksum. Parts already read are kept between runs."""
-    out = os.path.join(folder, "emmc.bin")
+    out, total, part = os.path.join(folder, "emmc.bin"), edl.total, edl.part
     if os.path.exists(out) and os.path.getsize(out) == total * SECTOR and os.path.exists(out + ".sha256"):
         note("ok", f"already complete: {out}")
         return out
@@ -679,7 +740,7 @@ def backup(edl, folder, total=TOTAL, part=PART):
         count = min(part, total - start)
         path = os.path.join(folder, f"part-{start:08d}.bin")
         if not (os.path.exists(path) and os.path.getsize(path) == count * SECTOR):
-            edl.read(start, count, path, f"Backup, part {n} of {len(starts)}")
+            edl.read(start, count, path, f"Backup, part {n} of {len(starts)}", places=2)
     status("Backup: joining the parts ...")
     h = hashlib.sha256()
     with open(out + ".tmp", "wb") as o:              # one part at a time, so that 8 GB more are not needed
@@ -820,29 +881,35 @@ def install(args, edl, ask=input):
     elif args.skip_backup:
         note("warn", "skipped (--skip-backup)")
     else:
-        full = backup(edl, args.backup_dir, *((15 * 8, 8) if args.demo else ()))
+        full = backup(edl, args.backup_dir)
 
     step(4, "Install")
     explain("The device is written now: the bootloader, the partition table, the system, the boot picture.")
-    edl.write(boot[1], args.lk2nd, "lk2nd")
-    if state != "installed":
-        main, tail = blob(GPT_MAIN, GPT_MAIN_SHA), blob(GPT_BACKUP, GPT_BACKUP_SHA)
-        files = []
-        for name, data in (("gpt-main.bin", main), ("gpt-backup.bin", tail)):
-            files.append(os.path.join(args.backup_dir, name))
-            with open(files[-1], "wb") as f:
-                f.write(data)
-        edl.write(0, files[0], "partition table")
-        edl.write(TOTAL - len(tail) // SECTOR, files[1], "partition table (second copy)")
+    explain("Each is read back and compared.")
+    main, tail = blob(GPT_MAIN, GPT_MAIN_SHA), blob(GPT_BACKUP, GPT_BACKUP_SHA)
+    first, second, persist = (os.path.join(args.backup_dir, name)
+                              for name in ("gpt-main.bin", "gpt-backup.bin", "persist-original.bin"))
+    for path, data in ((first, main), (second, tail)):
+        with open(path, "wb") as f:
+            f.write(data)
+    old = []
+    if full and state != "installed":
+        # the old persist (calibration files of Android) lies inside the new `system`: carried over from the copy
         old = [p for p in parts.values() if p[0] == "persist"]
-        _, new = parse_gpt(main)
-        if full and old:
-            # the old persist (calibration files of Android) lies inside the new `system`: carried over
-            keep = os.path.join(args.backup_dir, "persist-original.bin")
-            with open(full, "rb") as f, open(keep, "wb") as o:
-                f.seek(old[0][1] * SECTOR)
-                o.write(f.read(old[0][2] * SECTOR))
-            edl.write(by_name(new, "persist")[1], keep, "the original persist")
+        for _, start, count in old:
+            with open(full, "rb") as f, open(persist, "wb") as o:
+                f.seek(start * SECTOR)
+                o.write(f.read(count * SECTOR))
+    edl.write(boot[1], args.lk2nd, "lk2nd")
+    # The first table comes last: with it the device counts as installed, and a run that goes on from here leaves the
+    # tables and persist alone.
+    if old:
+        edl.write(by_name(parse_gpt(main)[1], "persist")[1], persist, "the original persist")
+    at = TOTAL - len(tail) // SECTOR
+    if state != "installed" or not edl.holds(at, second, 1, "Checking the partition table"):
+        edl.write(at, second, "partition table (second copy)")
+    if state != "installed":
+        edl.write(0, first, "partition table")
     edl.write(SYSTEM_START, image, "the system (about 5 minutes)")
     if args.splash:
         edl.write(splash_part[1] + SPLASH_OFFSET, args.splash, "the boot picture")
@@ -868,7 +935,7 @@ def install(args, edl, ask=input):
 
 def restore(args, edl, ask=input):
     full = os.path.join(args.restore, "emmc.bin")
-    if not os.path.exists(full) or os.path.getsize(full) != TOTAL * SECTOR:
+    if not os.path.exists(full) or os.path.getsize(full) != edl.total * SECTOR:
         raise Stop(f"{full} is not a complete backup")
     with open(full + ".sha256") as f:
         want = f.read().split()[0]
@@ -964,7 +1031,6 @@ def main(argv=None, ask=input):
 
 def demo(args, ask=input):
     """The whole install as a person sees it, on a made-up device, in about a minute."""
-    import tempfile
     global usb_seen
     banner("Debian  \u00b7  demo" if UTF else "Debian - demo")
     note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")

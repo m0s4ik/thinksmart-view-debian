@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -20,15 +21,16 @@ inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 S = inst.SECTOR
 inst.usb_seen = lambda: None          # the stand-in for edl is not on USB: the installer just tries to read
+ROOM = mock.patch.object(inst.shutil, "disk_usage", return_value=mock.Mock(free=99 << 30))    # whatever this one has
 
 
-def stock_table():
+def stock_table(persist=5238784, sectors=65536):
     """Lenovo's table as far as the installer looks: system short, the old persist after it."""
     t = bytearray(inst.blob(inst.GPT_MAIN, inst.GPT_MAIN_SHA))
     e = 2 * S + 23 * 128                                             # entry 24, system
     struct.pack_into("<Q", t, e + 40, inst.SYSTEM_START + inst.STOCK_SYSTEM_SECTORS - 1)
     e = 2 * S + 26 * 128                                             # entry 27, persist
-    struct.pack_into("<QQ", t, e + 32, 5238784, 5238784 + 65536 - 1)
+    struct.pack_into("<QQ", t, e + 32, persist, persist + sectors - 1)
     return bytes(t)
 
 
@@ -61,6 +63,8 @@ class Tables(unittest.TestCase):
 
 class Flow(unittest.TestCase):
     def setUp(self):
+        ROOM.start()
+        self.addCleanup(ROOM.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         d = self.tmp.name
@@ -149,21 +153,172 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.run_install("--skip-backup", "--yes"), 1)
         self.assertEqual(self.at(790528, 8), bytes(8))
 
-    def test_backup_in_parts_resumes_and_restores(self):
-        os.makedirs(self.backup)
-        small = os.path.join(self.tmp.name, "small")
-        with open(small, "wb") as f:
-            f.write(os.urandom(10 * S + 100)[:10 * S])
-        os.environ["FAKE_EMMC"] = small
-        edl = inst.Edl(self.edl.split(), ask=lambda _: "")
-        with open(os.path.join(self.backup, "part-00000000.bin"), "wb") as f:      # a part from an earlier run
-            f.write(open(small, "rb").read(4 * S))
-        out = inst.backup(edl, self.backup, total=10, part=4)
-        self.assertEqual(open(out, "rb").read(), open(small, "rb").read())
-        self.assertEqual(open(small + ".log").read().split("\n")[:2], ["rs 4 4 " + self.backup + "/part-00000004.bin.part",
-                                                                     "rs 8 2 " + self.backup + "/part-00000008.bin.part"])
-        self.assertEqual(open(out + ".sha256").read().split()[0], inst.sha256(small))
-        self.assertEqual([f for f in os.listdir(self.backup) if f.startswith("part-")], [])
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class Whole(unittest.TestCase):
+    """The whole way, with the copy and back, on an eMMC 1024 times smaller: every byte of it is compared."""
+
+    TOTAL = 15269888 // 1024 + 32                                    # so that the new persist and the second table fit
+    BOOT, SPLASH, PERSIST, NEW_PERSIST = (n // 1024 for n in (790528, 655360, 5238784, 15204319))
+
+    def setUp(self):
+        real = inst.blob
+        table = bytearray(real(inst.GPT_MAIN, inst.GPT_MAIN_SHA))
+        struct.pack_into("<Q", table, S + 32, self.TOTAL - 1)
+        for e in range(2 * S, len(table), 128):
+            first, last = struct.unpack_from("<QQ", table, e + 32)
+            if last:
+                size = max(1, (last - first + 1) // 1024)
+                struct.pack_into("<QQ", table, e + 32, first // 1024, first // 1024 + size - 1)
+        self.table, self.second = bytes(table), real(inst.GPT_BACKUP, inst.GPT_BACKUP_SHA)
+        for patch in (ROOM, mock.patch.multiple(
+                inst, TOTAL=self.TOTAL, SYSTEM_START=923648 // 1024, SYSTEM_SECTORS=14280671 // 1024,
+                STOCK_SYSTEM_SECTORS=3145728 // 1024, SMALL=64, LOOK=2,
+                blob=lambda text, sha: self.table if text == inst.GPT_MAIN else self.second),
+                mock.patch.multiple(inst.Edl, total=self.TOTAL, part=4096)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir, self.folder = tmp.name, os.path.join(tmp.name, "backup")
+        some = random.Random("files").randbytes
+        self.files = {"image": some(510) + b"\x55\xaa" + some(900 * S) + bytes(900 * S) + some(1234567),
+                      "lk2nd": b"ANDROID!" + some(5000), "splash": b"SPLASH!!" + some(4000)}
+        self.args = ["--edl", f"{sys.executable} -S {os.path.join(HERE, 'fake-edl.py')}"]
+        for what, data in self.files.items():
+            self.put(what, data)
+            self.args += ["--" + what, os.path.join(self.dir, what)]
+
+    copy = property(lambda self: os.path.join(self.folder, "emmc.bin"))
+
+    def put(self, name, data):
+        with open(os.path.join(self.dir, name), "wb") as f:
+            f.write(data)
+        return os.path.join(self.dir, name)
+
+    def device(self, name, mounted=1):
+        """A ThinkSmart View with Lenovo's Android, which has bytes of its own everywhere."""
+        data = bytearray(random.Random(name).randbytes(self.TOTAL * S))
+        data[:34 * S] = stock_table(self.PERSIST, 64)
+        struct.pack_into("<I", data, self.PERSIST * S + 1024 + 44, mounted)                 # persist is an ext4
+        struct.pack_into("<H", data, self.PERSIST * S + 1024 + 56, 0xEF53)
+        return self.put(name, data)
+
+    def installed(self, was):
+        """What the device has to hold after the install: what it had, and these."""
+        now = bytearray(was)
+        for start, data in ((self.BOOT, self.files["lk2nd"]), (self.SPLASH + 8, self.files["splash"]),
+                            (inst.SYSTEM_START, self.files["image"]), (self.TOTAL - 14, self.second), (0, self.table),
+                            (self.NEW_PERSIST, was[self.PERSIST * S:(self.PERSIST + 64) * S])):
+            data = data.ljust(-(-len(data) // S) * S, b"\0")
+            now[start * S:start * S + len(data)] = data
+        return bytes(now)
+
+    def go(self, device, *args, answers=("yes",), edl_mode=True, **env):
+        """The script with this device connected -> (exit code, what it said). It asks as often as it is answered."""
+        for name in ["log", "calls", "FAKE_REFUSE", "FAKE_SHORT", "FAKE_WRONG"] + ["loader"] * edl_mode:
+            if os.path.exists(f"{device}.{name}"):
+                os.remove(f"{device}.{name}")
+        left, out = list(answers), io.StringIO()
+        with mock.patch.dict(os.environ, FAKE_EMMC=device, **env), contextlib.redirect_stdout(out):
+            code = inst.main([*self.args, "--backup-dir", self.folder, *args], ask=lambda q: left.pop(0))
+        self.assertEqual(left, [], out.getvalue())
+        self.commands = read(device + ".log").decode().splitlines() if os.path.exists(device + ".log") else []
+        return code, out.getvalue()
+
+    def goes(self, *args, **kw):
+        code, said = self.go(*args, **kw)
+        self.assertEqual(code, 0, said)
+        return said
+
+    def stops(self, device, *args, **kw):
+        """The script stops, and this device is as it was. -> what it said"""
+        was = read(device)
+        code, said = self.go(device, *args, **kw)
+        self.assertEqual(code, 1, said)
+        self.assertEqual(read(device), was)
+        return said
+
+    def copied(self, device):
+        """The copy is made, and the first write fails: nothing is written yet."""
+        self.stops(device, answers=("yes", "q"), FAKE_FAIL="ws ")
+
+    def test_copy_install_and_back(self):
+        a = self.device("a")
+        was = read(a)
+        said = self.goes(a)
+        self.assertIn("the whole device is copied", said)
+        self.assertIn(f"--restore {self.folder}", said)              # the way back, as a line that can be used
+        self.assertEqual(read(self.copy), was)
+        self.assertEqual(read(a), self.installed(was))
+        self.goes(a, "--restore", self.folder)
+        self.assertEqual(read(a), was)
+
+    def test_a_part_that_was_read_wrong_is_read_again(self):
+        """The right length, but a late answer of the device is in it."""
+        a = self.device("a")
+        was = read(a)
+        self.assertIn("reads differently every time", self.stops(a, FAKE_WRONG="4096"))
+        self.goes(a, FAKE_WRONG="8192:1", FAKE_SHORT="rs 12288:1", answers=("yes", ""))
+        self.assertEqual(read(self.copy), was)
+
+    def test_what_the_device_refused_is_seen_and_the_next_run_goes_on(self):
+        """edl ends well also when the device refused a write. And wherever a run stops, the next one finishes."""
+        a = self.device("a")
+        was = read(a)
+        self.copied(a)
+        for start in (self.BOOT, self.NEW_PERSIST, self.TOTAL - 14, 0, inst.SYSTEM_START, self.SPLASH + 8):
+            with self.subTest(start):
+                self.put("a", was)
+                code, said = self.go(a, FAKE_REFUSE=str(start))
+                self.assertEqual(code, 1, said)
+                self.assertIn("NOT finished", said)
+                self.assertNotIn("is installed", said)
+                self.goes(a)
+                self.assertEqual(read(a), self.installed(was))
+        self.put("a", was)
+        self.goes(a, FAKE_REFUSE=f"{inst.SYSTEM_START}:1")           # refused once: written again, nothing to ask
+        self.assertEqual(read(a), self.installed(was))
+        self.put("a", was)
+        self.assertIn("NOT finished", self.go(a, FAKE_SHORT=f"ws {inst.SYSTEM_START}")[1])
+        self.assertIn("NOT finished", self.stops(a, "--restore", self.folder, FAKE_REFUSE="0"))
+
+    def test_an_image_that_is_not_one_or_does_not_fit(self):
+        a = self.device("a")
+        self.put("image", bytes(5000))
+        self.assertIn("is not a disk image", self.stops(a, answers=()))
+        self.put("image", bytes(510) + b"\x55\xaa" + bytes(inst.SYSTEM_SECTORS * S))
+        self.assertIn("larger than the system partition", self.stops(a, answers=()))
+
+    def test_the_ticked_application_is_on_the_device(self):
+        a, room = self.device("a"), inst.TICKED_SIZE - len(inst.TICKED_MAGIC)
+        self.put("image", self.files["image"] + inst.TICKED_MAGIC + b"\n" * room)
+        for args, body in ((("--app", "home-companion"), b"home-companion\n"), ((), b"")):     # and not ticked for ever
+            self.goes(a, "--skip-backup", *args)
+            here = read(a)[inst.SYSTEM_START * S + len(self.files["image"]):][:inst.TICKED_SIZE]
+            self.assertEqual(here, inst.TICKED_MAGIC + body.ljust(room, b"\n"))
+
+
+class Spots(unittest.TestCase):
+    def test_where_a_large_file_is_compared(self):
+        """An image is mostly empty: comparing its zeros would not show that it is not there."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "image")
+            with open(path, "wb") as f:
+                f.truncate(40 * inst.LOOK * S)
+                for place in (3, 17, 38):
+                    f.seek(place * inst.LOOK * S)
+                    f.write(b"x")
+            self.assertEqual(inst.spots(path, 4), [(n * inst.LOOK, inst.LOOK) for n in (3, 17, 29, 38)])
+            with open(path, "ab") as f:                              # its last bytes are always looked at
+                f.write(b"end")
+            self.assertEqual(sum(inst.spots(path, 4)[-1]), 40 * inst.LOOK + 1)
+            os.truncate(path, 5 * S + 1)
+            self.assertEqual(inst.spots(path, 4), [(0, 6)])          # a small one whole
 
 
 class Guided(unittest.TestCase):
