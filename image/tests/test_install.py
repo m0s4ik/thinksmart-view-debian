@@ -3,7 +3,9 @@
 """image/tools/install.py against a file that stands for the eMMC (fake-edl.py)."""
 import importlib.util
 import os
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -392,6 +394,31 @@ class Ticked(unittest.TestCase):
             data = f.read()
         self.assertEqual(len(data), inst.TICKED_SIZE)
         self.assertEqual(data, inst.TICKED_MAGIC + b"\n" * (inst.TICKED_SIZE - len(inst.TICKED_MAGIC)))
+
+
+@unittest.skipUnless(shutil.which("curl"), "needs curl")
+class InstallSh(unittest.TestCase):
+    TOOLS = os.path.abspath(os.path.join(HERE, "..", "tools"))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def go(self, *args, script=os.path.join(TOOLS, "install.py"), **env):
+        env = {**os.environ, "TMPDIR": self.tmp, "PYTHONDONTWRITEBYTECODE": "1",
+               "THINKSMART_INSTALL_URL": "file://" + script, **env}
+        return subprocess.run(["/bin/sh", os.path.join(self.TOOLS, "install.sh"), *args], env=env, text=True,
+                              capture_output=True)
+
+    def test_it_runs_in_a_folder_of_its_own(self):
+        """In /tmp anybody can leave a gzip.py, and Python takes what is next to a script for its own."""
+        with open(os.path.join(self.tmp, "gzip.py"), "w") as f:
+            f.write("raise SystemExit('planted')\n")
+        r = self.go("--help")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("--backup-dir", r.stdout)
+        self.assertEqual(os.listdir(self.tmp), ["gzip.py"])          # and nothing is left behind
 
 
 if __name__ == "__main__":

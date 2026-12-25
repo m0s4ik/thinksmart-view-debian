@@ -28,15 +28,16 @@ if [ -z "$PY" ]; then
 fi
 command -v curl >/dev/null 2>&1 || { echo "curl is needed and was not found."; exit 1; }
 
-tmp=$(mktemp "${TMPDIR:-/tmp}/thinksmart-install.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
+# a folder of its own: next to the script Python also looks for its modules, and /tmp is everybody's
+dir=$(mktemp -d "${TMPDIR:-/tmp}/thinksmart-install.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
 trap 'exit 130' INT TERM
-if ! curl -fsSL "$URL" -o "$tmp"; then
+if ! curl -fsSL "$URL" -o "$dir/install.py"; then
     echo "Could not download the installer from $URL: check the connection and run this again."
     exit 1
 fi
 if (exec </dev/tty) 2>/dev/null; then
-    "$PY" "$tmp" "$@" </dev/tty
+    "$PY" "$dir/install.py" "$@" </dev/tty
 else
-    "$PY" "$tmp" "$@"
+    "$PY" "$dir/install.py" "$@"
 fi
