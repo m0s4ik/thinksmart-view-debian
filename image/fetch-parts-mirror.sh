@@ -15,8 +15,8 @@
 #   (MIRROR_CACHE) if you need to rebuild later; a file in it is used when its sum matches.
 # - The initramfs is generated here, with postmarketOS's mkinitfs in a small Alpine arm64 root (apk.static, through
 #   qemu-user-static on other hosts), as the device generates it after `apk upgrade`. It is NOT the initramfs we tested:
-#   that one is postmarketOS initramfs 3.7.2, and the mirror now has 3.12.x (with different early userspace: mdev instead
-#   of eudev, its own command line parsing). An image with it has not been booted on a device yet.
+#   that one is postmarketOS initramfs 3.7.2, and the mirror now has 3.12.x (what differs: docs/kernel.md). One image
+#   with it has booted on one device.
 #
 # Needs root (chroot, mounts), curl, openssl, tar, and qemu-user-static with binfmt on non-arm64 hosts (build.sh sets
 # that up too). Nothing here touches a device. The packages it downloads are not redistributed by this repository.

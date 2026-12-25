@@ -156,7 +156,7 @@ would be far smaller: a possible later improvement.
   has (`fdtdir /`, no `cma=`), to go back (`cp` it over `extlinux.conf` and reboot). `build.sh` accepts only the
   camera DTB whose sha256 is in `driver/s5kc505a/dtb.sha256`, on top of a `boot.tar` whose DTB is the one it was
   patched from: the DTB is what lk2nd boots, and a DTB that does not boot needs someone at the device.
-- **libcamera 0.7.1 from trixie-backports**: `libcamera0.7`, `libcamera-ipa` (the software ISP of the `simple`
+- **libcamera 0.8 from trixie-backports**: `libcamera0.8`, `libcamera-ipa` (the software ISP of the `simple`
   pipeline handler, debayering on the GPU through `mesa-freedreno`) and `gstreamer1.0-libcamera` (`libcamerasrc`);
   their dependencies, `v4l-utils` and `gstreamer1.0-tools` (`gst-launch-1.0`) from trixie; no recommends, no Debian
   Mesa. trixie's own libcamera 0.4 debayers on the CPU and does not follow the sensor's flips. The image keeps
@@ -194,7 +194,7 @@ and more (+24 and +93 packages; no Mesa). An application that needs them install
 ## Generic image
 
 `GENERIC=1` in `config.env` builds an image for **any** ThinkSmart View, with nothing of the person who builds it:
-the kind of image that could one day be built by CI and downloaded. **Not tested on a device yet.** What changes:
+the kind of image that is attached to the releases. One has been booted and set up on one device. What changes:
 
 | | Your own image | `GENERIC=1` |
 |---|---|---|
@@ -289,10 +289,10 @@ pipelines use, `ldd` of libplist, `libdns_sd` and the plugins) or off (no GStrea
 too). Front camera (found from `extlinux.conf`, the module or the camera DTB): no `fdtdir`, exactly one `fdt` naming
 the camera DTB, `cma=128M` once on the `append` line and after `deviceinfo_no_framebuffer=true`, that file in `/boot`, the original DTB still there, both DTBs as pinned in
 `driver/s5kc505a/dtb.sha256`, `extlinux.conf.nocamera` (with `fdtdir /` and no `cma=`), the module's vermagic, `modules.dep` and `modules.alias`,
-`v4l-utils`, libcamera 0.7 from trixie-backports (not 0.4), `ipa/ipa_soft_simple.so` with its signature and
-`soft_ipa_proxy`, no Debian Mesa, the trixie-backports source and no apt pin naming backports, the `dma_heap` udev
+`v4l-utils`, libcamera 0.8 from trixie-backports (not 0.4), `ipa/ipa_softisp.so` with its signature and
+`softisp_ipa_proxy`, no Debian Mesa, the trixie-backports source and no apt pin naming backports, the `dma_heap` udev
 rule (`udevadm verify`), groups `video` and `render`, `ldd` of libcamera (with `libEGL.so.1` and `libGLESv2.so.2`
-resolved for the GPU debayer), the IPA and the GStreamer plugin and `gst-inspect-1.0 libcamerasrc` (0.7) through
+resolved for the GPU debayer), the IPA and the GStreamer plugin and `gst-inspect-1.0 libcamerasrc` (0.8) through
 qemu; without it, `fdtdir /`, no `cma=`, no backports source or `dma_heap` rule (and no GStreamer when the web layer
 and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-version` and, if it comes from
 `fetch-parts-mirror.sh`, our script that repairs the root file system inside it. Generic image: the checks of
@@ -392,7 +392,7 @@ For the front camera, also:
 4. The module, the camera DTB, `fdt` and `cma=128M`, as in
    [driver/s5kc505a](../driver/s5kc505a/README.md#installing) (that page also says how to go back). The module is the
    CI artifact `s5kc505a-7.1.3-msm8953` or built as in [driver/s5kc505a](../driver/s5kc505a/README.md#building).
-5. libcamera 0.7.1 from trixie-backports and the `dma_heap` rule:
+5. libcamera 0.8 from trixie-backports and the `dma_heap` rule:
 
    ```sh
    cat > /etc/apt/sources.list.d/debian-backports.sources <<'EOF'
@@ -403,7 +403,7 @@ For the front camera, also:
    Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
    EOF
    apt update
-   apt install --no-install-recommends v4l-utils libcamera0.7/trixie-backports libcamera-ipa/trixie-backports \
+   apt install --no-install-recommends v4l-utils libcamera0.8/trixie-backports libcamera-ipa/trixie-backports \
        gstreamer1.0-libcamera/trixie-backports gstreamer1.0-tools    # read the list: no Debian Mesa, nothing removed
    echo 'SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"' > /etc/udev/rules.d/70-camera-dma-heap.rules
    udevadm control --reload && udevadm trigger --subsystem-match=dma_heap
