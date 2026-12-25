@@ -29,6 +29,9 @@
   completes its last period with silence, and adds 30 ms more if it closes the pcm right after the drain. `aplay` does
   the first by itself; `ffmpeg -f alsa`, `mpg123` and `mpv` do not. From a shell: `ffmpeg -i FILE -f wav - | aplay`
   ([details](../driver/q6asm/README.md#what-it-does-not-fix)).
+- **Sound in fragments from a program with a small buffer** (rebuilt q6asm modules): the DSP takes 20 to 30 ms ahead,
+  and a buffer that is not longer than that is always empty. Use at least 40 ms, filled before the start; for SDL 2,
+  blocks of 2048 frames ([details](../driver/q6asm/README.md#what-it-does-not-fix)).
 
 ## Wi-Fi
 

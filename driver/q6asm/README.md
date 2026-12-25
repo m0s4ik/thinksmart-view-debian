@@ -46,9 +46,16 @@ other changes to these two files are a comment typo and `devm_kzalloc_obj` conve
   playing: `ffmpeg -i FILE -f wav - | aplay`.
 - **Drain returns about 20 ms before the end**: the position counts the periods that the DSP has taken, not those that
   it has played. A program that closes the pcm right after the drain adds at least 30 ms of silence to the sound.
+- **Small rings play worse than on the stock modules.** The DSP takes 20 to 30 ms ahead. If that is the whole ring,
+  every round is an underrun and almost nothing is heard; the stock modules do not notice underruns, and there such a
+  ring plays. **Ask for at least 40 ms (4 periods of 480 frames) and fill the ring before the start.** 30 ms may be too
+  little, and so may a longer ring if the sound starts after the first period. SDL 2 always starts that way, with a ring
+  of two blocks: blocks of 2048 frames play, 512 or fewer do not, 1024 is not certain. The driver still accepts small
+  rings: a higher minimum would not help a program that starts too early, and would lengthen or refuse rings of two long
+  periods, which play well.
 
-What each program asks for was measured with those of Debian 13 on a made-up card with the limits of this driver, not on
-a device.
+What each program asks for was measured with those of Debian 13 on a made-up card with the limits of this driver, and
+the small rings with this driver on a made-up DSP: not on a device.
 
 ## Building
 
@@ -127,7 +134,9 @@ In this order:
    setting and note what comes out.
 7. dmix: `aplay` of 1 s through a `dmix` pcm on `hw:0,0` ends in about 1 s; two at once both end in time and are
    heard mixed. `/etc/asound.conf` does not use dmix (yet): define a `dmix` pcm to try it.
-8. To roll back: `./install-module.sh restore` and a reboot.
+8. Small rings: `aplay -D hw:0,0 --period-size=480 --buffer-size=1440 FILE` (30 ms). Does it play whole, or in fragments
+   with `underrun!!!` at each round? With 960 (20 ms) fragments are expected.
+9. To roll back: `./install-module.sh restore` and a reboot.
 
 ## Results on the device (2026-11-13)
 
