@@ -426,10 +426,11 @@ fi
 [ -z "$WIFI_COUNTRY" ] || printf '# Wi-Fi regulatory domain (without it cfg80211 uses the restrictive "world" domain)\noptions cfg80211 ieee80211_regdom=%s\n' \
     "$WIFI_COUNTRY" > "$R/etc/modprobe.d/wifi-country.conf"
 if [ "$GENERIC" = 1 ]; then
-    # "uninitialized": systemd makes this device's machine-id at the first boot and treats that boot as the first one
-    # (machine-id(5)). systemd-firstboot would then ask for a locale, keymap and root password on the console of a
-    # device without a keyboard: masked.
-    printf 'uninitialized\n' > "$R/etc/machine-id"; chmod 0444 "$R/etc/machine-id"
+    # empty: systemd makes this device's machine-id at the first boot (machine-id(5)). Not "uninitialized": systemd
+    # would then apply the unit presets too, and Debian's switch on units this image leaves off (systemd-networkd next
+    # to NetworkManager, the wait-online units, ssh.socket). systemd-firstboot, which asks for a locale, keymap and root
+    # password on the console, is masked all the same: there is no keyboard to answer it.
+    : > "$R/etc/machine-id"; chmod 0444 "$R/etc/machine-id"
     in_chroot systemctl mask systemd-firstboot.service
     # anything else made once per machine at install time must not be shared by every device
     rm -f "$R/var/lib/systemd/random-seed" "$R/var/lib/systemd/credential.secret" "$R/var/lib/NetworkManager/secret_key"

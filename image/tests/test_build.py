@@ -317,6 +317,42 @@ class Secrets(unittest.TestCase):
                 self.assertEqual(modes[name], "0o644")
 
 
+class Generic(unittest.TestCase):
+    """The generic image: what is made at the first boot, and nothing that holds back what is installed afterwards."""
+
+    def test_machine_id_and_presets(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "etc/systemd"))
+            code = "\n".join(["set -eu", 'in_chroot() { echo "$*"; }', "GENERIC=1", f"R={d}",
+                              piece("build.sh", r'^if \[ "\$GENERIC" = 1 \]; then\n    # empty: .*?^fi$')])
+            r = subprocess.run(["bash", "-c", code], text=True, capture_output=True)
+            self.assertEqual((r.returncode, r.stdout), (0, "systemctl mask systemd-firstboot.service\n"), r.stderr)
+            # as root PID 1 fills it in; "uninitialized" would also make it apply the presets
+            self.assertEqual(os.stat(os.path.join(d, "etc/machine-id")).st_size, 0)
+            check = "\n".join([function("verify.sh", "ok"), function("verify.sh", "no"), "ERR=0", f"V={d}",
+                               piece("verify.sh", r'^    \[ -f "\$V/etc/machine-id" \].*?(?=^    st=)'),
+                               piece("verify.sh", r'^    grep -rqs .\^disable .*?(?=^    psk=)')])
+
+            def fails():
+                return subprocess.run(["bash", "-c", check], text=True, capture_output=True).stdout.count("FAIL")
+            self.assertEqual(fails(), 0)
+            presets = os.path.join(d, "etc/systemd/system-preset")
+            os.makedirs(presets)
+            with open(os.path.join(presets, "00-some.preset"), "w", encoding="utf-8") as f:
+                f.write("disable *\n")
+            self.assertEqual(fails(), 1)
+            with open(os.path.join(d, "etc/machine-id2"), "w", encoding="utf-8") as f:
+                f.write("uninitialized\n")
+            os.replace(os.path.join(d, "etc/machine-id2"), os.path.join(d, "etc/machine-id"))
+            self.assertEqual(fails(), 2)
+
+    def test_no_preset_against_every_service(self):
+        for folder in ("rootfs", "rootfs-generic"):
+            presets = os.path.join(IMAGE, folder, "etc/systemd/system-preset")
+            for name in os.listdir(presets) if os.path.isdir(presets) else []:
+                self.assertNotRegex(read(os.path.join(presets, name)), r"(?m)^disable \*")
+
+
 class Workflows(unittest.TestCase):
     """bash -e goes on after a command with ! in front, whatever it finds: such a check never fails."""
 

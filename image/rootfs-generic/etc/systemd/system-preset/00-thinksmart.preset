@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Andrea Mattera
-# Generic images only (GENERIC=1). Their machine-id is "uninitialized", so systemd treats the first boot as the
-# first one and applies the unit presets (enable only). Debian's presets would then switch on units that build.sh
-# left off on purpose (systemd-networkd next to NetworkManager, the wait-online units, ssh.socket). The units of this
-# image are enabled by build.sh; at the first boot nothing is added.
-disable *

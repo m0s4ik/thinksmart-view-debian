@@ -201,18 +201,18 @@ the kind of image that could one day be built by CI and downloaded. **Not tested
 | ssh | your key in `/root/.ssh/authorized_keys` | **no key**: sshd runs, but it accepts keys only (`PasswordAuthentication no`), so nobody can log in until a key is put there |
 | root password | yours, or locked | locked (`ROOT_PASSWORD` must be empty) |
 | ssh host keys | kept in `$WORK_DIR/cache/ssh` across builds | **none**; `thinksmart-ssh-keygen.service` runs `ssh-keygen -A` before sshd, on the device |
-| `/etc/machine-id` | kept in the cache | **`uninitialized`**: systemd makes it at the first boot (machine-id(5)); `systemd-firstboot` is masked, so it never waits for answers on the console |
+| `/etc/machine-id` | kept in the cache | **empty**: systemd makes it at the first boot (machine-id(5)); `systemd-firstboot` is masked, so it never waits for answers on the console |
 | host name | `DEVICE_HOSTNAME` | `DEVICE_HOSTNAME` if set; empty: **`thinksmart-xxxxxx`** from the last three bytes of the Wi-Fi MAC, set by `thinksmart-hostname.service` at the first boot (before NetworkManager and avahi), then kept in `/etc/hostname` |
 | partition UUIDs | kept in the cache | new for every build, the same on every device written with that image (see below) |
 | file name, mode | `thinksmart-debian-YYYYMMDD.img`, 0600 | `thinksmart-debian-generic-YYYYMMDD.img`, 0644 |
 
 `build.sh` refuses a generic build with any of those settings filled in rather than ignoring them. `verify.sh` then
 checks that nothing personal is inside: no NetworkManager profile and no PSK or password in its files, no
-`authorized_keys`, root locked, no ssh host keys, machine-id `uninitialized`, no `random-seed`, `credential.secret` or
+`authorized_keys`, root locked, no ssh host keys, an empty machine-id, no `random-seed`, `credential.secret` or
 NetworkManager `secret_key`, no private key anywhere in `/etc`, `/root`, `/var`, `/boot`, `/home`, `/opt`, `/srv` and
-`/usr/local`, nothing in `/root` but `.bashrc`, `.profile` and an empty `.ssh`, the first-boot units enabled, and a
-unit preset `disable *` (with an uninitialized machine-id systemd applies the presets at the first boot, and
-Debian's would switch on units this image leaves off, such as systemd-networkd).
+`/usr/local`, nothing in `/root` but `.bashrc`, `.profile` and an empty `.ssh`, the first-boot units enabled. The
+machine-id is empty rather than `uninitialized`: with that word systemd also applies the unit presets at the first
+boot, and Debian's would switch on units this image leaves off, such as systemd-networkd.
 
 Why sshd stays on: with keys only and no key, it is closed in practice (the firewall lets the LAN reach port 22 and
 sshd only shows its version), and the Wi-Fi setup just has to drop a key in place; no unit has to be switched on
@@ -304,6 +304,15 @@ and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-
 - `apt upgrade` is fine: Debian packages do not touch `/boot` or the 7.1.3 modules.
 
 ## Upgrading without reflashing
+
+### From the generic image v0.6-rc1
+
+It keeps every service that a package installs later switched off:
+
+```sh
+rm /etc/systemd/system-preset/00-thinksmart.preset     # the services installed from now on start by themselves
+systemctl enable --now <service>                       # for each one that is already installed
+```
 
 ### From v0.5 to v0.6
 

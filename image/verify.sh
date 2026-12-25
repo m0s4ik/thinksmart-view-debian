@@ -19,7 +19,7 @@
 # device-mapper on p1 (read-only, removed at the end) run through `udevadm test` with the rules of the image and an
 # empty udev database, as after switch_root from the postmarketOS initramfs.
 # Generic image (GENERIC=1, "image: generic" in /etc/thinksmart-version): no secrets or identities inside (no Wi-Fi
-# profile or PSK, no authorized_keys, root locked, no ssh host keys, machine-id "uninitialized", no private key or PSK
+# profile or PSK, no authorized_keys, root locked, no ssh host keys, an empty machine-id, no private key or PSK
 # anywhere in /etc, /root or /var), and the first-boot units that make them on the device.
 # Prints no secrets (of the Wi-Fi profile it only checks that a PSK is present).
 set -u
@@ -422,7 +422,8 @@ grep -q '^PasswordAuthentication no' "$V/etc/ssh/sshd_config.d/thinksmart.conf" 
 WP=$V/etc/NetworkManager/system-connections/wifi.nmconnection
 if [ "$GENERIC" = 1 ]; then
     echo "-- generic image: nothing of the builder, identities made on the device"
-    [ "$(cat "$V/etc/machine-id")" = uninitialized ] && ok "machine-id \"uninitialized\" (made at the first boot)" || no "machine-id is not \"uninitialized\""
+    [ -f "$V/etc/machine-id" ] && [ ! -s "$V/etc/machine-id" ] && ok "machine-id empty (made at the first boot)" \
+        || no "machine-id: missing or not empty"
     st=$(enabled systemd-firstboot); [ "$st" = masked ] && ok "systemd-firstboot: masked (no prompts on a device without keyboard)" || no "systemd-firstboot: $st"
     [ ! -s "$V/root/.ssh/authorized_keys" ] && ok "no root authorized_keys" || no "root authorized_keys present"
     awk -F: '$1=="root"{found=1; exit !($2 ~ /^[!*]/)} END{if (!found) exit 1}' "$V/etc/shadow" && ok "root password locked" || no "root password set"
@@ -440,8 +441,10 @@ if [ "$GENERIC" = 1 ]; then
     [ -z "$keys" ] && ok "no private key in /etc, /root, /var, /boot, /home, /opt, /srv, /usr/local" || no "private keys: $keys"
     stray=$(find "$V/root" -mindepth 1 ! -name .bashrc ! -name .profile ! -name .ssh 2>/dev/null | sed "s|^$V||" | tr '\n' ' ')
     [ -z "$stray" ] && ok "/root holds only .bashrc, .profile and an empty .ssh" || no "files in /root: $stray"
-    grep -qx 'disable \*' "$V/etc/systemd/system-preset/00-thinksmart.preset" 2>/dev/null \
-        && ok "unit presets: nothing enabled at the first boot beyond what the image enables" || no "no 00-thinksmart.preset with \"disable *\""
+    # apt asks the presets when it installs a service on the device
+    grep -rqs '^disable \*' "$V/etc/systemd/system-preset" \
+        && no "a unit preset keeps off every service installed later" \
+        || ok "no unit preset against the services installed later"
     psk=$(grep -rlsE '^[[:space:]]*(psk|wep-key[0-9]|password)=.' "$V/etc/NetworkManager" "$V/etc/wpa_supplicant" "$V/var/lib/NetworkManager" 2>/dev/null | sed "s|^$V||")
     [ -z "$psk" ] && ok "no Wi-Fi PSK or password in NetworkManager or wpa_supplicant files" || no "Wi-Fi secrets: $psk"
     [ ! -e "$V/etc/NetworkManager/system-connections/wifi.nmconnection" ] && ok "no wifi.nmconnection" || no "wifi.nmconnection present"
