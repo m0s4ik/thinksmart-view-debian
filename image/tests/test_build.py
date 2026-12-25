@@ -458,6 +458,27 @@ class Generic(unittest.TestCase):
                 self.assertNotRegex(read(os.path.join(presets, name)), r"(?m)^disable \*")
 
 
+@unittest.skipUnless(shutil.which("sha256sum"), "sha256sum")
+class Licences(unittest.TestCase):
+    """THIRD-PARTY.md of the image sends the reader to licence texts next to it: they are there, and verify.sh knows."""
+
+    def test_the_texts_it_names(self):
+        docs = "rootfs/usr/share/doc/thinksmart"
+        names = set(re.findall(r"`((?:LICENSE|NOTICE)\.[\w-]+)`", read(f"{docs}/THIRD-PARTY.md")))
+        self.assertEqual(names, {n for n in os.listdir(os.path.join(IMAGE, docs)) if n != "THIRD-PARTY.md"})
+        checked = piece("verify.sh", r"^for f in thinksmart/THIRD-PARTY.md .*?; do$")
+        for name in names:
+            self.assertIn(f"thinksmart/{name} ", checked)
+        # the notices that ISC and BSD-3-Clause want kept, and the text after them
+        for name, notices, text in (
+                ("LICENSE.wireless-regdb", 3, "Permission to use, copy, modify, and/or distribute this software"),
+                ("LICENSE.device-tree", 2, "Redistributions in binary form must reproduce the above copyright")):
+            with self.subTest(name):
+                licence = read(f"{docs}/{name}")
+                self.assertEqual(len(re.findall(r"(?m)^Copyright \(c\) 20\d\d, \w", licence)), notices)
+                self.assertIn(text, licence)
+
+
 class Workflows(unittest.TestCase):
     """bash -e goes on after a command with ! in front, whatever it finds: such a check never fails."""
 

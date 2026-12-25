@@ -497,7 +497,8 @@ check "/usr/local/sbin/thinksmart-splash" test -x "$V/usr/local/sbin/thinksmart-
 check "thinksmart-splash (sh -n)" sh -n "$V/usr/local/sbin/thinksmart-splash"
 check "neutral boot picture" test -s "$V/usr/local/share/thinksmart-splash/debian.splash"
 # What a published image must carry with it (docs/redistribution.md).
-for f in thinksmart/THIRD-PARTY.md thinksmart/LICENSE.qcom thinksmart/NOTICE.qcom mesa-freedreno/copyright; do
+for f in thinksmart/THIRD-PARTY.md thinksmart/LICENSE.qcom thinksmart/NOTICE.qcom thinksmart/LICENSE.wireless-regdb \
+         thinksmart/LICENSE.device-tree alsa-ucm-conf/copyright mesa-freedreno/copyright; do
     check "licence notice: /usr/share/doc/$f" test -s "$V/usr/share/doc/$f"
 done
 check "/usr/local/sbin/thinksmart-app-install" test -x "$V/usr/local/sbin/thinksmart-app-install"

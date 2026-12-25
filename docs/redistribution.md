@@ -8,8 +8,9 @@ profile, key, password or host key. An image built with someone's `config.env` h
 passed on. The published image contains, unmodified, a few firmware files of the device that come with **no licence
 statement** (the table below): they are there only so that the hardware they were shipped with keeps working, as in
 postmarketOS's packages for this device, and are removed if whoever holds the rights asks
-([open an issue](https://github.com/m0s4ik/thinksmart-view-debian/issues)). The same text travels inside the image as
-`/usr/share/doc/thinksmart/THIRD-PARTY.md`.
+([open an issue](https://github.com/m0s4ik/thinksmart-view-debian/issues)). The image carries a shorter version of this
+page, `/usr/share/doc/thinksmart/THIRD-PARTY.md`, with the licence texts next to it
+([below](#what-goes-with-a-published-image)).
 
 **This is not legal advice.** It is a careful reading of the licence statements that come with each component, done
 on 2026-12-09. Where a component has no licence statement, it says so; the absence of a statement is not a permission.
@@ -27,8 +28,10 @@ on 2026-12-09. Where a component has no licence statement, it says so; the absen
 - **Our modules** ([driver/](../driver/): TAS5782M, vcnl4000, venus-core, q6asm, s5kc505a): GPL-2.0-only, their
   source and build recipes are in this repository, at the commit the image says in `/etc/thinksmart-version`. Same
   rule: the source must be offered with the image (the tagged repository is the natural place).
-- **DTBs**: built from the kernel's device tree sources; `apq8053-lenovo-cd-18781y.dts` and `msm8953.dtsi` are
-  **BSD-3-Clause** (keep the copyright notices), like our camera patch.
+- **DTBs**: built from the kernel's device tree sources, so the source of the kernel covers them. Every file there has
+  its own licence. This device's tree is made of `apq8053-lenovo-cd-18781y.dts`, `msm8953.dtsi` and `pm8953.dtsi`
+  (**BSD-3-Clause**, like our camera patch) and `pmi8950.dtsi` (GPL-2.0-only). BSD-3-Clause wants its copyright notices
+  and text with the binary too: they are in the image as `LICENSE.device-tree`.
 
 ## initramfs
 
@@ -51,7 +54,7 @@ tarballs).
 | `qca/nvm_00150100.bin`, `qca/rampatch_00150100.bin` (Bluetooth) | the device's `btnvnpla.bin`, `btfwnpla.tlv` (same repository) | **none**; not in linux-firmware |
 | `tas5728m_dsp_lenovo_cd-18781y.bin` (speaker DSP program) | per that repository's README, "part of kernel driver (`tas5872m.h`)": the register table of Lenovo's own Android kernel driver, turned into a file; our driver loads it with `request_firmware()` and embeds nothing ([driver/tas5782m](../driver/tas5782m/README.md)) | if it really comes from Lenovo's published kernel source, it was released as part of a GPL-2.0 file and can follow GPL-2.0; **the published Lenovo source has not been checked** |
 | `qcom/msm8953/<other phones>/…`, `WCNSS_qcom_wlan_nv.bin` | other devices' vendor files, same package | none; useless on this device |
-| `regulatory.db`, `regulatory.db.p7s` | wireless-regdb (Alpine) | **ISC**: OK, keep the licence text |
+| `regulatory.db`, `regulatory.db.p7s` | wireless-regdb (Alpine) | **ISC**: OK, with its text (in the image as `LICENSE.wireless-regdb`) |
 
 ## Firmware that stays on the device
 
@@ -64,7 +67,8 @@ the stock zap shader lives) does not survive repartitioning, which is why the za
 ## UCM, our files, Mesa, WPE, Debian
 
 - **UCM profiles** (`conf.d/cd-18781y`, `Lenovo/cd-18781y`, `codecs/msm8953-wcd`, postmarketOS `soc-qcom-msm8953`):
-  **BSD-3-Clause** per the package. OK; keep the notice.
+  **BSD-3-Clause** per the package and [their repository](https://github.com/msm8953-mainline/alsa-ucm-conf). OK: the
+  notice to keep is the ALSA project's, which the image has in `/usr/share/doc/alsa-ucm-conf/copyright`.
 - **Our files** (`image/rootfs/`, `rootfs-generic/`, scripts): GPL-3.0-or-later; `msm-firmware-loader.sh` MIT.
   Source: this repository.
 - **`mesa-freedreno`** (our build of Mesa 26.3.3): MIT for the most part (some files under other permissive
@@ -81,8 +85,8 @@ the stock zap shader lives) does not survive repartitioning, which is why the za
 
 | Status | Component |
 |---|---|
-| OK to redistribute | `regulatory.db` (ISC), UCM profiles (BSD-3-Clause), DTBs (BSD-3-Clause), our own files (GPL-3.0-or-later, MIT), `mesa-freedreno` (MIT, with its copyright file) |
-| OK with conditions | kernel and modules (GPL-2.0: complete source with the image, or a written offer), initramfs (GPL programs: the matching Alpine/postmarketOS source), Adreno a530 microcode (linux-firmware `LICENSE.qcom`: binary, unmodified, with licence and notice), Debian packages (their licences; source for the GPL ones), WPE (LGPL, source) |
+| OK to redistribute | `regulatory.db` (ISC), UCM profiles (BSD-3-Clause), our own files (GPL-3.0-or-later, MIT), `mesa-freedreno` (MIT, with its copyright file) |
+| OK with conditions | kernel, modules and DTBs (GPL-2.0: complete source with the image, or a written offer; BSD-3-Clause files in the DTBs: with their notices), initramfs (GPL programs: the matching Alpine/postmarketOS source), Adreno a530 microcode (linux-firmware `LICENSE.qcom`: binary, unmodified, with licence and notice), Debian packages (their licences; source for the GPL ones), WPE (LGPL, source) |
 | No licence statement (published anyway, see the top of this page) | ThinkSmart Wi-Fi firmware and board file (QCA9379), Bluetooth `nvm`/`rampatch`, the a506 zap shader, the other phones' files: extracted from vendor images, no licence; the TAS5782M DSP file: probably GPL-2.0 via Lenovo's kernel source, not verified |
 
 ## What goes with a published image
@@ -96,8 +100,8 @@ A release that carries an image also carries, as files of the same release:
 - the image's SHA-256, and the commit it was built from in `/etc/thinksmart-version`.
 
 Inside the image, `/usr/share/doc/thinksmart/` holds `THIRD-PARTY.md` (this page in short, with an offer of the
-sources on request for three years), `LICENSE.qcom` and `NOTICE.qcom` for the Adreno microcode.
-`image/verify.sh` checks that they are there.
+sources on request for three years), `LICENSE.qcom` and `NOTICE.qcom` for the Adreno microcode, `LICENSE.wireless-regdb`
+for `regulatory.db` and `LICENSE.device-tree` for the device tree. `image/verify.sh` checks that they are there.
 
 `WEB=1` and `AIRPLAY=1` are on in the published image, because the applications people install on it need them: WPE
 WebKit (LGPL, Debian's source package) and Debian's own GStreamer and FFmpeg packages, unmodified. FFmpeg's codecs
