@@ -275,6 +275,48 @@ class Firewall(unittest.TestCase):
                     self.assertEqual("        /etc/nftables.d/app.nft:1:" in out, not good, out)      # where it is
 
 
+@unittest.skipUnless(sys.platform == "linux", "truncate")
+class Secrets(unittest.TestCase):
+    """An image made from config.env holds the Wi-Fi password and the ssh host keys: at no moment can others read it."""
+
+    def build(self, d, generic, verify="0"):
+        """The end of build.sh; what `ls` says of the files while verify.sh and pigz work on them."""
+        os.makedirs(os.path.join(d, "repo/image"))
+        with open(os.path.join(d, "repo/image/verify.sh"), "w", encoding="utf-8") as f:
+            f.write('ls -l "$1" >> "$SEEN"; exit "$VERIFY"\n')
+        with open(os.path.join(d, "thinksmart-debian-1.img.gz.tmp"), "w", encoding="utf-8"):
+            pass                                                    # left by a build that was interrupted
+        code = "\n".join([piece("build.sh", r"^umask \d+$"), "set -eu; step() { :; }",
+                          'pigz() { ls -l "$OUT"/*.img "$OUT"/*.tmp >> "$SEEN"; echo compressed; }',
+                          piece("build.sh", r"^NAME=.*?(?=^sfdisk )"),
+                          piece("build.sh", r'^step "verify"$.*?(?=^\(cd "\$OUT" && sha256sum)')])
+        env = dict(os.environ, OUT=d, TODAY="1", GENERIC=generic, VERIFY=verify, SYSTEM_SECTORS="1",
+                   REPO=os.path.join(d, "repo"), SEEN=os.path.join(d, "seen"))
+        r = subprocess.run(["bash", "-c", code], env=env, text=True, capture_output=True)
+        with open(os.path.join(d, "seen"), encoding="utf-8") as f:
+            seen = [line.split()[0][:10] for line in f]
+        return r, seen, {f: oct(os.stat(os.path.join(d, f)).st_mode & 0o777) for f in os.listdir(d) if ".img" in f}
+
+    def test_with_the_settings_of_somebody(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, seen, modes = self.build(d, "0")
+            self.assertEqual((r.returncode, seen), (0, ["-rw-------"] * 3), r.stderr)
+            self.assertEqual(modes, {"thinksmart-debian-1.img": "0o600", "thinksmart-debian-1.img.gz": "0o600"})
+
+    def test_the_verification_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, seen, modes = self.build(d, "0", verify="1")
+            self.assertEqual((r.returncode, seen), (1, ["-rw-------"]))
+            self.assertEqual(modes, {"thinksmart-debian-1.img": "0o600"})
+
+    def test_generic(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, _, modes = self.build(d, "1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for name in ("thinksmart-debian-generic-1.img", "thinksmart-debian-generic-1.img.gz"):
+                self.assertEqual(modes[name], "0o644")
+
+
 class Workflows(unittest.TestCase):
     """bash -e goes on after a command with ! in front, whatever it finds: such a check never fails."""
 

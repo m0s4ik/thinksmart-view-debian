@@ -647,8 +647,10 @@ step "image ($SYSTEM_SECTORS sectors)"
 NAME=thinksmart-debian-$TODAY.img
 [ "$GENERIC" = 0 ] || NAME=thinksmart-debian-generic-$TODAY.img
 IMG=$OUT/$NAME
-rm -f "$IMG"
-truncate -s $((SYSTEM_SECTORS * 512)) "$IMG"
+# it holds the Wi-Fi password, the hash of the root password and the ssh host keys: for root only from the first byte,
+# also when what follows fails. A generic image has none of them, and anyone may read it at the end
+rm -f "$IMG" "$IMG.gz.tmp"
+(umask 077; truncate -s $((SYSTEM_SECTORS * 512)) "$IMG")
 sfdisk -q "$IMG" <<EOF
 label: dos
 unit: sectors
@@ -682,10 +684,9 @@ step "verify"
 bash "$REPO/image/verify.sh" "$IMG" "$SYSTEM_SECTORS"
 
 step "compressed copy"
-pigz -c -6 "$IMG" > "$IMG.gz.tmp"
+(umask 077; pigz -c -6 "$IMG" > "$IMG.gz.tmp")
 mv "$IMG.gz.tmp" "$IMG.gz"
-# contains the Wi-Fi PSK, the root password hash and the ssh host keys: root only (a generic image has none of them)
-if [ "$GENERIC" = 1 ]; then chmod 0644 "$IMG" "$IMG.gz"; else chmod 0600 "$IMG" "$IMG.gz"; fi
+[ "$GENERIC" = 0 ] || chmod 0644 "$IMG" "$IMG.gz"
 (cd "$OUT" && sha256sum "$NAME" "$NAME.gz" > "$NAME.sha256")
 echo "image:  $IMG ($(du -h --apparent-size "$IMG" | cut -f1), $(du -h "$IMG" | cut -f1) on disk)"
 echo "copy:   $IMG.gz ($(du -h "$IMG.gz" | cut -f1))"
