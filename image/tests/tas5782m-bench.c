@@ -215,8 +215,8 @@ static int place;			/* of the write in the start of a stream; the same when it i
 static bool failed, repeated;		/* the last transfer */
 
 /* What goes wrong: transfers from..to; those of a stretch of time; the write in one place, every time; a volume
- * register, for a time; from one transfer on, everything waits for a timeout. */
-static int fail_from, fail_to, refused_place, refused_reg, stuck_from;
+ * register, for a time; from one transfer on, everything waits for a timeout; one transfer only does. */
+static int fail_from, fail_to, refused_place, refused_reg, stuck_from, timeout_at;
 static double fail_from_ms, fail_to_ms, refused_until_ms;
 static int timeouts;
 static double too_loud_ms;		/* heard at 0 dB instead of the level asked for */
@@ -278,7 +278,7 @@ static int regmap_write(struct regmap *map, unsigned int reg, unsigned int val)
 	sent[transfers++] = (struct pair){ reg, val };
 	pass(0.355);		/* measured: the 1543 writes of a start take about 550 ms */
 
-	if (stuck_from && transfers >= stuck_from) {
+	if ((stuck_from && transfers >= stuck_from) || transfers == timeout_at) {
 		pass(15000);
 		timeouts++;
 		ret = -ETIMEDOUT;
@@ -298,7 +298,7 @@ static int regmap_write(struct regmap *map, unsigned int reg, unsigned int val)
 
 static void bus_well(void)
 {
-	fail_from = fail_to = refused_place = refused_reg = stuck_from = 0;
+	fail_from = fail_to = refused_place = refused_reg = stuck_from = timeout_at = 0;
 	fail_from_ms = fail_to_ms = refused_until_ms = 0;
 }
 
@@ -502,6 +502,8 @@ static void test_refused(void)
 		sound_starts();
 		CHECK(chip_is(&straight), "write %d is refused: the chip is not as it always was", n);
 		CHECK(log_lines == 1 && log_errors == 1, "write %d is refused: not one error in the log", n);
+		CHECK(n != load || too_loud_ms < all_loud_ms + 15, "the last write is refused: %.0f ms more at 0 dB",
+		      too_loud_ms - all_loud_ms);
 		next_sound_after(3100);
 		CHECK(chip_is(&straight), "write %d is refused again: the chip is not as it always was", n);
 		CHECK(now_ms < all_ms + 3, "write %d is refused again: the sound comes %.0f ms later", n, now_ms - all_ms);
@@ -549,6 +551,20 @@ static void test_stuck(void)
 		bus_well();
 		next_sound_after(100);
 		CHECK(chip_is(&right), "bus stuck from transfer %d, then well: the next sound is not right", from[i]);
+	}
+}
+
+/* On a chip that refuses a write every time the load is tried once: one timeout must not leave the stream silent. */
+static void test_one_timeout(void)
+{
+	for (int n = 6; n <= load; n += 47) {
+		module_loaded();
+		refused_place = 5;
+		sound_starts();
+		timeout_at = n;		/* the transfers are counted again from the next sound */
+		next_sound_after(3100);
+		CHECK(timeouts == 1, "timeout at write %d: %d timeouts", n, timeouts);
+		CHECK(heard(), "timeout at write %d: no sound", n);
 	}
 }
 
@@ -608,6 +624,7 @@ static void test_sleep(void)
 static const struct { const char *name; void (*run)(void); } tests[] = {
 	{ "no_errors", test_no_errors }, { "one_error", test_one_error }, { "lost_write", test_lost_write },
 	{ "away", test_away }, { "refused", test_refused }, { "volume", test_volume }, { "stuck", test_stuck },
+	{ "timeout", test_one_timeout },
 	{ "dead", test_dead }, { "remove", test_remove }, { "sleep", test_sleep },
 };
 

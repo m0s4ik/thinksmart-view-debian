@@ -519,7 +519,17 @@ static void tas5782m_do_work(struct work_struct *work)
 	tries = priv->load_lossy ? 1 : TAS5782M_TRIES;
 	while (tas5782m_load(priv, tries > 1)) {
 		tries--;
+		if (!priv->err.stuck) {
+			/* the end of the firmware takes the mute off, at 0 dB */
+			tas5782m_set_book_page(priv, 0x00, 0x00);
+			tas5782m_write(priv, TAS5782M_CTRL3, TAS5782M_MUTE);
+		}
 		msleep(TAS5782M_RETRY_MS);
+	}
+	if (priv->err.stuck && priv->load_lossy) {
+		/* that was the only try: one timeout must not cost the stream */
+		msleep(TAS5782M_RETRY_MS);
+		tas5782m_load(priv, false);
 	}
 	priv->load_lossy = priv->err.lost > 0;
 	if (priv->err.stuck) {

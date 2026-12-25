@@ -79,6 +79,9 @@ class Driver(unittest.TestCase):
     def test_bus_stuck(self):
         self.bench("stuck")
 
+    def test_one_timeout(self):
+        self.bench("timeout")
+
     def test_chip_never_answers(self):
         self.bench("dead")
 
