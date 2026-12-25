@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """Pieces of the scripts that build the image, taken from the files as they are and run on their own: no root, no
 network, no device."""
+import hashlib
 import os
 import re
 import shutil
@@ -459,6 +460,91 @@ class Generic(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum")
+class Download(unittest.TestCase):
+    """build-wpe.sh fetches 50 MB from Debian: an interrupted download, or a version that Debian no longer keeps in its
+    pool, must not need somebody who understands the script."""
+
+    # the servers are folders; one that hangs up in the middle leaves half a file, like curl
+    CURL = r"""curl() {
+    echo "$4" >> asked
+    [ -s "$4" ] || return 22
+    [ ! -e "$SRV/hangs-up" ] || { head -c 100 "$4" > "$3"; return 18; }
+    cp "$4" "$3"
+}
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = tmp.name
+        for name in ("pool", "snapshot", "work"):
+            os.mkdir(os.path.join(self.d, name))
+        self.files = {"wpewebkit_9.orig.tar.xz": b"source " * 100, "wpewebkit_9-1.debian.tar.xz": b"debian " * 100}
+        listed = "".join(f" {hashlib.sha256(c).hexdigest()} {len(c)} {n}\n" for n, c in self.files.items())
+        dsc = f"Version: 9-1\nChecksums-Sha1:\n 00 1 a\nChecksums-Sha256:\n{listed}Files:\n 00 1 a\n"
+        self.files["wpewebkit_9-1.dsc"] = dsc.encode()
+        self.write("pool")
+
+    def write(self, where, files=None):
+        for name, content in (files or self.files).items():
+            with open(os.path.join(self.d, where, name), "wb") as f:
+                f.write(content)
+
+    def fetch(self, dsc_sum=None):
+        lines = piece("build-wpe.sh", r"^  POOL=.*?^    while read .*?done$")
+        lines = re.sub(r"(?m)^  (POOL|SNAPSHOT)=.*$", lambda m: f"{m[1]}=$SRV/{m[1].lower()}", lines)
+        code = "\n".join(["set -euo pipefail", self.CURL, "VER=9-1", lines])
+        good = hashlib.sha256(self.files["wpewebkit_9-1.dsc"]).hexdigest()
+        r = subprocess.run(["bash", "-c", code], cwd=os.path.join(self.d, "work"), text=True, capture_output=True,
+                           env=dict(os.environ, SRV=self.d, SUM=good if dsc_sum is None else dsc_sum))
+        got = {}
+        for name in self.files:
+            if os.path.exists(os.path.join(self.d, "work", name)):
+                with open(os.path.join(self.d, "work", name), "rb") as f:
+                    got[name] = f.read()
+        return r, got
+
+    def test_everything_once(self):
+        for _ in range(2):
+            r, got = self.fetch()
+            self.assertEqual((r.returncode, got), (0, self.files), r.stderr)
+        with open(os.path.join(self.d, "work/asked"), encoding="utf-8") as f:
+            self.assertEqual(len(f.readlines()), 3)
+
+    def test_interrupted(self):
+        self.write("snapshot")
+        self.write(".", {"hangs-up": b""})
+        r, got = self.fetch()
+        self.assertEqual((r.returncode, got), (18, {}))
+        os.unlink(os.path.join(self.d, "hangs-up"))
+        r, got = self.fetch()
+        self.assertEqual((r.returncode, got), (0, self.files), r.stderr)
+
+    def test_half_a_file_with_the_final_name(self):
+        self.write("work", {"wpewebkit_9.orig.tar.xz": self.files["wpewebkit_9.orig.tar.xz"][:100]})
+        r, got = self.fetch()
+        self.assertEqual((r.returncode, got), (0, self.files), r.stderr)
+
+    def test_no_longer_in_the_pool(self):
+        self.write("snapshot")
+        for name in self.files:
+            os.unlink(os.path.join(self.d, "pool", name))
+        r, got = self.fetch()
+        self.assertEqual((r.returncode, got), (0, self.files), r.stderr)
+
+    def test_other_contents(self):
+        r, got = self.fetch(dsc_sum="0" * 64)
+        self.assertEqual((r.returncode != 0, got), (True, {}))
+        self.write("pool", {"wpewebkit_9.orig.tar.xz": b"something else"})
+        r, got = self.fetch()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("wpewebkit_9.orig.tar.xz", got)
+        # WPE_VERSION: no sum of its .dsc, the others from there
+        self.write("pool")
+        r, got = self.fetch(dsc_sum="")
+        self.assertEqual((r.returncode, got), (0, self.files), r.stderr)
+
+
 class Licences(unittest.TestCase):
     """THIRD-PARTY.md of the image sends the reader to licence texts next to it: they are there, and verify.sh knows."""
 
