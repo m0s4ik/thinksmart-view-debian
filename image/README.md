@@ -271,10 +271,11 @@ with `nofail` and a 90 s device timeout; `dmsetup` and the device-mapper udev ru
 no unit requires `local-fs.target` or `/boot`; a **test device-mapper on p1** run through `udevadm test --action=add`
 in a mount namespace with the image's rules and an empty `/run/udev` (it must get `/dev/disk/by-uuid/<p1>` and not
 `SYSTEMD_READY=0`); the image's own `systemd-fstab-generator` (through qemu); kernel, initramfs, DTBs; `modules.dep`
-(TAS5782M, ath10k, accelerometer, `q6asm-dai` with its dependencies); the q6asm modules: the kernel package's (a
-`skip` line) or both rebuilt, with their vermagic and alias; firmware; UCM; enabled and masked services, the boot report (`sh -n`,
-`Type=simple`); the Wi-Fi setup (its files, `thinksmart-setup-boot` enabled and the service itself without
-`[Install]`, `qrencode`, `iw` and `dnsmasq-base`, the empty `setup` chain of `nftables.conf` and its jump, the rules the
+(TAS5782M, ath10k, accelerometer, `q6asm-dai` with its dependencies); the vermagic of every module built from
+`driver/` (the kernel refuses one built for another kernel); the q6asm modules: the kernel package's (a `skip` line)
+or both rebuilt, with their alias; `venus-core`: the kernel package's (a `skip` line) or the rebuilt one; firmware;
+UCM; enabled and masked services, the boot report (`sh -n`, `Type=simple`); the Wi-Fi setup (its files,
+`thinksmart-setup-boot` enabled and the service itself without `[Install]`, `qrencode`, `iw` and `dnsmasq-base`, the empty `setup` chain of `nftables.conf` and its jump, the rules the
 service loads, the Python syntax and example screens with the QR code rendered through qemu, and whether the boot check starts it: only without a
 Wi-Fi profile); keys, Wi-Fi profile (without printing the PSK), `nft -c`; inside the image: Python with venv and the ALSA pcms `speaker` and `default`. GPU: the
 `mesa-freedreno` package, libglvnd's dispatchers and Mesa's vendor file, what the package provides, libgbm's backend

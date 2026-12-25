@@ -169,5 +169,81 @@ class Whole(unittest.TestCase):
                     self.assertTrue(os.path.islink(os.path.join(d, "M/bin")))
 
 
+class Modules(unittest.TestCase):
+    """The kernel refuses a module built for another one: the image would come out with a dead speaker, light sensor,
+    video decoder or camera, and with "VERIFY OK"."""
+
+    OURS = ["snd-soc-tas5782m.ko", "vcnl4000.ko", "venus-core.ko", "q6asm.ko", "q6asm-dai.ko", "s5kc505a.ko"]
+    MAGIC = "vermagic={} SMP preempt mod_unload aarch64"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = tmp.name
+
+    def module(self, path, kernel="7.1.3-msm8953", more=""):
+        path = os.path.join(self.d, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write("\0".join(["\x7fELF", "parm=volume_mode:x", self.MAGIC.format(kernel), more, ""]).encode())
+
+    def checks_of_build(self, camera):
+        """Everything build.sh looks at before it begins."""
+        for name in ("mesa-freedreno_1_arm64.deb", "boot.tar", "modules-7.1.3-msm8953.tar", "firmware.tar", "ucm.tar"):
+            self.module(name)
+        self.module("apq8053-lenovo-cd-18781y-camera.dtb")
+        code = "\n".join(["set -eu", "id() { echo 0; }",
+                          *re.findall(r"^(?:KVER|CAMERA_DTB)=.*$", read("build.sh"), re.M),
+                          function("build.sh", "for_this_kernel"),
+                          piece("build.sh", r"^MESA_DEB=.*?(?=^case \"\$GENERIC\" in$)"), "echo good"])
+        env = dict(os.environ, P=self.d, REPO=os.path.dirname(IMAGE), WEB="0", AIRPLAY="0", CAMERA=camera, PACKAGES="")
+        return subprocess.run(["bash", "-c", code], env=env, text=True, capture_output=True)
+
+    def test_build(self):
+        for name in self.OURS:
+            self.module(name)
+        r = self.checks_of_build("0")
+        self.assertEqual((r.stdout, r.stderr), ("good\n", ""))
+        for name in self.OURS:
+            with self.subTest(name):
+                self.module(name, kernel="6.12.0")
+                r = self.checks_of_build("1" if name == "s5kc505a.ko" else "0")
+                self.assertEqual((r.returncode, r.stdout), (1, ""))
+                self.assertIn(f"/{name} is not built for 7.1.3-msm8953", r.stderr)
+                self.module(name)
+        for name in ("vcnl4000.ko", "venus-core.ko"):               # optional
+            os.unlink(os.path.join(self.d, name))
+        self.assertEqual(self.checks_of_build("0").stdout, "good\n")
+
+    def test_verify(self):
+        """The lines of verify.sh about each module, on a folder with the modules as they are in the image."""
+        where = {"snd-soc-tas5782m.ko": "extra/", "vcnl4000.ko": "extra/", "s5kc505a.ko": "extra/",
+                 "venus-core.ko": "kernel/drivers/media/platform/qcom/venus/",
+                 "q6asm.ko": "kernel/sound/soc/qcom/qdsp6/", "q6asm-dai.ko": "kernel/sound/soc/qcom/qdsp6/"}
+        code = "\n".join([*re.findall(r"^(?:KVER|Q|VENUS)=.*$", read("verify.sh"), re.M), "ERR=0",
+                          *(function("verify.sh", f) for f in ("ok", "no", "for_this_kernel")),
+                          piece("verify.sh", r'^for_this_kernel "\$MD/extra/snd-soc-tas5782m.ko"[^\n]*$'),
+                          piece("verify.sh", r"^rebuilt=0$.*?^fi$"),
+                          piece("verify.sh", r"^if grep -aqs 'intree=Y' \"\$VENUS\"; then$.*?^fi$"),
+                          piece("verify.sh", r'^ *for_this_kernel "\$MD/extra/s5kc505a.ko"[^\n]*$'),
+                          piece("verify.sh", r'^if \[ -e "\$MD/extra/vcnl4000.ko" \]; then$.*?^fi$')])
+
+        def failed():
+            out = subprocess.run(["bash", "-c", code], env=dict(os.environ, MD=self.d), text=True,
+                                 capture_output=True).stdout
+            return re.findall(r"^  FAIL  ([^ :]*).*vermagic", out, re.M), out
+
+        for name in self.OURS:
+            self.module(where[name] + name)
+        self.assertEqual(failed()[0], [])
+        for name in self.OURS:
+            with self.subTest(name):
+                self.module(where[name] + name, kernel="6.12.0")
+                self.assertEqual(failed()[0], [name])
+                self.module(where[name] + name)
+        self.module(where["venus-core.ko"] + "venus-core.ko", more="intree=Y")      # the kernel package's: optional
+        self.assertIn("  skip  kernel package's venus-core", failed()[1])
+
+
 if __name__ == "__main__":
     unittest.main()

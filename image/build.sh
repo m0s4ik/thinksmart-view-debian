@@ -167,6 +167,13 @@ initrd_version() {  # INITRAMFS_PKG_VERSION of a postmarketOS initramfs (gzip or
         28b52ffd) zstd -dcq "$1" ;;
     esac 2>/dev/null | cpio -i --quiet --to-stdout init 2>/dev/null | sed -n 's/^INITRAMFS_PKG_VERSION="\(.*\)"$/\1/p' | head -n1
 }
+for_this_kernel() {  # for_this_kernel MODULE...: the kernel of the image refuses a module built for another one
+    local f
+    for f in "$@"; do
+        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$f" || \
+            { echo "$f is not built for $KVER (vermagic)" >&2; exit 1; }
+    done
+}
 install_file() {  # install_file SRC DEST: keeps the executable bit
     mkdir -p "$(dirname "$2")"
     if [ -x "$1" ]; then install -m 0755 "$1" "$2"; else install -m 0644 "$1" "$2"; fi
@@ -199,8 +206,7 @@ case "$CAMERA" in
     1)  for f in s5kc505a.ko "$CAMERA_DTB"; do
             [ -s "$P/$f" ] || { echo "CAMERA=1 but no $P/$f: see driver/s5kc505a/README.md" >&2; exit 1; }
         done
-        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$P/s5kc505a.ko" || \
-            { echo "$P/s5kc505a.ko is not built for $KVER (vermagic)" >&2; exit 1; }
+        for_this_kernel "$P/s5kc505a.ko"
         want=$(awk -v f="$CAMERA_DTB" '$2 == f {print $1}' "$REPO/driver/s5kc505a/dtb.sha256")
         [ "$(sha256sum < "$P/$CAMERA_DTB" | cut -d' ' -f1)" = "$want" ] || \
             { echo "$P/$CAMERA_DTB is not the one in driver/s5kc505a/dtb.sha256: rebuild it (driver/s5kc505a)" >&2; exit 1; }
@@ -215,6 +221,9 @@ fi
 for f in boot.tar modules-$KVER.tar firmware.tar ucm.tar snd-soc-tas5782m.ko; do
     [ -s "$P/$f" ] || { echo "missing $P/$f (see docs/kernel.md)" >&2; exit 1; }
 done
+for f in snd-soc-tas5782m.ko vcnl4000.ko venus-core.ko; do      # the last two are optional
+    [ ! -s "$P/$f" ] || for_this_kernel "$P/$f"
+done
 # the old driver (before 2026-11-03) has no hardware volume: thinksmart-audio would fall back to the softvol
 if ! grep -aq 'parm=volume_mode:' "$P/snd-soc-tas5782m.ko" && [ "${ALLOW_OLD_TAS5782M:-}" != 1 ]; then
     echo "$P/snd-soc-tas5782m.ko is the old driver (no volume_mode parameter): rebuild it from driver/tas5782m" >&2
@@ -224,9 +233,8 @@ fi
 # audio stream modules (optional, driver/q6asm): both rebuilt ones or neither, checked before the long build
 Q6ASM=0
 if [ -s "$P/q6asm.ko" ] && [ -s "$P/q6asm-dai.ko" ]; then
+    for_this_kernel "$P/q6asm.ko" "$P/q6asm-dai.ko"
     for f in q6asm.ko q6asm-dai.ko; do
-        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$P/$f" || \
-            { echo "$P/$f is not built for $KVER (vermagic)" >&2; exit 1; }
         ! grep -aq 'intree=Y' "$P/$f" || \
             { echo "$P/$f is the kernel package's module, not the rebuilt one (driver/q6asm)" >&2; exit 1; }
     done

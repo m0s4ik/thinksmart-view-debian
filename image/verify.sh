@@ -5,10 +5,10 @@
 #   bash image/verify.sh <image> [sectors]        (run by build.sh before compressing)
 # Opens the image read-only through loop devices and checks: size, MBR, p1 features (lk2nd), UUIDs in extlinux.conf
 # and fstab, deviceinfo_no_framebuffer=true on the kernel command line (no 10 s wait for fb0 in the initramfs), the
-# TAS5782M module in modules.dep, the q6asm modules (the kernel package's, or both rebuilt from driver/q6asm),
-# firmware, UCM, enabled services, users and keys, Wi-Fi profile, Python and the ALSA configuration (through qemu);
-# the boot report; the reduced Mesa (package, libglvnd vendor, no Debian Mesa or LLVM; EGL and GBM loaded through
-# qemu); the web layer and the AirPlay runtime, on or off. Front camera
+# TAS5782M module in modules.dep, the q6asm modules (the kernel package's, or both rebuilt from driver/q6asm), every
+# module built from driver/ made for this kernel, firmware, UCM, enabled services, users and keys, Wi-Fi profile, Python
+# and the ALSA configuration (through qemu); the boot report; the reduced Mesa (package, libglvnd vendor, no Debian Mesa
+# or LLVM; EGL and GBM loaded through qemu); the web layer and the AirPlay runtime, on or off. Front camera
 # (CAMERA=1, found from extlinux.conf, the module or the camera DTB): `fdt` instead of `fdtdir`, `cma=` on the command
 # line, the DTBs, the module, libcamera 0.8 from trixie-backports with its software ISP and libcamerasrc (loaded through
 # qemu, libcamera linked to libglvnd's EGL and GLES for the GPU debayer), the trixie-backports source, the dma_heap udev
@@ -60,6 +60,12 @@ loop_attach() {  # loop_attach IMG START SIZE [losetup options]: one partition (
     dev=$(losetup -f | awk '{print $1}')
     [ -b "$dev" ] || mknod -m 0660 "$dev" b 7 "${dev#/dev/loop}"
     losetup "$@" -o $((start * 512)) --sizelimit $((size * 512)) "$dev" "$img" && echo "$dev"
+}
+for_this_kernel() {  # for_this_kernel MODULE NAME: the kernel of the image refuses a module built for another one
+    local vm
+    vm=$(grep -ao 'vermagic=[^[:cntrl:]]*' "$1" 2>/dev/null)
+    [ "$vm" = "vermagic=$KVER SMP preempt mod_unload aarch64" ] && ok "$2: $vm" \
+        || no "$2: vermagic '${vm#vermagic=}', expected $KVER"
 }
 inside() { chroot "$V" /usr/bin/env -i PATH=/usr/sbin:/usr/bin HOME=/tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "$@"; }
 enabled() { systemctl --root="$V" is-enabled "$1" 2>/dev/null; }
@@ -181,6 +187,7 @@ MD=$V/usr/lib/modules/$KVER
 grep -q '^extra/snd-soc-tas5782m.ko:' "$MD/modules.dep" && ok "modules.dep: extra/snd-soc-tas5782m.ko" || no "modules.dep without tas5782m"
 grep -q 'tas5782m' "$MD/modules.alias" && ok "modules.alias: tas5782m" || no "modules.alias without tas5782m"
 grep -aq 'parm=volume_mode:' "$MD/extra/snd-soc-tas5782m.ko" && ok "tas5782m with hardware volume" || no "tas5782m is the old driver (no hardware volume)"
+for_this_kernel "$MD/extra/snd-soc-tas5782m.ko" snd-soc-tas5782m.ko
 [ -z "$(find "$MD/extra" -name "*dbg*")" ] && ok "no -dbg module" || no "-dbg module present"
 grep -q '^kernel/drivers/net/wireless/ath/ath10k/ath10k_sdio.ko' "$MD/modules.dep" && ok "modules.dep: ath10k_sdio" || no "ath10k_sdio"
 for m in bmc150-accel-i2c bmc150-accel-core; do
@@ -223,12 +230,16 @@ if [ "$rebuilt" = 0 ]; then
 elif [ "$rebuilt" = 1 ]; then
     no "q6asm and q6asm-dai: one rebuilt, one from the kernel package"
 else
-    for f in q6asm.ko q6asm-dai.ko; do
-        vm=$(grep -ao 'vermagic=[^[:cntrl:]]*' "$Q/$f" 2>/dev/null)
-        [ "$vm" = "vermagic=$KVER SMP preempt mod_unload aarch64" ] && ok "$f rebuilt (driver/q6asm): $vm" \
-            || no "$f: vermagic '${vm#vermagic=}', expected $KVER"
-    done
+    for f in q6asm.ko q6asm-dai.ko; do for_this_kernel "$Q/$f" "$f rebuilt (driver/q6asm)"; done
     grep -q 'qcom,q6asm-dais' "$MD/modules.alias" && ok "modules.alias: qcom,q6asm-dais" || no "modules.alias without qcom,q6asm-dais"
+fi
+# video decoder: the kernel package's venus-core (it does not start with our firmware), or the one of driver/venus
+VENUS=$MD/kernel/drivers/media/platform/qcom/venus/venus-core.ko
+if grep -aqs 'intree=Y' "$VENUS"; then
+    VENUS=
+    echo "  skip  kernel package's venus-core: no hardware video decoder (optional, driver/venus)"
+else
+    for_this_kernel "$VENUS" "venus-core.ko rebuilt (driver/venus)"
 fi
 
 echo "-- front camera"
@@ -268,8 +279,7 @@ if grep -Eq '^[[:space:]]*fdt[[:space:]]' "$E" || [ -e "$MD/extra/s5kc505a.ko" ]
         no_fb_wait "$NC" && ok "extlinux.conf.nocamera: $NO_FB_WAIT once on the kernel command line" \
             || no "extlinux.conf.nocamera: not exactly one deviceinfo_no_framebuffer=, expected $NO_FB_WAIT"
     fi
-    vm=$(grep -ao 'vermagic=[^[:cntrl:]]*' "$MD/extra/s5kc505a.ko" 2>/dev/null)
-    [ "$vm" = "vermagic=$KVER SMP preempt mod_unload aarch64" ] && ok "s5kc505a.ko: $vm" || no "s5kc505a.ko: vermagic '${vm#vermagic=}', expected $KVER"
+    for_this_kernel "$MD/extra/s5kc505a.ko" s5kc505a.ko
     grep -q '^extra/s5kc505a.ko:' "$MD/modules.dep" && ok "modules.dep: extra/s5kc505a.ko" || no "modules.dep without s5kc505a"
     grep -q 'samsung,s5kc505a' "$MD/modules.alias" && ok "modules.alias: samsung,s5kc505a" || no "modules.alias without s5kc505a"
     for p in v4l-utils gstreamer1.0-tools; do
@@ -370,6 +380,7 @@ if grep -q '^AirPlay runtime: GStreamer' "$V/etc/thinksmart-version"; then
     done
     ! installed gstreamer1.0-plugins-bad && ok "not the whole gstreamer1.0-plugins-bad (GTK, onnxruntime, ...)" \
         || no "gstreamer1.0-plugins-bad installed"
+    [ -n "$VENUS" ] || echo "  skip  no hardware decoder for screen mirroring (driver/venus); sound does not need it"
 else
     AIRPLAY=0
     if [ "$WEB" = 0 ] && [ "$CAMERA" = 0 ]; then
@@ -500,6 +511,7 @@ grep -q '^Type=simple$' "$V/etc/systemd/system/thinksmart-boot-report.service" &
     && ok "thinksmart-boot-report.service: Type=simple, DefaultDependencies=no" || no "thinksmart-boot-report.service"
 grep -q "^SLOW_TOTAL=[0-9]" "$V/etc/default/thinksmart-boot-report" && ok "/etc/default/thinksmart-boot-report" || no "/etc/default/thinksmart-boot-report"
 if [ -e "$MD/extra/vcnl4000.ko" ]; then
+    for_this_kernel "$MD/extra/vcnl4000.ko" vcnl4000.ko
     grep -q '^extra/vcnl4000.ko:' "$MD/modules.dep" && ok "modules.dep: extra/vcnl4000.ko (light sensor)" || no "vcnl4000.ko not in modules.dep"
 else
     echo "  skip  no vcnl4000.ko: image without the light sensor (optional)"
