@@ -570,8 +570,12 @@ static int s5kc505a_set_ctrl(struct v4l2_ctrl *ctrl)
 					     exposure_max));
 	}
 
-	/* Controls are applied when the sensor is powered up for streaming */
-	if (!pm_runtime_get_if_active(s5kc505a->dev))
+	/*
+	 * Controls are applied when the sensor is powered up for streaming.
+	 * Not in the second it keeps its power after a stop: the next start
+	 * writes them all, and a failed write would leave them half changed.
+	 */
+	if (!pm_runtime_get_if_in_use(s5kc505a->dev))
 		return 0;
 
 	switch (ctrl->id) {
@@ -599,10 +603,7 @@ static int s5kc505a_set_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_HBLANK:
 	case V4L2_CID_PIXEL_RATE:
 	case V4L2_CID_LINK_FREQ:
-		/*
-		 * Read-only, follow the mode; set_pad_format updates them
-		 * and can do so while the sensor is still runtime active.
-		 */
+		/* Read-only, follow the mode: nothing to write */
 		ret = 0;
 		break;
 	default:
@@ -812,15 +813,17 @@ static int s5kc505a_set_pad_format(struct v4l2_subdev *sd,
 				      width, height,
 				      fmt->format.width, fmt->format.height);
 
+	/* Before the state changes: a refused format must leave the old one */
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
+	    s5kc505a->mode != mode && v4l2_subdev_is_streaming(sd))
+		return -EBUSY;
+
 	s5kc505a_update_pad_format(s5kc505a, mode, &fmt->format);
 	*v4l2_subdev_state_get_format(state, 0) = fmt->format;
 	*v4l2_subdev_state_get_crop(state, 0) = mode->crop;
 
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY || s5kc505a->mode == mode)
 		return 0;
-
-	if (v4l2_subdev_is_streaming(sd))
-		return -EBUSY;
 
 	s5kc505a->mode = mode;
 

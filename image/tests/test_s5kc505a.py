@@ -64,9 +64,24 @@ class Camera(unittest.TestCase):
             self.assertEqual(steps[-1].ret, 0)
             self.assertEqual(steps[-1].sent, steps[-1].declared)
 
+    def test_a_format_refused_while_streaming_leaves_the_old_one(self):
+        steps = self.camera("start", "1304x980", "2608x1960", "stop", "start", "stop", "1304x980", "start")
+        self.assertEqual(steps[1], Step(-errno.EBUSY, *steps[0][1:]))
+        self.assertEqual(steps[2], steps[0])  # the size it already has
+        self.assertEqual(steps[4], steps[0])
+        self.assertEqual(steps[7], Step(0, *["1304x980 order 0 exposure 2000"] * 2))
+
     def test_the_flips_do_not_move_while_streaming(self):
         steps = self.camera("start", "hflip=1", "vflip=1")
         self.assertEqual(steps[1:], [Step(-errno.EBUSY, *steps[0][1:])] * 2)
+
+    def test_settings_after_a_stop_do_not_need_the_sensor(self):
+        # The sensor keeps its power for a second, but what is set then goes to it at the next start
+        for setting, picture in (("hflip=1!", "2608x1960 order 1 exposure 2000"),
+                                 ("1296x736!", "1296x736 order 0 exposure 780")):
+            steps = self.camera("start", "stop", setting, "start")
+            self.assertEqual((steps[2].ret, steps[2].declared), (0, picture))
+            self.assertEqual(steps[3], Step(0, picture, picture))
 
 
 if __name__ == "__main__":

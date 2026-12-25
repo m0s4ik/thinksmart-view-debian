@@ -259,8 +259,8 @@ commit `fe9c0a58`, `kernel/patches/0402-media-i2c-add-samsung-s5kc505a-sensor-dr
 Chan). `s5kc505a.c` started as the file those two patches create (sha256 `d044ecca…07946fe25`); this repository adds
 the horizontal and vertical flip controls (register 0x0101) with the Bayer order that follows them, so that libcamera
 can turn the upside-down read-out in the sensor, and corrects what an error left behind: after one failed stop or
-power-up the camera starts again (tried on this kernel with a simulated sensor, not on a device).
-`git log driver/s5kc505a/s5kc505a.c` has the changes. It is
+power-up the camera starts again, and settings the sensor did not take are not the ones the driver declares (tried on
+this kernel with a simulated sensor, not on a device). `git log driver/s5kc505a/s5kc505a.c` has the changes. It is
 **GPL-2.0-only** like the other drivers here (header `SPDX-License-Identifier: GPL-2.0`); the binding
 (`0401`) is `GPL-2.0-only OR BSD-2-Clause`. The device tree patch follows jethac's `0403`, rewritten for the 7.1.3
 source (the original does not apply to it) and with `rotation = <180>` instead of 270; it is **BSD-3-Clause**, like the
