@@ -32,6 +32,7 @@ and what to do when something stops half way: docs/flashing.md.
 """
 import argparse
 import base64
+import contextlib
 import gzip
 import hashlib
 import os
@@ -725,35 +726,80 @@ def demo_files(folder):
     return out
 
 
+def on_disk(f):
+    """The file really on the disk, not only in memory: what follows destroys the other copy of it."""
+    f.flush()
+    os.fsync(f.fileno())
+
+
+def put(path, data):
+    """A small file, whole or not there."""
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+        on_disk(f)
+    os.replace(path + ".tmp", path)
+
+
+def copy_files(folder):
+    """What there is of a copy in this folder: all of it, or as far as it got (and the parts of an unfinished one)."""
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    return [os.path.join(folder, n) for n in names if re.fullmatch(r"emmc\.bin(\.tmp)?|part-\d{8}\.bin", n)]
+
+
+def complete(folder, total):
+    """The whole copy in this folder, or None."""
+    out = os.path.join(folder, "emmc.bin")
+    whole = os.path.exists(out + ".sha256") and os.path.exists(out) and os.path.getsize(out) == total * SECTOR
+    return out if whole else None
+
+
+def room(folder, total, part):
+    """Bytes a copy in this folder still takes: what was read already counts, one part is there twice for a while."""
+    if complete(folder, total):
+        return 0
+    have = sum(os.path.getsize(f) for f in copy_files(folder) if not f.endswith("emmc.bin"))
+    return max(0, total * SECTOR - have) + part * SECTOR
+
+
 def backup(edl, folder):
-    """The whole eMMC into folder/emmc.bin, with its checksum. Parts already read are kept between runs."""
-    out, total, part = os.path.join(folder, "emmc.bin"), edl.total, edl.part
-    if os.path.exists(out) and os.path.getsize(out) == total * SECTOR and os.path.exists(out + ".sha256"):
+    """The whole eMMC into folder/emmc.bin, with its checksum. It is read in parts, and each one is on the disk before
+    the next is read: a copy that was interrupted goes on from there."""
+    out = os.path.join(folder, "emmc.bin")
+    tmp = out + ".tmp"
+    if complete(folder, edl.total):
         note("ok", f"already complete: {out}")
         return out
-    free = shutil.disk_usage(folder).free
-    done = sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder) if f.startswith("part-") and f.endswith(".bin"))
-    if free + done < (total + part) * SECTOR:
-        raise Stop(f"the backup needs {(total + part) * SECTOR >> 30} GB in {folder}, {free >> 30} GB are free")
-    starts = list(range(0, total, part))
-    for n, start in enumerate(starts, 1):
-        count = min(part, total - start)
-        path = os.path.join(folder, f"part-{start:08d}.bin")
-        if not (os.path.exists(path) and os.path.getsize(path) == count * SECTOR):
-            edl.read(start, count, path, f"Backup, part {n} of {len(starts)}", places=2)
-    status("Backup: joining the parts ...")
-    h = hashlib.sha256()
-    with open(out + ".tmp", "wb") as o:              # one part at a time, so that 8 GB more are not needed
-        for start in starts:
+    if os.path.exists(out):                          # not whole, but it may be all that is left of what a device had
+        n = next(n for n in range(1, 1000) if not os.path.exists(f"{out}.{n}"))
+        os.rename(out, f"{out}.{n}")
+        note("warn", f"{out} was never finished: it is kept as emmc.bin.{n}, and the device is copied again")
+    need, free = room(folder, edl.total, edl.part), shutil.disk_usage(folder).free
+    if free < need:
+        raise Stop(f"the backup needs {-(-need >> 30)} GB more in {folder}, {free >> 30} GB are free")
+    starts = range(0, edl.total, edl.part)
+    have = os.path.getsize(tmp) // SECTOR if os.path.exists(tmp) else 0
+    with open(tmp, "r+b" if have else "wb") as o:
+        for n, start in enumerate(starts, 1):
+            count = min(edl.part, edl.total - start)
             path = os.path.join(folder, f"part-{start:08d}.bin")
+            if have >= start + count and not os.path.exists(path):
+                continue                             # it is in there already, and was on the disk before its file went
+            if not (os.path.exists(path) and os.path.getsize(path) == count * SECTOR):
+                edl.read(start, count, path, f"Backup, part {n} of {len(starts)}", places=2)
+            o.seek(start * SECTOR)
+            o.truncate()
             with open(path, "rb") as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    h.update(chunk)
-                    o.write(chunk)
+                shutil.copyfileobj(f, o, 1 << 20)
+            on_disk(o)
             os.remove(path)
-    os.replace(out + ".tmp", out)
-    with open(out + ".sha256", "w") as f:
-        f.write(f"{h.hexdigest()}  emmc.bin\n")
+            have = start + count
+    status("Backup: its checksum (a minute) ...")
+    put(out + ".sha256", f"{sha256(tmp)}  emmc.bin\n".encode())
+    os.replace(tmp, out)
+    with contextlib.suppress(OSError):               # the new name too, on a disk that can do that
+        fd = os.open(folder, os.O_RDONLY)
+        os.fsync(fd)
+        os.close(fd)
     note("ok", f"Backup complete: {out}")
     say(paint("    Keep it: it is the only way back to what was on the device.", DIM))
     return out
@@ -891,9 +937,8 @@ def install(args, edl, ask=input):
     main, tail = blob(GPT_MAIN, GPT_MAIN_SHA), blob(GPT_BACKUP, GPT_BACKUP_SHA)
     first, second, persist = (os.path.join(args.backup_dir, name)
                               for name in ("gpt-main.bin", "gpt-backup.bin", "persist-original.bin"))
-    for path, data in ((first, main), (second, tail)):
-        with open(path, "wb") as f:
-            f.write(data)
+    put(first, main)
+    put(second, tail)
     old = []
     if full and state != "installed":
         # the old persist (calibration files of Android) lies inside the new `system`: carried over from the copy
@@ -936,14 +981,13 @@ def install(args, edl, ask=input):
 
 
 def restore(args, edl, ask=input):
-    full = os.path.join(args.restore, "emmc.bin")
-    if not os.path.exists(full) or os.path.getsize(full) != edl.total * SECTOR:
-        raise Stop(f"{full} is not a complete backup")
-    with open(full + ".sha256") as f:
-        want = f.read().split()[0]
+    full = complete(args.restore, edl.total)
+    if not full:
+        raise Stop(f"{args.restore} has no complete backup: it takes the whole emmc.bin and its emmc.bin.sha256")
     status("Checking the backup (a minute) ...")
-    if sha256(full) != want:
-        raise Stop(f"{full} does not match its checksum: not written")
+    with open(full + ".sha256") as f:
+        if f.read().split()[:1] != [sha256(full)]:
+            raise Stop(f"{full} does not match its checksum: not written")
     note("ok", "The backup is whole")
     edl.find_device(os.path.join(args.restore, "gpt-now.bin"))
     if not args.yes:
@@ -992,8 +1036,8 @@ def main(argv=None, ask=input):
             return 0
         banner("Debian  ·  install" if UTF else "Debian - install")
         os.makedirs(args.backup_dir, exist_ok=True)
-        have = os.path.exists(os.path.join(args.backup_dir, "emmc.bin.sha256"))
-        need = 3 + (0 if args.skip_backup or args.dry_run or have else 9)
+        copy = 0 if args.skip_backup or args.dry_run else room(args.backup_dir, Edl.total, Edl.part)
+        need = 3 - (-copy >> 30)                     # GB, rounded up; 3 for the image, packed and unpacked
         free = shutil.disk_usage(args.backup_dir).free >> 30
         intro(f"{need} GB of disk in {os.path.abspath(args.backup_dir)}", need, free, dry=args.dry_run)
         if free < need:
@@ -1026,10 +1070,14 @@ def main(argv=None, ask=input):
         say()
         note("stop", "Stopped: " + str(e).replace(": ", ":\n    ", 1) if len(str(e)) > 70 else f"Stopped: {e}")
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         say()
         note("warn", "Interrupted. Nothing is lost: run it again to go on from here.")
         return 130
+    except OSError as e:                             # the disk is full, or a folder that cannot be written
+        say()
+        note("stop", f"Stopped: {e}")
+        return 1
     return 0
 
 
@@ -1039,7 +1087,7 @@ def demo(args, ask=input):
     banner("Debian  \u00b7  demo" if UTF else "Debian - demo")
     note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")
     shown = os.path.abspath("thinksmart-backup")
-    intro(f"12 GB of disk in {shown}", 0, 0)
+    intro(f"11 GB of disk in {shown}", 0, 0)
     note("ok", "edl, the program that talks to the device")
     say()
     explain("Nothing is written to the device before you type yes.")

@@ -62,7 +62,7 @@ From a clone of the repository it is `python3 image/tools/install.py` with the s
 `--image IMAGE.img.gz --lk2nd lk2nd.img` uses your own files, with nothing downloaded.
 
 It opens with what is needed (the device, its power supply, a USB-A to USB-C cable; it checks the disk space,
-about 12 GB, and `edl`, which it offers to install into `./edl-venv` when none starts) and then leads through four
+about 11 GB, and `edl`, which it offers to install into `./edl-venv` when none starts) and then leads through four
 steps, saying at each one what comes next: the download, connecting the device (it shows the buttons to press and
 waits until the device is on USB, with what usually is wrong when it does not appear), the backup and the install,
 each with its progress. A dropped connection is said, with what to do, and the script goes
@@ -76,6 +76,10 @@ finished. `--splash PICTURE.splash` writes your own boot picture,
 `--no-splash` leaves the one on the device. The script alone is enough, without a clone of the repository. After
 the restart the device opens its
 setup ([wifi-setup.md](wifi-setup.md)).
+
+A copy that was interrupted goes on from the parts that are there. If Android was started in between, the copy holds its
+data as of two moments: begin again with an empty folder for one that holds together. The beginning and the end of every
+part are read twice and compared.
 
 `--app ID` has that application's box already ticked in the setup; the image is the same for everybody, the script
 writes the choice into the image file first (and a run without `--app` clears it again). Which applications there are:

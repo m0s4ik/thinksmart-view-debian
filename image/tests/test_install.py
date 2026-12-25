@@ -8,6 +8,7 @@ import io
 import os
 import random
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -114,6 +115,9 @@ class Flow(unittest.TestCase):
 
     def test_no_means_no(self):
         self.assertEqual(self.run_install("--skip-backup", answers=["no"]), 1)
+        self.assertEqual(self.at(790528, 8), bytes(8))
+        with mock.patch.object(inst, "confirm", side_effect=EOFError):          # nobody at a keyboard
+            self.assertEqual(self.run_install("--skip-backup"), 130)
         self.assertEqual(self.at(790528, 8), bytes(8))
 
     def test_stock_to_installed(self):
@@ -243,6 +247,10 @@ class Whole(unittest.TestCase):
         self.assertEqual(read(device), was)
         return said
 
+    def parts_read(self):
+        """Where the parts of the copy begin that were read in the last run (everything else that is read is small)."""
+        return [int(c.split()[1]) for c in self.commands if c.startswith("rs ") and int(c.split()[2]) > 64]
+
     def copied(self, device):
         """The copy is made, and the first write fails: nothing is written yet."""
         self.stops(device, answers=("yes", "q"), FAKE_FAIL="ws ")
@@ -257,6 +265,53 @@ class Whole(unittest.TestCase):
         self.assertEqual(read(a), self.installed(was))
         self.goes(a, "--restore", self.folder)
         self.assertEqual(read(a), was)
+
+    def test_a_copy_cut_short_is_never_covered(self):
+        a = self.device("a")
+        was = read(a)
+        self.copied(a)
+        os.truncate(self.copy, 9000 * S)
+        said = self.goes(a)
+        self.assertIn("kept as emmc.bin.1", said)
+        self.assertEqual(read(self.copy + ".1"), was[:9000 * S])
+        self.assertEqual(read(a), self.installed(was))
+
+    def test_a_part_is_deleted_only_when_it_is_on_the_disk(self):
+        """Otherwise a power cut right after the copy takes it, and the device has been written by then."""
+        a, seen, sync, remove = self.device("a"), [], os.fsync, os.remove
+
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):                   # some disks cannot do it for a folder
+                raise OSError(22, "Invalid argument")
+            seen.append("on disk")
+            sync(fd)
+
+        with mock.patch.object(os, "fsync", fsync), \
+                mock.patch.object(os, "remove", lambda path: seen.append(os.path.basename(path)) or remove(path)):
+            self.goes(a)
+        parts = [n for n, what in enumerate(seen) if what.startswith("part-") and what.endswith(".bin")]
+        self.assertEqual([seen[n - 1] for n in parts], ["on disk"] * 4)
+
+    def test_a_copy_an_earlier_version_left_half_way(self):
+        """Its parts, or as far as they were joined. One of them was cut short."""
+        a = self.device("a")
+        was = read(a)
+        for joined, parts, missing in ((0, (0, 4096), [8192, 12288]), (10000, (8192, 12288), [])):
+            with self.subTest(joined):
+                self.put("a", was)
+                self.folder = os.path.join(self.dir, f"left-{joined}")
+                os.makedirs(self.folder)
+                if joined:
+                    self.put(f"left-{joined}/emmc.bin.tmp", was[:joined * S])
+                for start in parts:
+                    self.put(f"left-{joined}/part-{start:08d}.bin", was[start * S:(start + 4096) * S])
+                for start in missing[:1]:
+                    self.put(f"left-{joined}/part-{start:08d}.bin", was[start * S:(start + 999) * S])
+                self.goes(a, "--yes", answers=())
+                self.assertEqual(self.parts_read(), missing)
+                self.assertEqual(read(self.folder + "/emmc.bin"), was)
+                left = [name for name in os.listdir(self.folder) if name.startswith("part-") or name.endswith(".tmp")]
+                self.assertEqual(left, [])
 
     def test_a_part_that_was_read_wrong_is_read_again(self):
         """The right length, but a late answer of the device is in it."""
@@ -293,6 +348,11 @@ class Whole(unittest.TestCase):
         self.assertIn("is not a disk image", self.stops(a, answers=()))
         self.put("image", bytes(510) + b"\x55\xaa" + bytes(inst.SYSTEM_SECTORS * S))
         self.assertIn("larger than the system partition", self.stops(a, answers=()))
+
+    def test_the_disk_filled_up_during_the_download(self):
+        a, free = self.device("a"), iter((99 << 30, 5 << 20))
+        with mock.patch.object(inst.shutil, "disk_usage", lambda folder: mock.Mock(free=next(free))):
+            self.assertIn("the backup needs", self.stops(a))
 
     def test_the_ticked_application_is_on_the_device(self):
         a, room = self.device("a"), inst.TICKED_SIZE - len(inst.TICKED_MAGIC)
@@ -437,13 +497,26 @@ class Guided(unittest.TestCase):
                 os.chdir(cwd)
 
     def test_no_room_is_said_before_anything_else(self):
-        old = inst.shutil.disk_usage
-        inst.shutil.disk_usage = lambda p: type("U", (), {"free": 5 << 30})()
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                self.assertEqual(inst.main(["--backup-dir", d, "--edl", sys.executable], ask=lambda _: self.fail("asked")), 1)
-        finally:
-            inst.shutil.disk_usage = old
+        def with_free(gigabytes, folder):
+            free = mock.Mock(free=gigabytes << 30)
+            with mock.patch.object(inst.shutil, "disk_usage", return_value=free), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                code = inst.main(["--backup-dir", folder, "--edl", "/nowhere/edl"], ask=lambda _: self.fail("asked"))
+            self.assertEqual(code, 1)
+            return "make room" in out.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(with_free(10, d))
+            self.assertFalse(with_free(11, d))
+            for n in range(12):                                      # what was read already does not have to fit again
+                name = "emmc.bin.tmp" if n == 0 else f"part-{n * inst.PART:08d}.bin"
+                with open(os.path.join(d, name), "wb") as f:
+                    f.truncate(inst.PART * S)
+            self.assertTrue(with_free(4, d))
+            self.assertFalse(with_free(5, d))
+            with contextlib.redirect_stdout(io.StringIO()) as out:   # and what the disk says is not a traceback
+                self.assertEqual(inst.main(["--backup-dir", os.path.join(d, name)]), 1)
+            self.assertIn("Stopped: ", out.getvalue())
 
 
 class FromARelease(Flow):
