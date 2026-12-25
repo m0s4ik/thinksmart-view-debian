@@ -119,6 +119,8 @@ is a write that the chip always refuses: please open an issue with that line, be
   DSP half configured, as long as sounds followed each other within `standby_ms`, and the log said nothing. With a bus
   that was stuck the driver waited for a timeout at each of the 1540 writes. What it does now is
   [above](#when-writes-to-the-chip-fail). Without errors the chip gets the same writes at the same moments as before.
+- **Sleep**: the system waits for a load under way before it goes to sleep (freezable workqueue). Before, the I²C
+  controller could lose its clocks in the middle of it.
 
 Not tried on a device yet: only on a made-up chip, with each write failing in turn (`image/tests/test_tas5782m.py`), and
 on the 7.1.3 kernel in a virtual machine.

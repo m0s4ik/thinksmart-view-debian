@@ -108,19 +108,36 @@ struct mutex { int held; };
 #define mutex_unlock(m) (--(m)->held ? abort() : (void)0)
 
 /* Two works, as in the driver: one to run at once, one later. */
+struct workqueue_struct { int freezable; };
+static struct workqueue_struct workqueues[] = { { 0 }, { 1 } };
+#define system_wq (&workqueues[0])
+#define system_freezable_wq (&workqueues[1])
 struct work_struct { void (*run)(struct work_struct *work); };
 struct delayed_work { struct work_struct work; double at_ms; };
 static struct work_struct *queued;
 static struct delayed_work *delayed;
+static int not_freezable;
 #define to_delayed_work(w) container_of(w, struct delayed_work, work)
 #define INIT_WORK(w, f) (*(w) = (struct work_struct){ .run = (f) })
 #define INIT_DELAYED_WORK(w, f) INIT_WORK(&(w)->work, f)
-#define schedule_work(w) (queued = (w))
+#define schedule_work(w) queue_work(system_wq, w)
 #define cancel_work_sync(w) ((void)(w), queued = NULL)
 #define cancel_delayed_work(w) ((void)(w), delayed = NULL)
 #define cancel_delayed_work_sync(w) ((void)(w), delayed = NULL)
-#define mod_delayed_work(queue, w, ms) ((w)->at_ms = now_ms + (ms), delayed = (w))
 #define msecs_to_jiffies(ms) (ms)
+
+static void queue_work(struct workqueue_struct *q, struct work_struct *work)
+{
+	not_freezable += !q->freezable;
+	queued = work;
+}
+
+static void mod_delayed_work(struct workqueue_struct *q, struct delayed_work *work, int ms)
+{
+	not_freezable += !q->freezable;
+	work->at_ms = now_ms + ms;
+	delayed = work;
+}
 
 static void pass(double ms);
 static void msleep(int ms);
@@ -545,10 +562,19 @@ static void test_dead(void)
 	CHECK(chip_is(&right), "the chip answers again: the next sound is not right");
 }
 
+/* The system waits for work of a freezable queue before it goes to sleep. */
+static void test_sleep(void)
+{
+	module_loaded();
+	sound_starts();
+	sound_ends();
+	CHECK(!not_freezable, "work queued where the system does not wait for it before it goes to sleep");
+}
+
 static const struct { const char *name; void (*run)(void); } tests[] = {
 	{ "no_errors", test_no_errors }, { "one_error", test_one_error }, { "lost_write", test_lost_write },
 	{ "away", test_away }, { "refused", test_refused }, { "volume", test_volume }, { "stuck", test_stuck },
-	{ "dead", test_dead },
+	{ "dead", test_dead }, { "sleep", test_sleep },
 };
 
 int main(int argc, char **argv)

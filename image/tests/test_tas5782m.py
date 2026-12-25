@@ -81,6 +81,9 @@ class Driver(unittest.TestCase):
     def test_chip_never_answers(self):
         self.bench("dead")
 
+    def test_no_sleep_in_the_middle(self):
+        self.bench("sleep")
+
 
 if __name__ == "__main__":
     unittest.main()

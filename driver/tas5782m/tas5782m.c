@@ -57,7 +57,8 @@
  * Changes 2026-12-25 (see README.md):
  *  - I2C errors are not ignored any more: a write that fails is repeated, a
  *    load that loses one starts again, the volume is there before the unmute,
- *    and one line in the log says what happened.
+ *    and one line in the log says what happened;
+ *  - the system waits for a load under way before it goes to sleep.
  */
 
 #include <linux/module.h>
@@ -566,7 +567,10 @@ static int tas5782m_trigger(struct snd_pcm_substream *substream, int cmd,
 		 * if it already went to standby, do_work reloads everything. */
 		WRITE_ONCE(priv->stream_active, true);
 		cancel_delayed_work(&priv->standby_work);
-		schedule_work(&priv->work);
+		/* Freezable, like the standby: before it goes to sleep the
+		 * system waits for a load under way, or the I2C controller
+		 * would lose its clocks in the middle of it. */
+		queue_work(system_freezable_wq, &priv->work);
 		break;
 
 	case SNDRV_PCM_TRIGGER_STOP:
@@ -657,7 +661,8 @@ static int tas5782m_dac_event(struct snd_soc_dapm_widget *w,
 			tas5782m_write(priv, TAS5782M_CTRL3, TAS5782M_MUTE);
 			tas5782m_report(priv, "stream end");
 			if (delay > 0)
-				mod_delayed_work(system_wq, &priv->standby_work,
+				mod_delayed_work(system_freezable_wq,
+						 &priv->standby_work,
 						 msecs_to_jiffies(delay));
 			tas5782m_trace(priv, TAS5782M_PHASE_DAPM,
 				       "PRE_PMD: muted, standby in %d ms\n", delay);
