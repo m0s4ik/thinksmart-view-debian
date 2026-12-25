@@ -27,7 +27,7 @@ is the same, the script writes the choice into it before sending it (the list a 
 What is downloaded is checked against the release's SHA256SUMS before anything is written, and kept in the backup
 folder: a second run does not download it again.
 
-Needs Python 3.9+ and bkerler/edl (https://github.com/bkerler/edl) as `edl` in PATH, or --edl. Every step by hand,
+Needs Python 3.10+ and bkerler/edl (https://github.com/bkerler/edl) as `edl` in PATH, or --edl. Every step by hand,
 and what to do when something stops half way: docs/flashing.md.
 """
 import argparse
@@ -181,7 +181,9 @@ COLOR = TTY and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "du
 UTF = "utf" in (getattr(sys.stdout, "encoding", "") or "").lower()
 STEPS = 4
 EDL_VENV = "edl-venv"
-EDL_SOURCE = "git+https://github.com/bkerler/edl"
+# The commit that was used on a device. Without it pip takes the newest one, which may not start, or write differently.
+EDL_SOURCE = "git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45"
+EDL_PACKAGES = "sudo apt install git gcc python3-dev python3-venv libusb-1.0-0"
 _live = False
 
 
@@ -333,32 +335,51 @@ def usb_seen():
 
 
 def find_edl(given):
-    """The edl command as a list, or None: --edl, `edl` in PATH, or the one this script installed next to itself."""
-    if given:
-        cmd = given.split()
-        return cmd if shutil.which(cmd[0]) else None
-    if shutil.which("edl"):
-        return ["edl"]
-    for folder in (EDL_VENV, os.path.join(os.path.dirname(os.path.abspath(__file__)), EDL_VENV)):
-        for sub in ("bin/edl", "Scripts/edl.exe"):
-            if os.path.isfile(os.path.join(folder, sub)):
-                return [os.path.join(folder, sub)]
+    """The edl command as a list, or None: --edl, `edl` in PATH, or the one this script installed next to itself.
+    What is wrong with it is said here, in its own words: later it would look like a device that does not answer."""
+    folders = (EDL_VENV, os.path.join(os.path.dirname(os.path.abspath(__file__)), EDL_VENV))
+    ours = [[os.path.join(folder, sub)] for folder in folders for sub in ("bin/edl", "Scripts/edl.exe")]
+    for cmd in [given.split()] if given else [["edl"], *ours]:
+        if not shutil.which(cmd[0]):
+            continue
+        status("Looking whether edl starts ...")
+        try:
+            r = subprocess.run([*cmd, "--help"], capture_output=True, text=True, errors="replace", timeout=120)
+        except (OSError, subprocess.SubprocessError) as e:
+            wrong = str(e)
+        else:
+            said = (r.stdout + r.stderr).strip().splitlines() or [f"it ends with {r.returncode}"]
+            wrong = r.returncode and said[-1]
+        if not wrong:
+            if no_libusb():
+                note("warn", "libusb was not found on this computer: edl starts without it, and then sees no device.")
+                say("      " + ("brew install libusb" if sys.platform == "darwin" else "sudo apt install libusb-1.0-0"))
+            return cmd
+        note("warn", f"`{' '.join(cmd)}` does not start: {wrong}")
     return None
 
 
+def no_libusb():
+    from ctypes.util import find_library
+    return not (find_library("usb-1.0") or os.path.exists("/opt/homebrew/lib/libusb-1.0.dylib"))
+
+
 def get_edl(given, ask):
-    """find_edl, and when it is not there: say what it is and offer to install it into ./edl-venv."""
+    """find_edl, and when there is none that works: say what it is and offer to install it into ./edl-venv."""
     cmd = find_edl(given)
     if cmd:
         return cmd
     if given:
-        raise Stop(f"`{given.split()[0]}` (--edl) is not a program on this computer")
-    note("warn", "edl is missing: the program that talks to the device (https://github.com/bkerler/edl).")
+        raise Stop(f"`{given}` (--edl) is not a program that works on this computer")
+    note("warn", "A working edl is missing: the program that talks to the device (https://github.com/bkerler/edl).")
     if sys.platform == "darwin" and not shutil.which("brew"):
         say("    It needs libusb, which on macOS comes with Homebrew (https://brew.sh): install Homebrew first.")
+    if sys.platform.startswith("linux"):
+        say("    On Debian and Ubuntu it needs these packages first (in another terminal):")
+        say("      " + EDL_PACKAGES)
+    programs = os.path.join(EDL_VENV, "Scripts" if os.name == "nt" else "bin")
     lines = ([["brew", "install", "libusb"]] if sys.platform == "darwin" and shutil.which("brew") else []) + [
-        [sys.executable, "-m", "venv", EDL_VENV],
-        [os.path.join(EDL_VENV, "Scripts" if os.name == "nt" else "bin", "pip"), "install", EDL_SOURCE]]
+        [sys.executable, "-m", "venv", "--clear", EDL_VENV], [os.path.join(programs, "pip"), "install", EDL_SOURCE]]
     say("    This installs it in the folder ./" + EDL_VENV + " (needs git; 1-2 minutes):")
     for line in lines:
         say("      " + paint(" ".join(line), DIM))
@@ -372,10 +393,11 @@ def get_edl(given, ask):
             raise Stop(f"`{line[0]}` could not be run ({e}): install edl by hand, then run this script again") from None
         if r.returncode:
             say((r.stdout + r.stderr).strip()[-600:])
-            raise Stop(f"`{' '.join(line)}` failed (above). Fix that, then run this script again")
-    cmd = find_edl(None)
+            needs = ". What it needs on Debian and Ubuntu: " + EDL_PACKAGES if sys.platform.startswith("linux") else ""
+            raise Stop(f"`{' '.join(line)}` failed (above). Fix that, then run this script again" + needs)
+    cmd = find_edl(os.path.join(programs, "edl"))
     if not cmd:
-        raise Stop("edl was installed but is not where it should be: run this script again with --edl PATH")
+        raise Stop("edl was installed but does not work here: install it by hand, then run this again with --edl PATH")
     note("ok", "edl installed")
     return cmd
 
@@ -461,7 +483,7 @@ class Edl:
 
     def __init__(self, cmd, dry=False, ask=input):
         self.cmd, self.dry, self.ask = cmd, dry, ask
-        self.last = ""                                # the end of the last command's output, for a failure
+        self.last = self.error = ""                   # the end of the last command's output; what edl failed with
 
     def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=180):
         """Run one command; True if it worked. Its output is read (and its percentage shown under `label`);
@@ -504,7 +526,13 @@ class Edl:
                 ok = False
         t.join(2)
         self.last = seen["tail"].decode("utf-8", "replace")
+        self.error = self.why() if p.returncode and ok is None else ""
         return p.returncode == 0 if ok is None else ok
+
+    def why(self):
+        """The last thing edl said, for the person: not its dots, not its bar, never a serial number."""
+        lines = [re.sub(r"\033\[[0-9;]*m", "", x).strip() for x in re.split(r"[\r\n]+", self.last)]
+        return ([x for x in lines if x.strip(". ") and "%" not in x and "serial" not in x.lower()] or [""])[-1][:200]
 
     def retry(self, what, *args, check=lambda: True, **kw):
         """Until it works: the device leaves EDL after a few idle minutes, and USB connections drop."""
@@ -513,6 +541,8 @@ class Edl:
                 return
             say()
             note("warn", f"{what} stopped: the connection to the device dropped.")
+            if self.error:
+                say(f"    edl ended with: {self.error}")
             say("    Nothing is lost, what is done stays done. Put the device in EDL mode again:\n" + enter_edl())
             if self.ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Enter when that is done (q = stop here): ").strip().lower() == "q":
                 raise Stop("stopped; run the script again to go on from here")
@@ -570,6 +600,8 @@ class Edl:
                 note("ok", "Device found")
                 return
             tries += 1
+            if tries == 2 and self.error:
+                note("warn", f"edl ended with: {self.error}")
             if seen and tries == 2:
                 note("warn", "The device is on USB but does not answer. Usually:")
                 say(("      - no access to USB: run this script with sudo, or install edl's udev rules\n"
@@ -869,8 +901,8 @@ def main(argv=None, ask=input):
     ap.add_argument("--demo", action="store_true", help="show every step with a made-up device: nothing is "
                     "downloaded, read or written, no device and no edl are needed")
     args = ap.parse_args(argv)
-    if sys.version_info < (3, 9):
-        ap.error("Python 3.9 or newer is needed")
+    if sys.version_info < (3, 10):
+        ap.error(f"Python 3.10 or newer is needed, edl does not install on this one ({sys.version.split()[0]})")
     if args.no_splash and args.splash:
         ap.error("--splash and --no-splash together")
     for f in (args.image, args.lk2nd, args.splash):

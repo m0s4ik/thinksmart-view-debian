@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """Stand-in for bkerler/edl in the tests: the eMMC is the file named by FAKE_EMMC. Knows rs, ws and reset, and
-fails the first FAKE_FAIL calls (a counter file next to the eMMC) as a dropped connection does."""
+fails the first FAKE_FAIL calls (a counter file next to the eMMC) as a dropped connection does. It starts: --help."""
 import os
 import sys
 
+if sys.argv[1:] == ["--help"]:
+    sys.exit(0)
 emmc = os.environ["FAKE_EMMC"]
 with open(emmc + ".log", "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\n")
@@ -14,6 +16,7 @@ counter = emmc + ".calls"
 n = int(open(counter).read()) if os.path.exists(counter) else 0
 open(counter, "w").write(str(n + 1))
 if n < fails:
+    print("DeviceClass - USBError(5, 'Input/Output Error')")
     sys.exit(1)
 cmd = sys.argv[1]
 if cmd == "rs":

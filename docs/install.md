@@ -23,8 +23,12 @@ firmware and modules come from postmarketOS and from your own device. You build 
 ```bash
 git clone https://github.com/m0s4ik/thinksmart-view-debian.git
 cd thinksmart-view-debian
-python3 -m venv ~/edl-venv && ~/edl-venv/bin/pip install git+https://github.com/bkerler/edl
+python3 -m venv ~/edl-venv
+~/edl-venv/bin/pip install git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45
 ```
+
+This is the commit of `edl` that was used on a device: the newest one may not start. It needs Python 3.10 or newer and,
+before it, `sudo apt install git gcc python3-dev python3-venv libusb-1.0-0` (on macOS `brew install libusb`).
 
 On Linux, `edl` needs raw access to the USB device: install the udev rules shipped with
 [bkerler/edl](https://github.com/bkerler/edl) or run it with `sudo`, and stop ModemManager

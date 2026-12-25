@@ -13,17 +13,17 @@ set -eu
 REF=${THINKSMART_REF:-v0.6}        # the branch install.py is taken from: `main` once v0.6 is released
 URL=${THINKSMART_INSTALL_URL:-https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/$REF/image/tools/install.py}
 
-PY=
-for p in python3 python; do
-    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+PY=                                 # edl needs 3.10, and what is called python3 can be older (on macOS it is 3.9)
+for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python; do
+    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
         PY=$p
         break
     fi
 done
 if [ -z "$PY" ]; then
-    echo "Python 3.9 or newer is needed and was not found."
-    echo "  macOS: xcode-select --install   (or https://www.python.org/downloads/)"
-    echo "  Debian, Ubuntu: sudo apt install python3 python3-venv"
+    echo "Python 3.10 or newer is needed and was not found."
+    echo "  macOS: brew install python   (or https://www.python.org/downloads/)"
+    echo "  Debian 12, Ubuntu 22.04 or newer: sudo apt install python3 python3-venv"
     exit 1
 fi
 command -v curl >/dev/null 2>&1 || { echo "curl is needed and was not found."; exit 1; }

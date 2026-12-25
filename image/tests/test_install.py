@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """image/tools/install.py against a file that stands for the eMMC (fake-edl.py)."""
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import struct
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("install", os.path.join(HERE, "..", "tools", "install.py"))
@@ -108,10 +111,11 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.at(790528, 8), bytes(8))
 
     def test_stock_to_installed(self):
-        # the device is not there at the first look (the script keeps looking by itself), then the connection
-        # drops at the first write: asked once to put it in EDL again, then it goes on
+        # the first two looks at the device fail: the script goes on looking by itself, and says what edl says
         os.environ["FAKE_FAIL"] = "2"
-        self.assertEqual(self.run_install("--skip-backup", answers=["yes", ""]), 0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.run_install("--skip-backup", answers=["yes"]), 0)
+        self.assertIn("edl ended with: DeviceClass - USBError(5, 'Input/Output Error')", out.getvalue())
         main = inst.blob(inst.GPT_MAIN, inst.GPT_MAIN_SHA)
         tail = inst.blob(inst.GPT_BACKUP, inst.GPT_BACKUP_SHA)
         self.assertEqual(self.at(0, len(main)), main)
@@ -178,18 +182,38 @@ class Guided(unittest.TestCase):
         self.assertIn("Install it now", asked[0])
         self.assertIn("run this script again", str(e.exception))
 
-    def test_edl_installed_by_the_script_is_found(self):
-        with tempfile.TemporaryDirectory() as d:
+    def test_the_edl_that_is_installed(self):
+        """The commit that was used on a device, the same in the guides; and a Python that it can be installed with."""
+        self.assertRegex(inst.EDL_SOURCE, "@[0-9a-f]{40}$")
+        for guide in ("flashing.md", "install.md"):
+            with open(os.path.join(HERE, "..", "..", "docs", guide), encoding="utf-8") as f:
+                self.assertIn(f"pip install {inst.EDL_SOURCE}", f.read())
+        with mock.patch.object(sys, "version_info", (3, 9, 6)), contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit):
+            inst.main([])
+        self.assertIn("Python 3.10 or newer is needed", err.getvalue())
+
+    def test_an_edl_that_does_not_start_is_said_in_its_own_words(self):
+        """And at once: later it would look like a device that does not answer. The one of this script is used then."""
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            def program(name, text):
+                os.makedirs(os.path.join(d, os.path.dirname(name)), exist_ok=True)
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n" + text)
+                os.chmod(os.path.join(d, name), 0o755)
+                return os.path.join(d, name)
+
+            broken = program("path/edl", "echo Traceback; echo \"NameError: name 'ModuleType' is not defined\"; exit 1")
             cwd = os.getcwd()
             os.chdir(d)
             try:
-                os.makedirs(os.path.join(inst.EDL_VENV, "bin"))
-                open(os.path.join(inst.EDL_VENV, "bin", "edl"), "w").close()
-                old, inst.shutil.which = inst.shutil.which, lambda c: None
-                try:
-                    self.assertEqual(inst.find_edl(None), [os.path.join(inst.EDL_VENV, "bin/edl")])
-                finally:
-                    inst.shutil.which = old
+                with mock.patch.dict(os.environ, PATH=os.path.dirname(broken) + ":/bin:/usr/bin"):
+                    self.assertIsNone(inst.find_edl(None))
+                    self.assertIn("NameError: name 'ModuleType' is not defined", out.getvalue())
+                    with self.assertRaises(inst.Stop):
+                        inst.get_edl(broken, lambda q: self.fail("asked"))
+                    program("edl-venv/bin/edl", "[ \"$1\" = --help ]\n")
+                    self.assertEqual(inst.get_edl(None, lambda q: self.fail("asked")), ["edl-venv/bin/edl"])
             finally:
                 os.chdir(cwd)
 
@@ -218,7 +242,9 @@ class Guided(unittest.TestCase):
         edl = inst.Edl([sys.executable, "-c", code])
         self.assertTrue(edl.run("ws"))
         self.assertIn("100.0%", edl.last)
-        self.assertFalse(inst.Edl([sys.executable, "-c", "import sys; print('USBError'); sys.exit(1)"]).run("ws"))
+        edl = inst.Edl([sys.executable, "-c", "import sys; print('USBError\\nSerial: 0x12'); sys.exit(1)"])
+        self.assertFalse(edl.run("ws"))
+        self.assertEqual(edl.error, "USBError")                      # what the person is told: never a serial number
 
     def test_the_demo_needs_nothing_and_leaves_nothing(self):
         with tempfile.TemporaryDirectory() as d:
@@ -405,6 +431,12 @@ class InstallSh(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
 
+    def program(self, name, text):
+        os.makedirs(os.path.join(self.tmp, "bin"), exist_ok=True)
+        with open(os.path.join(self.tmp, "bin", name), "w") as f:
+            f.write("#!/bin/sh\n" + text)
+        os.chmod(os.path.join(self.tmp, "bin", name), 0o755)
+
     def go(self, *args, script=os.path.join(TOOLS, "install.py"), **env):
         env = {**os.environ, "TMPDIR": self.tmp, "PYTHONDONTWRITEBYTECODE": "1",
                "THINKSMART_INSTALL_URL": "file://" + script, **env}
@@ -419,6 +451,18 @@ class InstallSh(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("--backup-dir", r.stdout)
         self.assertEqual(os.listdir(self.tmp), ["gzip.py"])          # and nothing is left behind
+
+    def test_the_python_that_edl_can_be_installed_with(self):
+        old = "import sys; sys.version_info = (3, 9, 6); exec(sys.argv[1])"
+        for name in ("python3", "python", *(f"python3.{n}" for n in range(10, 16))):
+            self.program(name, f'exec {sys.executable} -c "{old}" "$2"\n')              # as python3 is on a Mac
+        path = os.path.join(self.tmp, "bin") + os.pathsep + os.environ["PATH"]
+        r = self.go("--help", PATH=path)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Python 3.10 or newer is needed", r.stdout)
+        self.program("python3.12", f'exec {sys.executable} "$@"\n')
+        r = self.go("--help", PATH=path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

@@ -8,8 +8,13 @@ unlocked bootloader.
 
 ## Tools and cable
 
-- `edl` from git (`pip install git+https://github.com/bkerler/edl` in a venv; tested at commit 1cda1a6, Python 3.12).
-  It recognises the Lenovo firehose loader by itself.
+- `edl` from git, in a venv, at the commit that was used on a device (with Python 3.12); it recognises the Lenovo
+  firehose loader by itself:
+  `pip install git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45`.
+  Without the commit pip takes the newest one, which may not start, or write differently. It installs and starts with
+  Python 3.10 to 3.15, not with 3.9, which is what macOS calls `python3` (`brew install python` has a newer one).
+  It needs these first: `sudo apt install git gcc python3-dev python3-venv libusb-1.0-0` on Debian and Ubuntu,
+  `brew install libusb` on macOS.
 - A **USB-A to USB-C** cable (or a hub/adapter with a USB-A port): the device's USB-C port has no CC resistors, so a
   plain C-to-C cable from a laptop is often not detected. USB 2.0 ports/hubs are the safest (USB 3 sometimes gives
   Sahara errors); a dock hub and a Mac's USB-C port with an adapter both worked for us.
@@ -56,7 +61,7 @@ From a clone of the repository it is `python3 image/tools/install.py` with the s
 `--image IMAGE.img.gz --lk2nd lk2nd.img` uses your own files, with nothing downloaded.
 
 It opens with what is needed (the device, its power supply, a USB-A to USB-C cable; it checks the disk space,
-about 12 GB, and `edl`, which it offers to install into `./edl-venv` when missing) and then leads through four
+about 12 GB, and `edl`, which it offers to install into `./edl-venv` when none starts) and then leads through four
 steps, saying at each one what comes next: the download, connecting the device (it shows the buttons to press and
 waits until the device is on USB, with what usually is wrong when it does not appear), the backup and the install,
 each with its progress. A dropped connection is said, with what to do, and the script goes
