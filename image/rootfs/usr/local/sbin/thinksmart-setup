@@ -700,11 +700,16 @@ class NmSystem:
         if rc:
             self._delete(TRY_CON)
             return False, connect_reason(req["ssid"], err)
+        # A network that is WPA3 only has let in the profile of the try, which asks for WPA2; but NetworkManager joins
+        # it by itself (at the next start) only with a profile that asks for WPA3.
+        _, out, _ = self.run("nmcli", "-t", "-f", "ACTIVE,SECURITY", "device", "wifi", "list", "ifname", iface,
+                             "--rescan", "no")
+        wpa3 = ["802-11-wireless-security.key-mgmt", "sae"] if "yes:WPA3" in out.splitlines() else []
         # saved: `connection modify` without --temporary writes the in-memory profile to
         # /etc/NetworkManager/system-connections; the connection stays up. Settings as in the image's profile.
         rc, _, err = self.run("nmcli", "connection", "modify", con_uuid, "connection.id", profile_name(req["ssid"]),
                               "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
-                              "connection.autoconnect-retries", "0", "connection.interface-name", "")
+                              "connection.autoconnect-retries", "0", "connection.interface-name", "", *wpa3)
         if rc:
             # still named TRY_CON and only in /run: it would be gone when the service ends
             self.run("nmcli", "connection", "down", con_uuid, timeout=30)
