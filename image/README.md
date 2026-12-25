@@ -277,7 +277,8 @@ or both rebuilt, with their alias; `venus-core`: the kernel package's (a `skip` 
 UCM; enabled and masked services, the boot report (`sh -n`, `Type=simple`); the Wi-Fi setup (its files,
 `thinksmart-setup-boot` enabled and the service itself without `[Install]`, `qrencode`, `iw` and `dnsmasq-base`, the empty `setup` chain of `nftables.conf` and its jump, the rules the
 service loads, the Python syntax and example screens with the QR code rendered through qemu, and whether the boot check starts it: only without a
-Wi-Fi profile); keys, Wi-Fi profile (without printing the PSK), `nft -c`; inside the image: Python with venv and the ALSA pcms `speaker` and `default`. GPU: the
+Wi-Fi profile); keys, Wi-Fi profile (without printing the PSK), `nft -c` with the
+image's own `/etc/nftables.d`; inside the image: Python with venv and the ALSA pcms `speaker` and `default`. GPU: the
 `mesa-freedreno` package, libglvnd's dispatchers and Mesa's vendor file, what the package provides, libgbm's backend
 path, no Debian Mesa or LLVM, `libEGL.so.1` loading Mesa through libglvnd (gbm and wayland platforms) and `ldd` of the
 GL libraries through qemu. Web layer: on (WPE ≥ 2.54, bubblewrap, user namespaces in the kernel, `ldd` of WebKit's

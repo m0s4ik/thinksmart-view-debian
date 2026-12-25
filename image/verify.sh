@@ -67,6 +67,9 @@ for_this_kernel() {  # for_this_kernel MODULE NAME: the kernel of the image refu
     [ "$vm" = "vermagic=$KVER SMP preempt mod_unload aarch64" ] && ok "$2: $vm" \
         || no "$2: vermagic '${vm#vermagic=}', expected $KVER"
 }
+nft_check() {  # nft_check FILE: with the applications' rules of the image, not with this machine's /etc/nftables.d
+    sed "s|\"/etc/nftables.d/|\"$V/etc/nftables.d/|" "$1" | nft -c -f - 2>&1
+}
 inside() { chroot "$V" /usr/bin/env -i PATH=/usr/sbin:/usr/bin HOME=/tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "$@"; }
 enabled() { systemctl --root="$V" is-enabled "$1" 2>/dev/null; }
 dpkgq() { dpkg-query --admindir="$V/var/lib/dpkg" "$@" 2>/dev/null; }
@@ -454,7 +457,9 @@ else
 fi
 grep -q '^wifi.scan-rand-mac-address=no' "$V/etc/NetworkManager/conf.d/thinksmart.conf" && ok "scans without random MAC" || no "NM conf"
 grep -q '^Storage=persistent' "$V/etc/systemd/journald.conf.d/thinksmart.conf" && ok "journal on disk" || no "journald"
-nft -c -f "$V/etc/nftables.conf" >/dev/null 2>&1 && ok "nftables.conf valid (nft -c)" || no "nftables.conf"
+out=$(nft_check "$V/etc/nftables.conf") && ok "nftables.conf valid, with nftables.d (nft -c)" \
+    || { no "nftables.conf, or a file in nftables.d: nft would load no rule at all"
+         echo "$out" | head -5 | sed "s|$V||; s/^/        /"; }
 grep -q '^[[:space:]]*include "/etc/nftables.d/\*.nft"' "$V/etc/nftables.conf" && test -d "$V/etc/nftables.d" \
     && ok "nftables.d: applications' rules included" || no "nftables.d"
 # Wi-Fi setup (docs/wifi-setup.md): its chain is empty in the file, filled only while the access point is up
@@ -552,7 +557,7 @@ done
   inside /usr/bin/python3 -B -c 'import importlib.machinery as m, importlib.util as u
 l = m.SourceFileLoader("ts", "/usr/local/sbin/thinksmart-setup"); t = u.module_from_spec(u.spec_from_loader("ts", l)); l.exec_module(t)
 print(t.firewall_rules())'; } > "$V/tmp/setup.nft" 2>/dev/null
-grep -q 'iifname "ap0" drop' "$V/tmp/setup.nft" && nft -c -f "$V/tmp/setup.nft" >/dev/null 2>&1 \
+grep -q 'iifname "ap0" drop' "$V/tmp/setup.nft" && nft_check "$V/tmp/setup.nft" >/dev/null \
     && ok "thinksmart-setup: firewall rules of the setup network valid (nft -c)" || no "thinksmart-setup: firewall rules"
 [ ! -e "$V/var/lib/thinksmart-setup/unfinished" ] && ok "no unfinished setup in the image" || no "/var/lib/thinksmart-setup/unfinished in the image"
 inside /bin/sh /usr/local/sbin/thinksmart-setup-needed >/dev/null 2>&1; st=$?

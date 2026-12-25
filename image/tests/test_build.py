@@ -245,5 +245,35 @@ class Modules(unittest.TestCase):
         self.assertIn("  skip  kernel package's venus-core", failed()[1])
 
 
+class Firewall(unittest.TestCase):
+    """nftables.conf includes /etc/nftables.d by its full name: for the nft of the build machine that is a folder of the
+    build machine. One wrong line there, and the device loads no rule at all."""
+
+    # nft as far as it matters here: opens the files the rules include, and stops at a line it does not understand
+    NFT = r"""nft() {
+    local conf=$3 files
+    [ "$conf" != - ] || conf=/dev/stdin
+    files=$(sed -n 's/^[[:space:]]*include "\(.*\)"$/\1/p' "$conf")
+    ! grep -Hn dprot $files
+}
+"""
+
+    def test_the_rules_of_the_image(self):
+        code = "\n".join(["ERR=0", self.NFT, *(function("verify.sh", f) for f in ("ok", "no", "nft_check")),
+                          piece("verify.sh", r'^out=\$\(nft_check "\$V/etc/nftables.conf"\).*?(?=^grep )')])
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "etc/nftables.d"))
+            with open(os.path.join(d, "etc/nftables.conf"), "w", encoding="utf-8") as f:
+                f.write(read("rootfs/etc/nftables.conf.in"))
+            for rule, good in (("tcp dport 8080 accept", True), ("tcp dprot 8080 accept", False)):
+                with self.subTest(rule):
+                    with open(os.path.join(d, "etc/nftables.d/app.nft"), "w", encoding="utf-8") as f:
+                        f.write(rule + "\n")
+                    out = subprocess.run(["bash", "-c", code], env=dict(os.environ, V=d), text=True,
+                                         capture_output=True).stdout
+                    self.assertEqual("FAIL" not in out, good, out)
+                    self.assertEqual("        /etc/nftables.d/app.nft:1:" in out, not good, out)      # where it is
+
+
 if __name__ == "__main__":
     unittest.main()
