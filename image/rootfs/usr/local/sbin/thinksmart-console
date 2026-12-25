@@ -13,6 +13,7 @@ trap 'rm -f "$PIDFILE"' EXIT
 while :; do
     again=0
     /usr/local/sbin/thinksmart-setup info --terminal 2>/dev/null || printf '\n  user: '
+    [ "$again" = 0 ] || continue    # the connection changed while the old status was being drawn
     if read -r user; then
         [ -n "$user" ] || continue
         # login wants a session of its own with this terminal (as under getty), or it stops at the first read
