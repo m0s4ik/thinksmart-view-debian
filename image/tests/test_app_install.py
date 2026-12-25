@@ -35,7 +35,7 @@ _loader = importlib.machinery.SourceFileLoader("thinksmart_app_install", SCRIPT)
 _spec = importlib.util.spec_from_loader("thinksmart_app_install", _loader)
 ai = importlib.util.module_from_spec(_spec)
 _loader.exec_module(ai)
-REQUEST, STATUS = ai.REQUEST, ai.STATUS        # the real ones: every test has its own
+REQUEST, STATUS, WORK = ai.REQUEST, ai.STATUS, ai.WORK        # the real ones: every test has its own
 
 APP = {"name": "Example", "description": "An example", "url": "https://example.org/", "repo": "someone/example",
        "asset": "example-*-arm64.tar.gz", "sums": "SHA256SUMS", "run": ["./install.sh", "--yes"],
@@ -410,10 +410,11 @@ class Run(Base):
             f.writelines(i + "\n" for i in ids)
 
     def test_the_same_files_everywhere(self):
-        """What the setup writes and reads, what the unit waits for."""
+        """What the setup writes and reads, what the unit waits for, what a start after a power cut removes."""
         for path, line in (("usr/local/sbin/thinksmart-setup", f'APPS_REQUEST = "{REQUEST}"'),
                            ("usr/local/sbin/thinksmart-setup", f'APPS_STATUS = "{STATUS}"'),
-                           ("etc/systemd/system/thinksmart-app-install.service", f"ConditionPathExists={REQUEST}")):
+                           ("etc/systemd/system/thinksmart-app-install.service", f"ConditionPathExists={REQUEST}"),
+                           ("etc/tmpfiles.d/thinksmart-app-install.conf", f"R! {WORK}")):
             with open(os.path.join(ROOT, "image/rootfs", path)) as f:
                 self.assertIn(line, f.read().splitlines())
 

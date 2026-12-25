@@ -310,9 +310,10 @@ Three files, no reboot needed for the first, one reboot for the other two, and t
 - the Wi-Fi setup (optional, [docs/wifi-setup.md](../docs/wifi-setup.md)): `apt install --no-install-recommends
   qrencode dnsmasq-base iw sudo`; copy `thinksmart-setup`, `thinksmart-setup-needed` and `thinksmart-app-install` to
   `/usr/local/sbin/` (755), `index.html` to `/usr/local/share/thinksmart-setup/`, `etc/default/thinksmart-setup`,
-  `etc/thinksmart-setup/`, `etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` and the units
-  `thinksmart-setup.service`, `thinksmart-setup-boot.service` and `thinksmart-app-install.service` from
-  `image/rootfs/`, then `systemctl daemon-reload && systemctl enable thinksmart-setup-boot`. The `setup` chain of
+  `etc/thinksmart-setup/`, `etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf`,
+  `etc/tmpfiles.d/thinksmart-app-install.conf` and the units `thinksmart-setup.service`,
+  `thinksmart-setup-boot.service` and `thinksmart-app-install.service` from `image/rootfs/`, then
+  `systemctl daemon-reload && systemctl enable thinksmart-setup-boot`. The `setup` chain of
   `nftables.conf` is optional (the service adds it at run time when it is missing). Nothing starts while a Wi-Fi
   profile is saved;
 - `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` and `image/rootfs/usr/local/sbin/thinksmart-audio` to
