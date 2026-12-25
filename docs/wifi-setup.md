@@ -80,7 +80,8 @@ it was (a browser without the session asks for the code again: it stays at the b
   page. Without either it stays up: closing would leave a device that nobody can reach.
 - **Leaving.** `systemctl stop thinksmart-setup` at any time: access point, `ap0` and firewall rules gone.
   `ExecStopPost` runs `thinksmart-setup cleanup`, so a killed or crashed run leaves nothing either. The service restarts
-  after a crash (10 s), from the first step; a network that was saved is kept.
+  after a crash (10 s), from the first step; a network that was saved is kept. The list of the addresses given to phones
+  is thrown away at every start and at the end.
 
 Nothing runs once it has ended: no daemon stays around.
 

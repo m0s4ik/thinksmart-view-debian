@@ -17,11 +17,14 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+# the addresses given to phones, an hour each: whoever is near can take them all, and a restart must give them back
+ExecStartPre=-/bin/rm -f /var/lib/NetworkManager/dnsmasq-ap0.leases
 ExecStart=/usr/local/sbin/thinksmart-setup run
 # a killed run leaves no access point, no ap0 interface and no open port behind
 ExecStopPost=/usr/local/sbin/thinksmart-setup cleanup
 # then the status screen (network, address, the ssh line) instead of an empty console
 ExecStopPost=-/usr/bin/pkill -USR1 -F /run/thinksmart-console.pid
+ExecStopPost=-/bin/rm -f /var/lib/NetworkManager/dnsmasq-ap0.leases
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60

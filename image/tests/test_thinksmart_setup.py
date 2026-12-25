@@ -1103,6 +1103,15 @@ class Commands(unittest.TestCase):
                 self.assertEqual(s.ran, [])
         ts.NmSystem.check_account("nobody-has-this-name")
 
+    def test_the_service_gives_the_addresses_back(self):
+        """An hour each in dnsmasq's list: whoever has taken them all kept every phone out, also after a restart."""
+        with open(os.path.join(ROOT, "image/rootfs/etc/systemd/system/thinksmart-setup.service")) as f:
+            lines = f.read().splitlines()
+        delete = "-/bin/rm -f /var/lib/NetworkManager/dnsmasq-ap0.leases"
+        self.assertIn("ExecStartPre=" + delete, lines)
+        self.assertGreater(lines.index("ExecStopPost=" + delete),
+                           lines.index("ExecStopPost=/usr/local/sbin/thinksmart-setup cleanup"))
+
     def test_cleanup_leaves_nothing(self):
         s = self.system()
         s.ap_there = True
