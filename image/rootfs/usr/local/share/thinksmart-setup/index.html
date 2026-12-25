@@ -296,7 +296,7 @@ function drawRun(){const key=JSON.stringify([S.state,S.checklist]);if(key===runK
  if(!bad){idle($("retry"));say("run-e","")}
  if(done){for(const e of $("st").querySelectorAll("i"))e.className="d";n.textContent="";
   const line=(c,t)=>{const e=document.createElement("span");if(c)e.className=c;e.textContent=t;n.append(e,document.createElement("br"))};
-  if(S.login.username){line("","log in with");line("ac","$ ssh "+S.login.username+"@"+S.hostname)}
+  if(S.login.username){line("","log in with");line("ac","$ ssh "+S.login.username+"@"+S.hostname+".local")}
   if(S.address)line("","address "+S.address);
   n.append(document.createElement("br"),"This setup network turns off in a minute.")}
  else n.textContent=bad?"What is already done stays done.":"You can leave this page: the device's screen shows the same."}

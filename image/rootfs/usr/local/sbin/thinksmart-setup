@@ -1156,7 +1156,7 @@ def render(state, cols, rows, matrix=None, clock=time.localtime, tick=0):
             scr.text(x, y, CHECK + " ready", fg=OK, bold=True)
             if state.get("username"):
                 scr.text(x, y + 2, "log in with", fg=MUTED)
-                scr.text(x, y + 3, f"$ ssh {state['username']}@{state.get('hostname', '')}", fg=ACCENT)
+                scr.text(x, y + 3, f"$ ssh {state['username']}@{state.get('hostname', '')}.local", fg=ACCENT)
                 y += 3
             if state.get("network_address"):
                 scr.text(x, y + 2, f"address {state['network_address']}", fg=MUTED)
