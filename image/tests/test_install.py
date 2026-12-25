@@ -181,7 +181,7 @@ class Whole(unittest.TestCase):
         self.table, self.second = bytes(table), real(inst.GPT_BACKUP, inst.GPT_BACKUP_SHA)
         for patch in (ROOM, mock.patch.multiple(
                 inst, TOTAL=self.TOTAL, SYSTEM_START=923648 // 1024, SYSTEM_SECTORS=14280671 // 1024,
-                STOCK_SYSTEM_SECTORS=3145728 // 1024, SMALL=64, LOOK=2,
+                STOCK_SYSTEM_SECTORS=3145728 // 1024, SMALL=64, LOOK=2, PROOF=64,
                 blob=lambda text, sha: self.table if text == inst.GPT_MAIN else self.second),
                 mock.patch.multiple(inst.Edl, total=self.TOTAL, part=4096)):
             patch.start()
@@ -274,6 +274,14 @@ class Whole(unittest.TestCase):
         self.assertEqual(read(a), self.installed(was))
         self.goes(a, "--restore", self.folder)
         self.assertEqual(read(a), was)
+
+    def test_a_dry_run_of_restore_writes_nothing(self):
+        a = self.device("a")
+        self.goes(a)
+        before = read(a)
+        self.goes(a, "--restore", self.folder, "--dry-run", answers=())
+        self.assertFalse([c for c in self.commands if c.startswith("ws")])
+        self.assertTrue(read(a) == before)
 
     def test_a_second_device_gets_a_folder_of_its_own(self):
         a, b = self.device("a"), self.device("b")

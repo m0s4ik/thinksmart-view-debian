@@ -61,6 +61,7 @@ STOCK_SYSTEM_SECTORS = 3145728
 PART = 1048576                   # backup in parts of 512 MiB: a part that fails is read again, the others stay
 LOOK = 2048                      # what is read again of a large file, in each place: 1 MiB
 SMALL = 65536                    # up to 32 MiB (the size of `persist`) a file is read back whole
+PROOF = 4096                     # how much of `persist` tells whose a copy is: 2 MiB, with the times of its files
 SPLASH_OFFSET = 8                # sectors: the picture starts 4096 bytes into the splash partition
 FIXED = 23                       # partitions 1-23 (modem ... boot, recovery, devinfo) are never moved
 WHOSE = "emmc.bin.device"        # next to a copy: which device it is of, as a digest of a serial number
@@ -897,10 +898,10 @@ def belongs(edl, folder, table):
             return f.read().strip() == edl.device
     if table != blob(GPT_MAIN, GPT_MAIN_SHA) and in_copy(folder, 0, 34, edl.part) == table:
         for name, start, _ in parse_gpt(table)[1].values():
-            here = in_copy(folder, start, 64, edl.part) if name == "persist" else b""
+            here = in_copy(folder, start, PROOF, edl.part) if name == "persist" else b""
             # the superblock of an ext4 that was mounted at least once
             if here[1080:1082] == b"\x53\xef" and here[1068:1072] != bytes(4):
-                return edl.sectors(start, 64, "Whose copy is it") == here or None
+                return edl.sectors(start, PROOF, "Whose copy is it") == here or None
     return None
 
 
@@ -1024,7 +1025,8 @@ def install(args, edl, ask=input):
     full, begun = None, [] if args.skip_backup else copy_files(args.backup_dir)
     if begun:
         folder = os.path.normpath(args.backup_dir)
-        folder = next(f"{folder}-{n}" for n in range(2, 1000) if not os.path.exists(f"{folder}-{n}"))
+        folder = next(f for f in (f"{folder}-{n}" for n in range(2, 1000))       # or the one it has already
+                      if not os.path.exists(f) or belongs(edl, f, primary))
         again = [a for i, a in enumerate(args.given) if "--backup-dir" not in (a.split("=")[0], args.given[i - 1])]
         other = "A folder of its own for this device:\n      " + command(*again, "--backup-dir", folder)
         own_copy(edl, args.backup_dir, primary, args, ask, other)
@@ -1182,10 +1184,12 @@ def main(argv=None, ask=input):
         banner("Debian  ·  install" if UTF else "Debian - install")
         os.makedirs(args.backup_dir, exist_ok=True)
         copy = 0 if args.skip_backup or args.dry_run else room(args.backup_dir, Edl.total, Edl.part)
-        need = 3 - (-copy >> 30)                     # GB, rounded up; 3 for the image, packed and unpacked
-        free = shutil.disk_usage(args.backup_dir).free >> 30
+        # 3 GB for the image, packed and unpacked; what is there of it already does not have to fit again
+        there = sum(f.stat().st_blocks * 512 for f in os.scandir(args.backup_dir) if re.search(r"\.img(\.gz)?$", f.name))
+        need, free = max(0, (3 << 30) - there) + copy, shutil.disk_usage(args.backup_dir).free
+        short, need, free = free < need, -(-need >> 30), free >> 30
         intro(f"{need} GB of disk in {os.path.abspath(args.backup_dir)}", need, free, dry=args.dry_run)
-        if free < need:
+        if short:
             raise Stop(f"{need} GB are needed in {os.path.abspath(args.backup_dir)}, {free} GB are free: "
                        "make room, or give another folder with --backup-dir")
         edl = Edl(get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
@@ -1209,7 +1213,10 @@ def main(argv=None, ask=input):
         else:
             note("ok", "your own files: nothing to download")
         if not args.dry_run:                         # now: later the device would wait for it, and leave EDL mode
-            args.image = unpacked(args.image, args.backup_dir)
+            try:
+                args.image = unpacked(args.image, args.backup_dir)
+            except (EOFError, zlib.error) as e:
+                raise Stop(f"{args.image} is cut short or damaged ({e}): get it again") from None
         install(args, edl, ask)
     except Stop as e:
         say()
