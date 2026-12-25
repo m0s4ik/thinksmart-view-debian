@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -57,9 +58,11 @@ MAX_SUMS = 1 << 20
 RUN_TIMEOUT_S = 3600
 TRIES = 6
 INFO_KEEP_S = 3600
-# how much of the whole each step is (the bar of the setup): the download moves inside its part, the installer does not
-# report anything, so the bar waits at its start
-P_LOOKUP, P_DOWNLOAD, P_CHECK, P_INSTALL = 2, 5, 62, 66
+# how much of the whole each step is (the bar of the setup): the download moves inside its part; the installer gives no
+# percentage, so its part is filled by the time that goes by, slower and slower, and never to the end
+P_LOOKUP, P_DOWNLOAD, P_CHECK, P_INSTALL, P_LAST = 2, 5, 62, 66, 98
+INSTALL_S = 90                      # how long an installer usually takes: by then two thirds of its part are filled
+FOLLOW_S = 2
 
 
 class Failed(Exception):
@@ -253,6 +256,44 @@ def unpack(bundle, into):
     return tops[0].path
 
 
+def saying(logfile):
+    """What an installer is doing: the last line of its output that begins with "==> ", as many of them print."""
+    try:
+        with open(logfile, "rb") as f:
+            f.seek(max(0, os.path.getsize(logfile) - 65536))
+            lines = re.findall(rb"^==> *([^\r\n]+)", f.read(), re.M)
+    except OSError:
+        return ""
+    return re.sub(r"[^ -~]", "", lines[-1].decode("ascii", "replace")).strip()[:48] if lines else ""
+
+
+class Follow:
+    """While an installer runs, its status moves: a bar that stands still for minutes looks like one that is stuck."""
+
+    def __init__(self, what, logfile, status, every=FOLLOW_S):
+        self.what, self.logfile, self.status, self.every = what, logfile, status, every
+        self.end = threading.Event()
+        self.thread = threading.Thread(target=self.go, daemon=True)
+
+    def go(self):
+        start = time.monotonic()
+        while not self.end.wait(self.every):
+            gone = (time.monotonic() - start) / INSTALL_S
+            doing = saying(self.logfile)
+            try:
+                self.status(f"{self.what}: {doing}" if doing else f"{self.what}, a few minutes",
+                            P_INSTALL + int((P_LAST - P_INSTALL) * gone / (gone + 0.5)))
+            except OSError:                           # a full disk, for instance: the installer will say it
+                pass
+
+    def __enter__(self):
+        self.thread.start()
+
+    def __exit__(self, *exc):
+        self.end.set()
+        self.thread.join()
+
+
 def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep, run=subprocess.run):
     """Downloads, checks and installs one application. Failed with the reason."""
     work = os.path.join(WORK, app["id"])
@@ -284,9 +325,10 @@ def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep,
         os.unlink(bundle)
         if not os.path.isfile(os.path.join(top, app["run"][0])):
             raise Failed(f"the bundle has no {app['run'][0]}")
-        status(f"installing {version or name}, a few minutes", P_INSTALL)
+        doing = f"installing {version or name}"
+        status(f"{doing}, a few minutes", P_INSTALL)
         logfile = os.path.join(LOG_DIR, f"thinksmart-app-install-{app['id']}.log")
-        with open(logfile, "wb") as out:
+        with open(logfile, "wb") as out, Follow(doing, logfile, status):
             try:
                 r = run(app["run"], cwd=top, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                         timeout=RUN_TIMEOUT_S)

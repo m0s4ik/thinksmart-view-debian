@@ -351,6 +351,25 @@ class Install(Base):
             self.assertEqual(f.read(), "no luck\n")
         self.assertFalse(os.path.exists(ai.WORK + "/example"))
 
+    def test_the_bar_moves_while_the_installer_runs(self):
+        """It stood at 66% for minutes, and looked like an installation that had stopped."""
+        steps = []
+        script = (b"#!/bin/sh\necho '==> packages'\necho noise\nsleep 0.6\nprintf '==> voice \\033[1m models\\n'\n"
+                  b"echo '    it: a file'\nsleep 0.6\n")
+        with mock.patch.object(ai, "FOLLOW_S", 0.1), mock.patch.object(ai, "INSTALL_S", 1), \
+                mock.patch.object(ai.Follow.__init__, "__defaults__", (0.1,)):
+            ai.install(self.app(), lambda *a: steps.append(a), get=self.world(script=script))
+        steps = [x for x in steps if x[0].startswith("installing")]
+        said = [s for s, _ in steps]
+        self.assertEqual(said[0], "installing v1.0, a few minutes")
+        self.assertIn("installing v1.0: packages", said)
+        self.assertTrue(said[-1].startswith("installing v1.0: voice") and "\033" not in said[-1], said[-1])
+        percents = [p for _, p in steps]
+        self.assertEqual(percents, sorted(percents))
+        self.assertGreater(percents[-1], percents[0] + 5)
+        self.assertLess(percents[-1], ai.P_LAST)
+        self.assertEqual(threading.active_count(), 1)
+
     def test_on_the_disk_before_it_says_installed(self):
         """Who reads "installed" unplugs the device and takes it to its place."""
         order = []
