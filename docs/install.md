@@ -164,7 +164,7 @@ nano image/config.env
 Set at least `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`, `TIMEZONE`, `SSH_AUTHORIZED_KEYS_FILE` (absolute path such
 as `/home/YOU/.ssh/id_ed25519.pub`: under `sudo`, `$HOME` is root's) and `LAN_V4` (your home network). Optional: `LAN_TCP_PORTS` (ports of your application; or let the application install its own
 rules in `/etc/nftables.d/`),
-`ROOT_PASSWORD` (login on the screen with a USB keyboard), `CUSTOMIZE` (a script that adds your application, see
+`ROOT_PASSWORD` (for `su`: ssh never accepts it), `CUSTOMIZE` (a script that adds your application, see
 [image/README.md](../image/README.md#customization)).
 
 ```bash
@@ -188,9 +188,9 @@ before flashing. Then:
 ~/edl-venv/bin/edl reset
 ```
 
-Within half a minute the device joins your Wi-Fi (the screen shows the login prompt). Find its address in your router
-(hostname from `DEVICE_HOSTNAME`) and log in: `ssh root@<device-ip>`. Tip: give it a fixed address in the router
-(set `WIFI_MAC` in `config.env` if you want a stable MAC).
+Within half a minute the device joins your Wi-Fi, and its screen shows the address and the line to log in with:
+`ssh root@<device-ip>`. Tip: give it a fixed address in the router (set `WIFI_MAC` in `config.env` if you want a
+stable MAC).
 
 ## 8. Check the hardware
 
@@ -216,7 +216,9 @@ evtest                                  # touch and volume keys (apt install evt
 
 - **No sound, or no microphone**: `journalctl -u thinksmart-audio`; the card `cd-18781y` must be in `aplay -l`
   (needs `snd-soc-tas5782m`).
-- **No network**: check the Wi-Fi profile in `config.env`; with a USB keyboard and `ROOT_PASSWORD` you can log in on
+- **No network**: after ten minutes without it the Wi-Fi setup opens by itself, with what to do on the screen: a phone
+  gives the device the right network ([wifi-setup.md](wifi-setup.md)). Correct the profile in `config.env` too, for the
+  next image. With this kernel the USB port takes no keyboard: you cannot plug one in, log in on
   the screen and run `nmcli`.
 - **It worked, and now it stays black and off the network**: the disk may be waiting for a yes before it is repaired.
   Press Volume Up a minute after plugging the device in, and read [known-issues.md](known-issues.md#boot) before you

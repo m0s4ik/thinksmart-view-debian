@@ -495,13 +495,14 @@ def read_ticked(path=None):
 
 
 def load_defaults(path=DEFAULTS):
-    cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15", "APPS_TICKED": ""}
+    cfg = {"CONSOLE": "auto", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "3", "FALLBACK_MINUTES": "15",
+           "OFFLINE_MINUTES": "10", "APPS_TICKED": ""}
     try:
         with open(path) as f:
             for line in f:
-                m = re.match(r"\s*([A-Z_]+)=\"?([^\"#]*?)\"?\s*(#.*)?$", line)
+                m = re.match(r"\s*([A-Z_]+)=([\"']?)([^\"'#]*?)\2\s*(#.*)?$", line)
                 if m and m.group(1) in cfg:
-                    cfg[m.group(1)] = m.group(2)
+                    cfg[m.group(1)] = m.group(3)
     except OSError:
         pass
     return cfg
@@ -789,14 +790,25 @@ class NmSystem:
             homes += [e.path for e in os.scandir("/home") if e.is_dir()]
         except OSError:
             pass
-        for home in homes:
-            try:
-                with open(home + "/.ssh/authorized_keys", "rb") as f:
-                    if any(len(line.split()) > 1 and not line.lstrip().startswith(b"#") for line in f):
-                        return False
-            except OSError:
-                pass
-        return True
+        return not any(self._has_key(home) for home in homes)
+
+    @staticmethod
+    def _has_key(home):
+        try:
+            with open(home + "/.ssh/authorized_keys", "rb") as f:
+                return any(len(line.split()) > 1 and not line.lstrip().startswith(b"#") for line in f)
+        except OSError:
+            return False
+
+    def root_logs_in(self):
+        """root over ssh: with a key, or with a password if somebody has changed sshd's settings to take it."""
+        key, password = self._has_key("/root"), with_password(["root"])
+        if not key and not password:
+            return False
+        _, out, _ = self.run("sshd", "-T")
+        sshd = dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+        root = sshd.get("permitrootlogin", "prohibit-password")
+        return root != "no" and (key or root == "yes" and sshd.get("passwordauthentication") == "yes")
 
     @staticmethod
     def check_account(name):
@@ -1205,7 +1217,7 @@ def read_logins(passwd="/etc/passwd"):
 
 
 def with_password(users, shadow="/etc/shadow"):
-    """Whether one of these accounts has a password (a login at the keyboard needs one; ssh keys do not)."""
+    """Whether one of these accounts has a password."""
     try:
         with open(shadow) as f:
             fields = [line.split(":") for line in f]
@@ -1216,7 +1228,8 @@ def with_password(users, shadow="/etc/shadow"):
 
 def render_info(info, cols, rows):
     """What the screen shows when nothing else does: is the device on a network, at which address, how to log in.
-    info: hostname, network, address, users, mdns, version, setup_minutes."""
+    info: hostname, network, address, users (those who can log in), mdns, version, setup_at_restart (whether a restart
+    opens the setup), setup_minutes (after how many without the saved network it opens by itself, 0: never)."""
     scr = Screen(cols, rows)
     x = 6 if cols >= 120 else 2
     tx, width = x + 4 + 12, cols - x - 20
@@ -1247,14 +1260,21 @@ def render_info(info, cols, rows):
         scr.text(x, y, f"$ ssh {users[0]}@{info['address']}", fg=ACCENT)
         y += 2
         scr.wrap(x, y, "Another network or account: sudo systemctl start thinksmart-setup", width, fg=MUTED)
-    elif not online:
-        scr.text(x, y, "! not on a network", fg=WARN, bold=True)
-        minutes = info.get("setup_minutes")
-        y = scr.wrap(x, y + 2, (f"If it stays so for {minutes} minutes the setup opens here by itself, with a QR code."
-                                if minutes else "Restart the device to open the setup."), width)
     else:
-        scr.text(x, y, "! nobody can log in yet", fg=WARN, bold=True)
-        scr.wrap(x, y + 2, "Restart the device: the setup opens again and asks for the login.", width)
+        minutes = info.get("setup_minutes")
+        if not online:
+            title = "not on a network"
+            advice = ("Restart the device to open the setup.",
+                      f"If it stays so for {minutes} minutes the setup opens here by itself, with a QR code.",
+                      "It goes on trying the saved network. The setup does not open by itself (OFFLINE_MINUTES=0).")
+        else:
+            title = "nobody can log in yet"
+            advice = ("Restart the device: the setup opens again and asks for the login.",
+                      f"Switch the Wi-Fi router off for a while: after {minutes} minutes the setup opens here and asks "
+                      "for the login.",
+                      "The setup does not open by itself (OFFLINE_MINUTES=0): only installing the system again helps.")
+        scr.text(x, y, "! " + title, fg=WARN, bold=True)
+        scr.wrap(x, y + 2, advice[0 if info.get("setup_at_restart") else 1 if minutes else 2], width)
     if info.get("version"):
         scr.text(x, rows - 3, info["version"], fg=MUTED)
     return scr
@@ -2564,41 +2584,33 @@ def gather_info(system):
             version = f.readline().strip().split(",")[0]
     except OSError:
         pass
-    minutes = None
-    try:
-        with open("/etc/default/thinksmart-setup") as f:
-            m = re.search(r'^OFFLINE_MINUTES="?([0-9]+)', f.read(), re.M)
-            minutes = int(m.group(1)) if m else 10
-    except OSError:
-        pass
-    return {"hostname": socket.gethostname(), "network": net, "address": addr, "users": read_logins(),
-            "mdns": os.path.exists("/usr/sbin/avahi-daemon"), "version": version, "setup_minutes": minutes}
+    minutes = load_defaults()["OFFLINE_MINUTES"]
+    return {"hostname": socket.gethostname(), "network": net, "address": addr,
+            "users": read_logins() + (["root"] if system.root_logs_in() else []),
+            "mdns": os.path.exists("/usr/sbin/avahi-daemon"), "version": version,
+            "setup_at_restart": system.run("/usr/local/sbin/thinksmart-setup-needed")[0] == 0,
+            "setup_minutes": int(minutes) if minutes.isdigit() else 0}
 
 
 def cmd_info(args):
-    """The status screen. --terminal: as the banner of the login terminal (thinksmart-console.service: at boot, when
-    the network changes, after the setup), with the prompt for a user name. Without: drawn on the framebuffer and left
-    there (by hand, where fbterm is missing); nothing is drawn then while the setup runs."""
+    """The status screen. --terminal: for thinksmart-console.service (at boot, when the network changes, after the
+    setup). Without: drawn on the framebuffer and left there (by hand, where fbterm is missing); nothing is drawn then
+    while the setup runs."""
     system = NmSystem()
     if "--plain" in args:
         sys.stdout.write(render_info(gather_info(system), 160, 50).plain() + "\n")
         return 0
     if "--terminal" in args:
-        # The banner of the login terminal: the same screen in the terminal's own size, the rows under it left
-        # to the login prompt.
+        # The same screen in the terminal's own size, and the rows under it for a login. Nothing asks for a name there:
+        # the USB port of this device takes no keyboard. An application can bring one of its own (uinput).
         cols, rows = os.get_terminal_size()
-        info = gather_info(system)
-        scr = render_info(info, cols, max(12, rows - 5))
+        scr = render_info(gather_info(system), cols, max(12, rows - 5))
         # The page's colours as the nearest of the 256 (fbterm draws smooth letters with a table made from the
         # palette it starts with: changing the palette leaves the letters' edges in the old colour). Its font has
         # the check mark.
         near = {DEFAULT: 252, WHITE: 15, MUTED: 244, ACCENT: 204, WARN: 215, OK: 77}
-        x = " " * (6 if cols >= 120 else 2)
-        grey, plain = f"\x1b[0m\x1b[1;{near[MUTED]}}}", f"\x1b[0m\x1b[1;{near[DEFAULT]}}}"
-        hint = "" if with_password(info["users"]) else \
-            f"{x}{grey}no account has a password yet: log in over ssh and run passwd"
-        sys.stdout.write(scr.ansi({ord(CHECK): 0}, near) + f"\x1b[{max(13, rows - 3)};1H" + hint +
-                         f"\x1b[{max(14, rows - 2)};1H{x}{grey}keyboard login{plain}  user: \x1b[?25h")
+        sys.stdout.write(scr.ansi({ord(CHECK): 0}, near) +
+                         f"\x1b[{max(14, rows - 2)};{7 if cols >= 120 else 3}H\x1b[0m\x1b[1;{near[DEFAULT]}}}")
         sys.stdout.flush()
         return 0
     if system.run("systemctl", "is-active", "-q", "thinksmart-setup.service")[0] == 0:
@@ -2684,7 +2696,8 @@ def cmd_render(args):
     def opt(name, default):
         return args[args.index(name) + 1] if name in args else default
     infos = {"info": {"network": "Home", "address": "198.51.100.7", "users": ["alex"]},
-             "info-offline": {"users": ["alex"]}, "info-nobody": {"network": "Home", "address": "198.51.100.7"}}
+             "info-offline": {"users": ["alex"]},
+             "info-nobody": {"network": "Home", "address": "198.51.100.7", "setup_at_restart": True}}
     if opt("--state", "") in infos:
         info = dict({"hostname": "kitchen-display", "mdns": True, "version": "thinksmart-view-debian v0.6",
                      "setup_minutes": 10}, **infos[opt("--state", "")])

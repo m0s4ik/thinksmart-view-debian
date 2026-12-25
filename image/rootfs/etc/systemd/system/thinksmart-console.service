@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 # The screen when nothing else shows a picture (docs/wifi-setup.md, "When nothing else is on the screen"): the
-# network, the address and the ssh line, and under them a login for a keyboard plugged into the device. In place of
-# getty@tty1: the kernel's console cannot be turned (no CONFIG_FRAMEBUFFER_CONSOLE_ROTATION), fbterm draws its own
+# network, the address and the ssh line. A login waits under them for the keyboard of an application (uinput). In place
+# of getty@tty1: the kernel's console cannot be turned (no CONFIG_FRAMEBUFFER_CONSOLE_ROTATION), fbterm draws its own
 # letters turned as the device stands (CONSOLE_ROTATE in /etc/default/thinksmart-setup, as the setup).
 [Unit]
 Description=Status and login on the screen

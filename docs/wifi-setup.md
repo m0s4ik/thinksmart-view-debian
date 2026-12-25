@@ -221,8 +221,8 @@ turned), `FALLBACK_MINUTES`.
 
 ## When nothing else is on the screen
 
-Once the setup has ended, and at every start, the screen shows the device's status and a login, turned as the
-device stands (`thinksmart-console.service`, in place of `getty@tty1`):
+Once the setup has ended, and at every start, the screen shows the device's status, turned as the device stands
+(`thinksmart-console.service`, in place of `getty@tty1`):
 
 ```
 ThinkSmart View kitchen-display
@@ -238,15 +238,18 @@ $ ssh alex@kitchen-display.local
 $ ssh alex@198.51.100.7
 
 Another network or account: sudo systemctl start thinksmart-setup
-
-keyboard login  user:
 ```
 
 - The status is drawn again when the Wi-Fi connection changes (NetworkManager's dispatcher sends `SIGUSR1` to
-  `/run/thinksmart-console.pid`) and when the setup ends. Without a network it says that the setup opens by itself
-  after `OFFLINE_MINUTES`; without an account, that a restart opens the setup again.
-- A USB keyboard logs in under it: the name typed is handed to `login`. An account made with SSH keys only has no
-  password, and the screen says so (`passwd` over ssh gives it one). After a session the terminal starts afresh.
+  `/run/thinksmart-console.pid`) and when the setup ends.
+- `root` is one of the logins when it gets in over ssh, as in an image built with `SSH_AUTHORIZED_KEYS_FILE`.
+- Without a network, and when nobody can log in, the screen says what opens the setup on this device: a restart, when
+  there is no saved network or the last setup did not get as far as the login; otherwise `OFFLINE_MINUTES` without the
+  saved network.
+- It asks for no name, because there is no keyboard: the device has none, and with this kernel its USB port takes none
+  ([hardware.md](hardware.md)). A login waits there all the same, for an application that brings a keyboard of its own
+  (`uinput`): the name typed is handed to `login`, which wants a password, and after the session the terminal starts
+  afresh. Tested on one device with such a keyboard (log in, a command, log out, a wrong password).
 - The kernel's console cannot be turned on this device (no `CONFIG_FRAMEBUFFER_CONSOLE_ROTATION`), so the terminal is
   `fbterm` (164 kB) with DejaVu Sans Mono, turned by `CONSOLE_ROTATE` like the setup's own screens.
 - An application that takes the screen (KMS) covers it, and when the application stops it is there again. The kernel
@@ -257,8 +260,6 @@ keyboard login  user:
   change of the network. With `Conflicts=thinksmart-console.service` in the `[Unit]` section of its unit and
   `ExecStopPost=-+/usr/bin/systemctl --no-block start thinksmart-console.service` in `[Service]` there is no status
   while it runs, and there is one again when it stops.
-- Tested on one device with a keyboard made with `uinput` (log in, a command, log out, a wrong password); not yet with
-  a real USB keyboard.
 
 ## State file (for applications)
 

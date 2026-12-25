@@ -76,6 +76,7 @@ when they are in the parts, `vcnl4000`, the rebuilt `venus-core` and the rebuilt
   ([docs/wifi-setup.md](../docs/wifi-setup.md)). With a profile from `config.env` it opens after 10 minutes without any
   network (`OFFLINE_MINUTES` in `/etc/default/thinksmart-setup`, 0 = never).
 - **Access**: `ssh root@<device>` with your key; optional root password for a login on the screen with a USB keyboard.
+  With this kernel the USB port takes no keyboard: for now the password is good only for `su` (ssh never accepts it).
 
 ## Web layer (optional)
 

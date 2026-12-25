@@ -469,12 +469,14 @@ class Formats(unittest.TestCase):
 
     def test_defaults(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
-            f.write('# comment\nCONSOLE=off\nCONSOLE_ROTATE="1"  # turned\nFALLBACK_MINUTES=5\nOTHER=x\n')
+            f.write('# comment\nCONSOLE=off\nCONSOLE_ROTATE="1"  # turned\nFALLBACK_MINUTES=5\nOTHER=x\n'
+                    "OFFLINE_MINUTES='0'\n")
         try:
             cfg = ts.load_defaults(f.name)
         finally:
             os.unlink(f.name)
-        self.assertEqual(cfg, {"CONSOLE": "off", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "1", "FALLBACK_MINUTES": "5", "APPS_TICKED": ""})
+        self.assertEqual(cfg, {"CONSOLE": "off", "CONSOLE_VT": "8", "CONSOLE_ROTATE": "1", "FALLBACK_MINUTES": "5",
+                               "OFFLINE_MINUTES": "0", "APPS_TICKED": ""})
 
 
 class Code(unittest.TestCase):
@@ -528,7 +530,98 @@ class Code(unittest.TestCase):
         self.assertEqual(self.ctl.act("scan", token, []), (False, "Bad request."))
 
 
-class KeyboardLogin(unittest.TestCase):
+class StatusScreen(unittest.TestCase):
+    INFO = {"hostname": "kitchen-display", "network": "Home", "address": "198.51.100.7", "users": ["alex"],
+            "mdns": True, "version": "thinksmart-view-debian v0.6", "setup_at_restart": False, "setup_minutes": 10}
+
+    def test_ready_says_how_to_log_in(self):
+        text = ts.render_info(self.INFO, 160, 50).plain()
+        for want in ("Home", "198.51.100.7", "$ ssh alex@kitchen-display.local", "$ ssh alex@198.51.100.7", "ready"):
+            self.assertIn(want, text)
+        self.assertNotIn(".local", ts.render_info(dict(self.INFO, mdns=False), 160, 50).plain())
+
+    def test_an_image_made_with_the_guide(self):
+        """root, with the key of config.env, and nobody else: "nobody can log in yet" was on its screen."""
+        text = ts.render_info(dict(self.INFO, users=["root"]), 160, 50).plain()
+        for want in ("ready", "$ ssh root@kitchen-display.local", "$ ssh root@198.51.100.7"):
+            self.assertIn(want, text)
+        self.assertNotIn("nobody", text)
+
+    def test_the_advice_works(self):
+        """What it promises has to happen: a restart opens the setup only without a saved network, or when the last
+        setup did not get to a login; and it opens by itself unless OFFLINE_MINUTES is 0."""
+        restart, wait, never = "Restart the device", "10 minutes", "OFFLINE_MINUTES=0"
+        for lost, title in (({"network": "", "address": ""}, "not on a network"), ({"users": []}, "nobody can log in")):
+            for at_restart, minutes, want in ((True, 10, restart), (True, 0, restart),
+                                              (False, 10, wait), (False, 0, never)):
+                with self.subTest(title, at_restart=at_restart, minutes=minutes):
+                    text = ts.render_info(dict(self.INFO, setup_at_restart=at_restart, setup_minutes=minutes, **lost),
+                                          160, 50).plain()
+                    self.assertIn(title, text)
+                    self.assertEqual([a for a in (restart, wait, never) if a in text], [want])
+                    self.assertNotIn("$ ssh", text)
+
+    def test_root_is_named_when_it_gets_in(self):
+        """A key is enough, unless sshd refuses root; a password only when its settings were changed to take it."""
+        def sshd_t(root, password):
+            return f"permitrootlogin {root}\npasswordauthentication {password}\n"
+        image, opened = sshd_t("without-password", "no"), sshd_t("yes", "yes")
+        for key, password, sshd, want in ((True, False, image, True), (True, True, "", True),
+                                          (False, True, image, False), (False, True, opened, True),
+                                          (False, False, opened, False), (False, True, sshd_t("yes", "no"), False),
+                                          (True, True, sshd_t("no", "yes"), False)):
+            with self.subTest(key=key, password=password, sshd=sshd), \
+                    mock.patch.object(ts, "with_password", lambda users: password and users == ["root"]), \
+                    mock.patch.object(ts.NmSystem, "_has_key", staticmethod(lambda home: key and home == "/root")):
+                s = ts.NmSystem()
+                s.run = lambda *cmd: (0, sshd, "") if cmd == ("sshd", "-T") else self.fail(cmd)
+                self.assertEqual(bool(s.root_logs_in()), want)
+
+    def test_the_facts(self):
+        """Asked to the system: root next to the accounts of persons, and what the unit of the boot would do."""
+        nmcli = "GENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:Home\nIP4.ADDRESS[1]:198.51.100.7/24\n"
+        for needed, root, setting, minutes in ((0, True, "", 10), (1, True, "OFFLINE_MINUTES='30'\n", 30),
+                                               (1, False, "OFFLINE_MINUTES=10\nOFFLINE_MINUTES=0\n", 0),
+                                               (1, False, "OFFLINE_MINUTES=never\n", 0)):
+            with self.subTest(setting), tempfile.NamedTemporaryFile("w") as defaults, \
+                    mock.patch.object(ts.load_defaults, "__defaults__", (defaults.name,)), \
+                    mock.patch.object(ts, "read_logins", lambda: ["alex"]):
+                defaults.write(setting)
+                defaults.flush()
+                s = ts.NmSystem()
+                s.wifi_device, s.root_logs_in = lambda: "wlan0", lambda: root
+                s.run = lambda *cmd: (0, nmcli, "") if cmd[0] == "nmcli" else \
+                    (needed, "", "") if cmd == ("/usr/local/sbin/thinksmart-setup-needed",) else self.fail(cmd)
+                info = ts.gather_info(s)
+                self.assertEqual(info["users"], ["alex", "root"] if root else ["alex"])
+                self.assertEqual((info["network"], info["address"]), ("Home", "198.51.100.7"))
+                self.assertEqual((info["setup_at_restart"], info["setup_minutes"]), (needed == 0, minutes))
+
+    def test_the_terminal_asks_for_nothing(self):
+        """No USB keyboard works on this device. The status is there, and the cursor waits, hidden, under it."""
+        out = io.StringIO()
+        with mock.patch.object(ts, "gather_info", lambda system: self.INFO), mock.patch.object(ts.sys, "stdout", out), \
+                mock.patch.object(ts.os, "get_terminal_size", lambda: os.terminal_size((160, 50))):
+            self.assertEqual(ts.cmd_info(["--terminal"]), 0)
+        text = out.getvalue()
+        self.assertIn("$ ssh alex@198.51.100.7", text)
+        self.assertNotIn("user:", text)
+        self.assertNotIn("keyboard", text)
+        self.assertNotIn("\033[?25h", text)
+        self.assertRegex(text, r"\033\[48;7H\033\[0m\033\[1;252}$")
+
+    def test_it_fits_a_small_console(self):
+        for cols, rows in ((100, 30), (80, 25)):
+            ts.render_info(self.INFO, cols, rows)
+
+    def test_logins(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "passwd")
+            with open(p, "w") as f:
+                f.write("root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000::/home/alex:/bin/bash\n"
+                        "svc:x:1001:1001::/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534::/:/usr/sbin/nologin\n")
+            self.assertEqual(ts.read_logins(p), ["alex"])
+
     def test_a_password_is_found_only_for_the_accounts_asked(self):
         with tempfile.TemporaryDirectory() as d:
             shadow = os.path.join(d, "shadow")
@@ -547,38 +640,6 @@ class KeyboardLogin(unittest.TestCase):
         self.assertNotIn("38;5", out)
         self.assertIn(ts.CHECK, out)
         self.assertIn("\033[0;32m", scr.ansi())      # a plain console: the ANSI colour, as before
-
-
-class StatusScreen(unittest.TestCase):
-    INFO = {"hostname": "kitchen-display", "network": "Home", "address": "198.51.100.7", "users": ["alex"],
-            "mdns": True, "version": "thinksmart-view-debian v0.6", "setup_minutes": 10}
-
-    def test_ready_says_how_to_log_in(self):
-        text = ts.render_info(self.INFO, 160, 50).plain()
-        for want in ("Home", "198.51.100.7", "$ ssh alex@kitchen-display.local", "$ ssh alex@198.51.100.7", "ready"):
-            self.assertIn(want, text)
-        self.assertNotIn(".local", ts.render_info(dict(self.INFO, mdns=False), 160, 50).plain())
-
-    def test_offline_and_nobody(self):
-        off = ts.render_info(dict(self.INFO, network="", address=""), 160, 50).plain()
-        self.assertIn("not on a network", off)
-        self.assertIn("10 minutes", off)
-        self.assertNotIn("$ ssh", off)
-        nobody = ts.render_info(dict(self.INFO, users=[]), 160, 50).plain()
-        self.assertIn("nobody can log in", nobody)
-        self.assertNotIn("$ ssh", nobody)
-
-    def test_it_fits_a_small_console(self):
-        for cols, rows in ((100, 30), (80, 25)):
-            ts.render_info(self.INFO, cols, rows)
-
-    def test_logins(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "passwd")
-            with open(p, "w") as f:
-                f.write("root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000::/home/alex:/bin/bash\n"
-                        "svc:x:1001:1001::/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534::/:/usr/sbin/nologin\n")
-            self.assertEqual(ts.read_logins(p), ["alex"])
 
 
 class TickedByTheInstaller(unittest.TestCase):

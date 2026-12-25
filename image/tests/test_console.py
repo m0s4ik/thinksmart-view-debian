@@ -95,6 +95,7 @@ class Status(unittest.TestCase):
         self.wait_for("status: not connected")
         os.write(self.screen, b"alex\n")
         self.wait_for("login for: -- alex")
+        self.assertIn("\033[?25h", self.seen)                         # the status had hidden the cursor
         self.assertEqual(self.p.wait(5), 0)                           # the service starts a fresh one
 
 

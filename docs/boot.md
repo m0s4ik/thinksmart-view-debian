@@ -120,7 +120,7 @@ OpenGL ES, no LLVM), the package `mesa-freedreno` in `/usr/lib/aarch64-linux-gnu
 Wi-Fi setup: `qrencode`, `iw` and `dnsmasq-base` (programs only, nothing runs). Journal on
 disk (50 MB, kept across reboots). About 470 MB used on root without the optional layers, ~1.7 GB of RAM free.
 
-- **Users**: root only (ssh with keys only; optional password for the login on the screen). Applications create
+- **Users**: root only (ssh with keys only; optional password, which ssh never accepts). Applications create
   their own users.
 - **Wi-Fi**: one NetworkManager profile from `config.env`, infinite retries, power saving off, optional fixed MAC.
   `NetworkManager-wait-online` is disabled. Without a saved Wi-Fi network, the Wi-Fi setup starts
