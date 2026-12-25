@@ -10,6 +10,7 @@ import base64
 import http.client
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -1390,6 +1392,30 @@ class Web(unittest.TestCase):
         self.assertEqual(status, 200)                                # the phone, when it comes back with another address
         cookie = headers["Set-Cookie"].split(";")[0]
         self.assertTrue(state("127.0.0.2")["authenticated"])
+
+    def test_what_a_stranger_can_write_in_the_journal(self):
+        """One line for a request that goes wrong, none for a phone that has gone; not a traceback."""
+        with mock.patch.object(ts, "log") as log:
+            self.assertEqual(self.req("POST", "/api/code", raw=b"[" * ts.MAX_BODY)[0], 400)
+            with socket.create_connection(("127.0.0.1", self.port)) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                s.sendall(b"GET /api/state HTTP/1.0\r\n")
+            log.assert_not_called()
+            stderr = io.StringIO()
+            with mock.patch.object(sys, "stderr", stderr), socket.create_connection(("127.0.0.1", self.port)) as s:
+                s.sendall(b"GET http://[::1/api/state HTTP/1.0\r\n\r\n")
+                self.assertEqual(s.recv(100), b"")
+            log.assert_called_once()
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_a_request_has_a_time_limit(self):
+        """A byte now and then keeps every read short: 32 such connections kept everybody else out for ever."""
+        with mock.patch.object(ts, "REQUEST_S", 0.5), socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            with self.assertRaises(ConnectionError):
+                for _ in range(50):
+                    s.sendall(b"a")
+                    time.sleep(0.1)
+        self.assertEqual(self.req("GET", "/")[0], 200)
 
     def test_icons(self):
         png = b"\x89PNG\r\n\x1a\n" + b"x" * 100

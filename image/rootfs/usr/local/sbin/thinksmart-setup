@@ -27,6 +27,7 @@ import errno
 import fcntl
 import glob
 import hmac
+import http.client
 import http.server
 import json
 import grp
@@ -91,6 +92,7 @@ DEVICE_WAIT_S = 120
 RETRY_S = 30                        # access point failed to start: next try
 READY_SHOW_S = 60                   # after the last step: then the setup network goes and the service ends
 MAX_BODY = 16384
+REQUEST_S = 30                      # for a whole request and its answer; Handler.timeout is for each read
 COOKIE = "tss"
 NOBODY = 65534
 STATE_VERSION = 2
@@ -2379,7 +2381,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(413, {"ok": False, "error": "Too large."})
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):          # RecursionError: thousands of brackets
             return self._send(400, {"ok": False, "error": "Bad JSON."})
         backend = self.server.backend
         if path == "/api/code":
@@ -2409,10 +2411,20 @@ class WebServer(http.server.ThreadingHTTPServer):
         super().process_request(request, client_address)
 
     def process_request_thread(self, request, client_address):
+        # nor can those that send a byte now and then, for which no single read takes too long
+        late = threading.Timer(REQUEST_S, request.shutdown, [socket.SHUT_RDWR])
+        late.start()
         try:
             super().process_request_thread(request, client_address)
         finally:
+            late.cancel()
             self.slots.release()
+
+    def handle_error(self, request, client_address):
+        """One line, not a traceback of thirty: whoever is near can cause as many of them as he likes."""
+        e = sys.exception()
+        if not isinstance(e, ConnectionError):        # a phone that has gone is no error
+            log(f"thinksmart-setup: page: {type(e).__name__}: {str(e)[:200]}")
 
     def __init__(self, sock, backend, page):
         super().__init__(sock.getsockname()[:2], Handler, bind_and_activate=False)
@@ -2435,6 +2447,8 @@ def listen_socket(addr=AP_ADDR, port=PORT):
 
 def web_child(lsock, rsock, page):
     """The forked web server: drops to nobody, then serves until the root process goes away."""
+    # Python's own limits, 64 KiB for a header and 100 of them, would let the open connections use up 200 MB
+    http.client._MAXLINE, http.client._MAXHEADERS = 4096, 50
     os.setgroups([])
     os.setgid(NOBODY)
     os.setuid(NOBODY)

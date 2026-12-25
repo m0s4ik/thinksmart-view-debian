@@ -31,6 +31,12 @@ TimeoutStopSec=60
 RuntimeDirectory=thinksmart-setup
 RuntimeDirectoryMode=0755
 TasksMax=128
+# The page is open to whoever is near. It needs 50 to 70 MB, and must neither take the memory of the device nor fill the
+# journal.
+MemoryMax=160M
+MemorySwapMax=0
+LogRateLimitIntervalSec=1min
+LogRateLimitBurst=300
 # root for nmcli, iw, nft, the console and the login account (useradd, chpasswd, the user's authorized_keys); the web
 # server runs in a child process as nobody
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_SYS_TTY_CONFIG CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_AUDIT_WRITE

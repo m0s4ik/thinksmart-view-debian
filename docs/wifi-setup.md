@@ -376,7 +376,9 @@ sandbox (a limited set of capabilities; `/usr` and `/boot` read-only). The web s
 (status, code check, one of nine named actions) over a socket pair, and the root process checks the session and
 validates every field before using it. The child reads by itself only the applications' icons. The separation is thin:
 the state file with the code is world-readable (applications show it), so a flaw in the web child would still reach the
-code. The page serves at most 32 connections at once. Python standard library only.
+code. The page serves at most 32 connections at once, each for 30 s at most, and refuses headers of more than 4 KB; the
+whole service gets 160 MB of memory (it uses 50 to 70) and 300 lines a minute in the journal. Python standard library
+only.
 
 ## Threats
 
@@ -386,9 +388,10 @@ while the setup runs:
 
 - **Anyone can join the setup network** and see the page, but cannot do anything without the code. Guessing is slow:
   5 tries per code, then 30 s with no tries at all and a new code; on average about two months of continuous guessing, and with
-  a saved network and a login the setup ends after 15 minutes. The same lockout lets someone in range **block the setup for as long as they
-  keep sending wrong codes** (five every 30 s change the code each time), and so does filling the access point's
-  address pool; neither gets them in.
+  a saved network and a login the setup ends after 15 minutes. The same lockout lets someone in range **block the setup
+  for as long as they keep sending wrong codes** (five every 30 s change the code each time), and so do keeping the
+  page's 32 connections busy and taking all the addresses of the access point (a restart gives those back). Somebody
+  near can keep you out, not get in.
 - **Everything on the setup network travels in clear** (plain HTTP on an open network): someone recording the radio
   traffic learns **the Wi-Fi password the person types**, the code and the session cookie. The cookie is good only from
   the phone's address, but they can take that address, or enter the code too. They could make a user of their own with
