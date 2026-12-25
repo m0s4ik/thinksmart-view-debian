@@ -24,6 +24,7 @@ page chooses among the ids, nothing else. Progress: /run/thinksmart-app-install/
 /var/log/thinksmart-app-install-<id>.log for the installer's own output.
 """
 
+import errno
 import fcntl
 import fnmatch
 import glob
@@ -158,12 +159,12 @@ def fetch(url, dest=None, limit=MAX_SUMS, timeout=60, progress=None):
 
 
 def retrying(what, *args, tries=TRIES, sleep=time.sleep, **kw):
-    """The network may need a moment after the Wi-Fi came up."""
+    """The network may need a moment after the Wi-Fi came up; a full disk does not get better by waiting."""
     for n in range(tries):
         try:
             return what(*args, **kw)
         except Failed as e:
-            if n == tries - 1 or "HTTP 404" in str(e):
+            if n == tries - 1 or "HTTP 404" in str(e) or getattr(e.__cause__, "errno", None) == errno.ENOSPC:
                 raise
             log(f"thinksmart-app-install: {e}; trying again")
             sleep(5 * (n + 1))
@@ -335,7 +336,7 @@ def install_all(ids, apps=None, do=install):
             write_status(done=False, app=name, step=step, percent=percent, failures=failures, installed=installed)
         try:
             installed.append((app["name"], do(app, status) or ""))
-        except Failed as e:
+        except (Failed, OSError) as e:
             log(f"thinksmart-app-install: {app['name']}: {e}")
             failures.append((app["name"], str(e)))
     write_status(done=True, app="", step="", percent=None, failures=failures, installed=installed)

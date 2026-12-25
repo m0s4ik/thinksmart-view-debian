@@ -280,6 +280,9 @@ class Download(Base):
         server, url = self.serve({"/x": [(200, self.BODY, "whole")]})
         with self.assertRaisesRegex(ai.Failed, "HTTP 404"):
             ai.retrying(ai.fetch, url + "/gone", sleep=self.fail)
+        if os.path.exists("/dev/full"):
+            with self.assertRaisesRegex(ai.Failed, "No space left"):
+                ai.retrying(ai.fetch, url + "/x", "/dev/full", sleep=self.fail)
 
     def test_only_from_who_can_prove_its_name(self):
         cert = self.certificate()
@@ -358,6 +361,13 @@ class Install(Base):
         with mock.patch.object(os, "sync", lambda: order.append("sync")), mock.patch.object(ai, "log", order.append):
             ai.install(self.app(), get=self.world(), run=installer)
         self.assertEqual(order[-3:], ["installer", "sync", "thinksmart-app-install: Example v1.0 installed"])
+
+    def test_a_disk_that_does_not_take_it_is_a_reason_too(self):
+        ai.WORK = "/dev/null/work"
+        failures = ai.install_all(["example"], [self.app()], lambda *a: ai.install(*a, get=self.world()))
+        self.assertIn("Not a directory", failures[0][1])
+        with open(ai.STATUS) as f:
+            self.assertTrue(json.load(f)["done"])
 
     def test_install_all_writes_the_status(self):
         app = self.app()
