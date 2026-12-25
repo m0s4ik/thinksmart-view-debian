@@ -84,7 +84,7 @@ it was (a browser without the session asks for the code again: it stays at the b
   after a crash (10 s), from the first step; a network that was saved is kept. The list of the addresses given to phones
   is thrown away at every start and at the end.
 
-Nothing runs once it has ended: no daemon stays around.
+Nothing of it runs once it has ended, but for a look at the network once a minute ([below](#starting-it-on-demand)).
 
 ## Starting it on demand
 
