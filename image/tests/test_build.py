@@ -110,5 +110,33 @@ class Mounts(unittest.TestCase):
                         self.assertIn(dev, r.stderr)        # what to unmount by hand
 
 
+class Signature(unittest.TestCase):
+    """debootstrap downloads over http: without the Debian keys it only warns, and takes whatever comes."""
+
+    # programs that write down what they are asked for; dpkg-query knows no package
+    STUBS = """step() { :; }
+dpkg-query() { return 1; }
+apt-get() { echo "apt-get $*"; }
+debootstrap() { echo "debootstrap $*"; return "$FAILS"; }
+"""
+
+    def run_piece(self, pattern, fails=0):
+        code = "\n".join(["set -eu", self.STUBS, "R=/r; C=/c; DEBIAN_MIRROR=http://mirror",
+                          piece("build.sh", pattern), "echo after"])
+        return subprocess.run(["bash", "-c", code], env=dict(os.environ, FAILS=str(fails)), text=True,
+                              capture_output=True)
+
+    def test_the_debian_keys_are_installed_on_the_build_machine(self):
+        r = self.run_piece(r"^missing=\n.*?^fi$")
+        self.assertRegex(r.stdout, r"(?m)^apt-get install .* debian-archive-keyring gpgv ")
+
+    def test_no_signature_no_image(self):
+        pattern = r"^debootstrap .*?(?:\"\$DEBIAN_MIRROR\"|\n    exit 1; \})$"
+        self.assertRegex(self.run_piece(pattern).stdout, r"^debootstrap --force-check-gpg .*\nafter\n$")
+        r = self.run_piece(pattern, fails=1)
+        self.assertEqual((r.returncode, "after" in r.stdout), (1, False))
+        self.assertIn("/debian-archive-keyring_", r.stderr)         # what to do when its keys are too old
+
+
 if __name__ == "__main__":
     unittest.main()

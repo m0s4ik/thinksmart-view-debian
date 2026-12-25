@@ -260,7 +260,10 @@ missing=
 # systemd, udev, dmsetup and nftables: for verify.sh (systemctl --root, udevadm verify/test, the test device-mapper,
 # nft -c), which runs at the end; git: the commit in /etc/thinksmart-version
 # zstd and cpio: the version of the initramfs in /etc/thinksmart-version
-for p in debootstrap qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs systemd udev dmsetup nftables git zstd cpio; do
+# debian-archive-keyring and gpgv: the signature of what debootstrap downloads (Ubuntu's debootstrap only suggests the
+# keyring, and without one it goes on with a warning)
+for p in debootstrap debian-archive-keyring gpgv qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs \
+         systemd udev dmsetup nftables git zstd cpio; do
     dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'install ok installed' || missing="$missing $p"
 done
 if [ -n "$missing" ]; then
@@ -291,7 +294,12 @@ fi
 step "new chroot (debootstrap trixie arm64 minbase)"
 unmount_all
 rm -rf --one-file-system "$R"
-debootstrap --arch=arm64 --variant=minbase --cache-dir="$C/apt" trixie "$R" "$DEBIAN_MIRROR"
+debootstrap --force-check-gpg --arch=arm64 --variant=minbase --cache-dir="$C/apt" trixie "$R" "$DEBIAN_MIRROR" || {
+    echo "debootstrap failed, see above. If it says \"Release signed by unknown key\", the Debian keys on this" >&2
+    echo "machine are older than trixie (Ubuntu 22.04): download this package, install it with dpkg -i and run" >&2
+    echo "build.sh again:" >&2
+    echo "https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/debian-archive-keyring_2025.1_all.deb" >&2
+    exit 1; }
 
 mount -t proc proc "$R/proc"
 mount -t sysfs sys "$R/sys"
