@@ -1930,6 +1930,7 @@ class Controller:
         self.required = bool(self.sys.needs_login())
         if self.required:
             raise SystemError_("the login was made, but nobody can use it yet")
+        os.sync()                                     # and only then the note that there is none: see _finish
         self.sys.mark_unfinished(False)
         return self._login_text()
 
@@ -1990,6 +1991,9 @@ class Controller:
             with self.lock:
                 task.update(state="done", text=text, detail="", percent=None)
                 self._publish()
+        # What is new stays in memory for up to half a minute, and "ready" is when somebody unplugs the device to put it
+        # in its place: it would be on the network without its login, and nobody could reach it.
+        os.sync()
         with self.lock:
             if self.phase == "stopped":
                 return
