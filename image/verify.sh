@@ -551,6 +551,8 @@ for st in waiting wifi-error finish-apps failed ready; do
     inside /usr/bin/python3 -B /usr/local/sbin/thinksmart-setup render --plain --state $st 2>/dev/null | grep -q 'ThinkSmart View setup' || bad="$bad $st"
 done
 [ -z "$bad" ] && ok "thinksmart-setup render: the screens of the steps" || no "thinksmart-setup render:$bad"
+inside /usr/bin/python3 -B -c 'import zoneinfo; assert "Asia/Calcutta" in zoneinfo.available_timezones()' 2>/dev/null \
+    && ok "time zones: the old names too, which Chrome gives (tzdata-legacy)" || no "time zones: no tzdata-legacy"
 # the firewall rules the setup loads while its access point is up, on top of the image's own
 # (they flush and fill the chain setup and add a table that forwards nothing from or to ap0)
 { cat "$V/etc/nftables.conf"

@@ -85,7 +85,7 @@ LOOP2=
 PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
   network-manager wpasupplicant openssh-server nftables avahi-daemon
   alsa-utils alsa-ucm-conf python3 python3-venv python3-pip
-  iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata locales e2fsprogs
+  iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata tzdata-legacy locales e2fsprogs
   fonts-dejavu-core fbterm dmsetup qrencode dnsmasq-base sudo"
 # AIRPLAY=1: what an AirPlay receiver built on UxPlay needs at run time (the receiver itself comes with the
 # application): GStreamer with its base (appsrc, audioconvert), good (v4l2 decoders on venus, capssetter) and libav
@@ -116,6 +116,8 @@ CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
 # (thinksmart-console.service; the kernel's own console cannot be turned)
 # qrencode, dnsmasq-base: the Wi-Fi setup (thinksmart-setup, docs/wifi-setup.md): the QR code on the screen, and
 # DHCP/DNS of NetworkManager's shared connection for its access point (dnsmasq-base is the program only, no service).
+# tzdata-legacy: the old names of the time zones (Asia/Calcutta, Europe/Kiev): Chrome still gives them to the page of
+# the Wi-Fi setup, and with an unknown name the clock stays on UTC
 # dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). /boot and the root file system
 # are device-mapper devices (kpartx in the initramfs): without them, no /dev/disk/by-uuid for /boot and emergency mode
 # at boot. The postmarketOS initramfs also needs rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
