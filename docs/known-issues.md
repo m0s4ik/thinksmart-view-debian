@@ -88,7 +88,7 @@
   wall (a smart plug with 1 W resolution reads 0 W, against ~1 W idle with the screen on), Wi-Fi off. **Vol+ and Vol−
   wake it** within a second or two, and so does an RTC alarm (`rtcwake -m freeze -s <seconds>`); Wi-Fi reconnects by
   itself a few seconds later. Tested on 2026-11-04. Logged at suspend, harmless: ath10k `failed to install key ...
-  -110` while leaving the access point.
+  -110` while leaving the access point. A program that uses the camera should close it first ([below](#camera)).
 - **`poweroff` turns the device back on** about 25 s later while the power supply is plugged in: there is no battery
   and no power button, so the PMIC takes the supply itself as a power-on event (CBLPWR_N). For "off" in daily use,
   suspend it instead (above): a volume key brings it back. To switch it off for unplugging, run `systemctl halt`
@@ -177,6 +177,10 @@
   start with this driver, from its code, not tried): use the one from trixie-backports, as `CAMERA=1` does (0.8 since v0.6: frames at 1280x960 on one device, the
   picture not looked at; 0.7 before).
 - With libcamera 0.7.1, `multifilesink` wrote no file (no error, not investigated); `filesink` works.
+- **Close the camera before suspending**, and open it again afterwards. Nothing stops the sensor of a camera in use: it
+  stays on while the device sleeps, and after the wake-up the frames probably do not come back, with no error, until
+  the program closes the camera and opens it again (from the kernel's code and a simulated sensor, not tried on a
+  device).
 - The lens cover does not cut the sensor's power: software reads the switch before capturing
   ([lens cover](../driver/s5kc505a/README.md#lens-cover)).
 
