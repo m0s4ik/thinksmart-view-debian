@@ -93,7 +93,7 @@ until grep -q cd18781y /proc/asound/cards 2>/dev/null; do
     fi
     sleep 0.5
 done
-systemctl restart thinksmart-audio
+systemctl restart thinksmart-audio || echo "the audio is not ready: journalctl -u thinksmart-audio" >&2
 dmesg | grep -E "tas5782m|$CODEC" | tail -5
 for p in /sys/module/snd_soc_tas5782m/parameters/*; do
     [ -e "$p" ] && echo "$(basename "$p") = $(cat "$p")"
