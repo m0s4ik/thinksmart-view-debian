@@ -56,8 +56,9 @@ it was (a browser without the session asks for the code again: it stays at the b
   DNS: the image has `dnsmasq-base`, the program only), no IPv6. If `ap0` or the access point does not start after three
   tries, the screen says why and it is tried again every 30 s. **A radio that cannot be access point and client at once
   is not supported**: there is no second way for it.
-- **Code.** A right code gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`). After **5 wrong
-  codes** the screen shows a new code and no code is accepted for 30 s.
+- **Code.** A right code gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`), good only from the
+  address the phone has at that moment. After **5 wrong codes** the screen shows a new code and no code is accepted for
+  30 s.
 - **Page.** `http://10.42.0.1/` (any other name or path redirects there, and the page answers under that address
   only; with `/etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` every name resolves to the device, so phones
   and computers that look for a captive portal usually open the page by themselves; no other question is answered, nor
@@ -389,7 +390,9 @@ while the setup runs:
   keep sending wrong codes** (five every 30 s change the code each time), and so does filling the access point's
   address pool; neither gets them in.
 - **Everything on the setup network travels in clear** (plain HTTP on an open network): someone recording the radio
-  traffic learns **the Wi-Fi password the person types**, the code and the session cookie, and with the cookie could
+  traffic learns **the Wi-Fi password the person types**, the code and the session cookie. The cookie is good only from
+  the phone's address, but they can take that address, or enter the code too. They could make a user of their own with
+  sudo (the user name shown at the end is worth a look), or
   send their own network before the person does. This is the real cost of an open setup network. Prefer a quiet
   moment, or change the password afterwards if this matters to you. A device that must never open a setup network by
   itself needs both the profile in the image (`WIFI_SSID`) and `OFFLINE_MINUTES=0` in `/etc/default/thinksmart-setup`:

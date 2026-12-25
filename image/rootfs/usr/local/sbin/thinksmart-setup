@@ -2308,9 +2308,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def _token(self):
+        """The session of the cookie, for the address that has entered the code: whoever reads the cookie from the air
+        cannot use it by just sending it too."""
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == COOKIE and re.fullmatch(r"[0-9a-f]{32}", v):
+            if k == COOKIE and self.server.sessions.get(v) == self.client_address[0]:
                 return v
         return ""
 
@@ -2383,6 +2385,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/code":
             ok, value = backend.check_code(data.get("code", "") if isinstance(data, dict) else "")
             if ok:
+                self.server.sessions[value] = self.client_address[0]
                 return self._send(200, {"ok": True}, extra=[(
                     "Set-Cookie", f"{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict")])
             return self._send(403, {"ok": False, "error": value})
@@ -2417,6 +2420,7 @@ class WebServer(http.server.ThreadingHTTPServer):
         self.socket = sock
         self.backend = backend
         self.page = page
+        self.sessions = {}                            # cookie -> the address that has entered the code
 
 
 def listen_socket(addr=AP_ADDR, port=PORT):

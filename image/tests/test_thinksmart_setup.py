@@ -1317,8 +1317,8 @@ class Web(unittest.TestCase):
         for s in self.rpc_ends:
             s.close()
 
-    def req(self, method, path, body=None, cookie="", ctype="application/json", raw=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+    def req(self, method, path, body=None, cookie="", ctype="application/json", raw=None, client="127.0.0.1"):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5, source_address=(client, 0))
         headers = {}
         if cookie:
             headers["Cookie"] = cookie
@@ -1375,6 +1375,21 @@ class Web(unittest.TestCase):
             self.assertEqual((status, json.loads(body)), (200, {"ok": True}), action)
         self.assertEqual(state()["state"], "ready")
         self.assertEqual(self.req("POST", "/api/nothing", {}, cookie=cookie)[0], 404)
+
+    @unittest.skipUnless(sys.platform == "linux", "127.0.0.2 is an address of this machine on Linux only")
+    def test_the_session_is_of_the_address_that_entered_the_code(self):
+        """Somebody who reads the cookie from the air sends it from an address of his own."""
+        cookie = self.login()
+
+        def state(client):
+            return json.loads(self.req("GET", "/api/state", cookie=cookie, client=client)[2])
+        self.assertTrue(state("127.0.0.1")["authenticated"])
+        self.assertEqual(set(state("127.0.0.2")), {"state", "authenticated", "ssid"})
+        self.assertEqual(self.req("POST", "/api/wifi", {"ssid": "Mine"}, cookie=cookie, client="127.0.0.2")[0], 403)
+        status, headers, _ = self.req("POST", "/api/code", {"code": self.ctl.code}, client="127.0.0.2")
+        self.assertEqual(status, 200)                                # the phone, when it comes back with another address
+        cookie = headers["Set-Cookie"].split(";")[0]
+        self.assertTrue(state("127.0.0.2")["authenticated"])
 
     def test_icons(self):
         png = b"\x89PNG\r\n\x1a\n" + b"x" * 100
