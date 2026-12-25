@@ -303,10 +303,13 @@ and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-
 
 ### From v0.5 to v0.6
 
-Three files, no reboot needed for the first, one reboot for the other two, and the optional Wi-Fi setup:
+Four files, no reboot needed for the first two, one reboot for the others, and the optional Wi-Fi setup:
 
 - the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.3-2_arm64.deb` (from `build-mesa.sh` or
   the CI artifact), then restart the programs that draw;
+- `image/rootfs/usr/local/sbin/thinksmart-light` to `/usr/local/sbin/` (mode 755), then `systemctl restart
+  thinksmart-light`: the infrared LED of the light sensor at one pulse, not at its strongest. A program that reads the
+  proximity has to [ask for it](../driver/vcnl4000/README.md#proximity) from now on;
 - the Wi-Fi setup (optional, [docs/wifi-setup.md](../docs/wifi-setup.md)): `apt install --no-install-recommends
   qrencode dnsmasq-base iw sudo`; copy `thinksmart-setup`, `thinksmart-setup-needed` and `thinksmart-app-install` to
   `/usr/local/sbin/` (755), `index.html` to `/usr/local/share/thinksmart-setup/`, `etc/default/thinksmart-setup`,

@@ -166,9 +166,13 @@
 ## Sensors
 
 - Proximity is short-range: behind the cover glass it reads ~35 at rest, ~60-100 for a hand at 30 cm, ~100-170 at
-  10 cm and over 1500 at 2-3 cm (with the settings `thinksmart-light.service` applies, see
-  [driver/vcnl4000](../driver/vcnl4000/README.md)). Reliable for "a hand in front of the screen", not for "someone in
-  the room". With the driver's own defaults it reads 0.
+  10 cm and over 1500 at 2-3 cm, with [settings to ask for](../driver/vcnl4000/README.md#proximity). Reliable for "a
+  hand in front of the screen", not for "someone in the room". With the settings at boot, or the driver's own, it
+  reads 0.
+- Reading the light also lights the infrared LED of the proximity part, until two seconds after the last reading. The
+  driver's 8 pulses per measurement may be too much for it, so `thinksmart-light.service` sets one
+  ([more](../driver/vcnl4000/README.md#the-infrared-led)).
+- The first light reading after a pause of two seconds is usually 0: read twice.
 
 ## Camera
 
