@@ -27,6 +27,7 @@ page chooses among the ids, nothing else. Progress: /run/thinksmart-app-install/
 import fnmatch
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -126,6 +127,8 @@ def fetch(url, dest=None, limit=MAX_SUMS, timeout=60, progress=None):
                 data = r.read(limit + 1)
                 if len(data) > limit:
                     raise Failed(f"{url}: larger than expected")
+                if r.length:                    # the connection was closed early: read() does not say so
+                    raise Failed(f"{url}: cut short, {r.length} bytes missing")
                 return data
             size = 0
             with open(dest, "wb") as out:
@@ -139,10 +142,12 @@ def fetch(url, dest=None, limit=MAX_SUMS, timeout=60, progress=None):
                     out.write(chunk)
                     if progress:
                         progress(size)
+            if r.length:
+                raise Failed(f"{url}: cut short, {r.length} bytes missing")
             return size
     except urllib.error.HTTPError as e:
         raise Failed(f"{url}: HTTP {e.code}") from e
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise Failed(f"{url}: {getattr(e, 'reason', e)}") from e
 
 
