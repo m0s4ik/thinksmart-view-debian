@@ -138,5 +138,36 @@ debootstrap() { echo "debootstrap $*"; return "$FAILS"; }
         self.assertIn("/debian-archive-keyring_", r.stderr)         # what to do when its keys are too old
 
 
+class Whole(unittest.TestCase):
+    """What cannot be had, or cannot be written, stops the build."""
+
+    def test_a_list_of_packages_that_does_not_come(self):
+        updates = re.findall(r"^\s*in_chroot apt-get update .*$", read("build.sh"), re.M)
+        self.assertEqual(len(updates), 2)
+        for line in updates:
+            self.assertIn("-o APT::Update::Error-Mode=any", line)       # apt-get update succeeds without
+
+    @unittest.skipUnless(sys.platform == "linux", "GNU cp")
+    def test_a_copy_that_fails(self):
+        copy = piece("build.sh", r'^\(cd "\$R" && find [^\n]*$')
+        for full in (False, True):
+            with self.subTest(full=full), tempfile.TemporaryDirectory() as d:
+                for path in ("R/boot", "R/etc", "R/usr", "M"):
+                    os.makedirs(os.path.join(d, path))
+                for path in ("R/boot/vmlinuz", "R/etc/fstab", "R/usr/file", "R/.hidden"):
+                    with open(os.path.join(d, path), "w", encoding="utf-8") as f:
+                        f.write("x")
+                os.symlink("usr/bin", os.path.join(d, "R/bin"))
+                if full:            # as good as a full disk: a file where the folder should go
+                    with open(os.path.join(d, "M/usr"), "w", encoding="utf-8"):
+                        pass
+                r = subprocess.run(["bash", "-c", "set -eu\n" + copy + "echo after"], text=True, capture_output=True,
+                                   env=dict(os.environ, R=os.path.join(d, "R"), M=os.path.join(d, "M")))
+                self.assertEqual((r.returncode == 0, "after" in r.stdout), (not full, not full), r.stderr)
+                if not full:
+                    self.assertEqual(sorted(os.listdir(os.path.join(d, "M"))), [".hidden", "bin", "etc", "usr"])
+                    self.assertTrue(os.path.islink(os.path.join(d, "M/bin")))
+
+
 if __name__ == "__main__":
     unittest.main()

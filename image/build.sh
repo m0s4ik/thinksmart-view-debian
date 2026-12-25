@@ -315,7 +315,9 @@ install -m 0644 "$FS/etc/apt/sources.list.d/debian.sources" "$R/etc/apt/sources.
 rm -f "$R/etc/apt/sources.list"
 install -m 0644 "$FS/etc/apt/apt.conf.d/90thinksmart" "$R/etc/apt/apt.conf.d/90thinksmart"
 mount --bind "$C/apt" "$R/var/cache/apt/archives"
-in_chroot apt-get update -q
+# Error-Mode=any: without it a list that cannot be downloaded (the security updates, for one) is only a warning, and
+# the image comes out without what is in it
+in_chroot apt-get update -q -o APT::Update::Error-Mode=any
 in_chroot apt-get install -y -q --no-install-recommends $PACKAGES
 # GPU: reduced Mesa (freedreno, EGL/GBM/GLES through libglvnd, no LLVM), see image/build-mesa.sh. It provides
 # libgbm1 and libegl-mesa0, so neither this nor anything installed later pulls Debian's Mesa and LLVM.
@@ -378,7 +380,7 @@ Suites: trixie-backports
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
-    in_chroot apt-get update -q
+    in_chroot apt-get update -q -o APT::Update::Error-Mode=any
     # shellcheck disable=SC2046,SC2086
     in_chroot apt-get install -y -q --no-install-recommends $(for p in $CAMERA_BACKPORTS; do echo "$p/trixie-backports"; done) \
         $CAMERA_PACKAGES
@@ -658,7 +660,8 @@ mount "$LOOP2" "$M"
 mkdir -p "$M/boot"
 mount "$LOOP1" "$M/boot"
 cp -a "$R/boot/." "$M/boot/"
-(cd "$R" && find . -mindepth 1 -maxdepth 1 ! -name boot -exec cp -a {} "$M/" \;)
+# {} +, not \;: find then fails when cp does (no space left), and the build stops
+(cd "$R" && find . -mindepth 1 -maxdepth 1 ! -name boot -exec cp -a -t "$M" {} +)
 sync
 df -h "$M" "$M/boot" | sed 's/^/  /'
 umount "$M/boot" "$M"
