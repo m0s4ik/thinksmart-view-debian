@@ -60,8 +60,8 @@ it was (a browser without the session asks for the code again: it stays at the b
   codes** the screen shows a new code and no code is accepted for 30 s.
 - **Page.** `http://10.42.0.1/` (any other name or path redirects there, and the page answers under that address
   only; with `/etc/NetworkManager/dnsmasq-shared.d/thinksmart-setup.conf` every name resolves to the device, so phones
-  and computers that look for a captive portal usually open the page by themselves). One self-contained HTML page,
-  English, no external resources.
+  and computers that look for a captive portal usually open the page by themselves; no other question is answered, nor
+  asked to the network the device is on). One self-contained HTML page, English, no external resources.
 - **Joining.** The network is tried with an in-memory profile; the password goes into that keyfile (0600), never on a
   command line. When it connects (60 s at most), `nmcli connection modify` saves it to
   `/etc/NetworkManager/system-connections` as the image's own profile is (autoconnect, priority 100, endless retries,
