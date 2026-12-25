@@ -94,12 +94,13 @@ WebKit itself is ~130 MB of that, ICU ~38 MB, the speech synthesizer flite (a We
 on the pages shown: the web engine took ~450-600 MB for a Home Assistant dashboard on the GPU in a test setup on the
 device (not yet measured on this image).
 
-**No `FD_MESA_DEBUG=sysmem` any more.** With `mesa-freedreno` 26.3.0-2 (v0.5) the web engine runs on freedreno's
-normal tiled path: if a unit of yours sets `FD_MESA_DEBUG=sysmem`, remove it after updating (it only costs speed and
-memory now). Measured on the device: a Home Assistant dashboard ready in ~11 s, ~450 MB, the same as with sysmem; a
-1280x800 test with 4x MSAA and depth that used to hang now draws 60 frames in 0.5 s. Only images before v0.5 (`26.3.0-1` and
-earlier) still need it, in the browser's own environment, never system-wide: see
-[known-issues.md](../docs/known-issues.md#gpu-and-web-layer).
+**No `FD_MESA_DEBUG=sysmem` any more.** With `mesa-freedreno` 26.3.3-2 (v0.6) the web engine runs on freedreno's
+normal tiled path, and what does not fit there goes straight to memory by itself: if a unit of yours sets
+`FD_MESA_DEBUG=sysmem`, remove it after updating (it only costs speed and memory now). Measured on the device with
+26.3.0-2: a Home Assistant dashboard ready in ~11 s, ~450 MB, the same as with sysmem; a 1280x800 test with 4x MSAA
+and depth that used to hang now draws 60 frames in 0.5 s. Older packages still need it, in the browser's own
+environment, never system-wide: up to 26.3.0-1 for any page, up to 26.3.3-1 for WebGL pages with several or heavy
+colour buffers. See [known-issues.md](../docs/known-issues.md#gpu-and-web-layer).
 
 ## AirPlay runtime (optional)
 
@@ -304,7 +305,7 @@ and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-
 
 Three files, no reboot needed for the first, one reboot for the other two, and the optional Wi-Fi setup:
 
-- the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.3-1_arm64.deb` (from `build-mesa.sh` or
+- the Mesa package: `apt install --no-install-recommends ./mesa-freedreno_26.3.3-2_arm64.deb` (from `build-mesa.sh` or
   the CI artifact), then restart the programs that draw;
 - the Wi-Fi setup (optional, [docs/wifi-setup.md](../docs/wifi-setup.md)): `apt install --no-install-recommends
   qrencode dnsmasq-base iw sudo`; copy `thinksmart-setup`, `thinksmart-setup-needed` and `thinksmart-app-install` to

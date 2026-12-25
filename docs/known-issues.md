@@ -106,16 +106,25 @@
 
 ## GPU and web layer
 
-- **freedreno looped forever on multisampled render targets with a depth buffer** (Adreno 5xx, GMEM tiling).
-  **Fixed in `mesa-freedreno` 26.3.0-2 (v0.5)** by [image/mesa-patches/0001](../image/mesa-patches/0001-freedreno-count-depth-stencil-MSAA-once-in-GMEM-sizing.patch).
-  `gmem_key_init()` counted the depth/stencil buffer's MSAA samples twice (`layout.cpp` already includes them), so
-  with 4x MSAA even the smallest bin did not fit in GMEM and `calc_nbins()` kept adding bins forever: the thread spun
-  at 100 %, the page hung. Seen with WebKit's GPU 2D canvas, WebGL and, with WPE 2.54, some ordinary Home Assistant
-  dashboards; in every Mesa up to 26.3.3 (checked 2026-12-23) and in Mesa's main branch (checked 2026-12-09). Root cause found by lzl51230
-  ([rickx/ubuntu-thinksmart#5](https://github.com/rickx/ubuntu-thinksmart/pull/5)). On the device, a 1280x800 FBO
-  with 4x MSAA and Z24S8: 60 frames in 0.5 s with the patch, a hang without. **From v0.5 on, drop
-  `FD_MESA_DEBUG=sysmem`** wherever you set it. On older images (`26.3.0-1` and earlier) it is still the workaround
-  (render straight to memory, no tiling), **in the browser's environment only**, never system-wide.
+- **freedreno looped forever on buffers too big for the GPU's own memory** (Adreno 5xx, GMEM tiling; 136 KB on the
+  Adreno 506). The GPU draws a picture in bins that fit there; when not even the smallest bin did, `calc_nbins()` kept
+  adding bins forever: the thread spun at 100 %, the page hung. In every Mesa up to 26.3.3 and in Mesa's main branch
+  (checked 2026-12-25). **Fixed in `mesa-freedreno`** by two patches of ours:
+  - [0001](../image/mesa-patches/0001-freedreno-count-depth-stencil-MSAA-once-in-GMEM-sizing.patch), from 26.3.0-2
+    (v0.5): `gmem_key_init()` counted the depth/stencil buffer's MSAA samples twice (`layout.cpp` already includes
+    them), so a page with 4x MSAA and depth was always too big. Seen with WebKit's GPU 2D canvas, WebGL and, with WPE
+    2.54, some ordinary Home Assistant dashboards. Root cause found by lzl51230
+    ([rickx/ubuntu-thinksmart#5](https://github.com/rickx/ubuntu-thinksmart/pull/5)). On the device, a 1280x800 FBO
+    with 4x MSAA and Z24S8: 60 frames in 0.5 s with the patch, a hang without.
+  - [0002](../image/mesa-patches/0002-freedreno-render-to-memory-when-no-bin-fits-in-GMEM.patch), from 26.3.3-2
+    (v0.6): what really is too big is drawn straight to memory, without bins. With 4x MSAA and depth that is four
+    RGBA8 colour buffers, two RGBA16F or one RGBA32F, as a WebGL 2 page with several render targets may ask for. Checked
+    with Mesa's simulated GPU (the commands, not the picture), **not on a device**.
+
+  **From 26.3.3-2 on, drop `FD_MESA_DEBUG=sysmem`** (everything straight to memory) wherever you set it. With older
+  packages it is still the workaround: up to 26.3.0-1 for any page, with 26.3.0-2 and 26.3.3-1 for WebGL pages with
+  several or heavy colour buffers. It is also worth a try on a page that hangs the GPU itself (a heavy WebGL page did,
+  once, with 26.3.0-2; the kernel recovered it). **In the browser's environment only**, never system-wide.
 - **Debian's Mesa replaces ours if a package asks for it**: `mesa-freedreno` provides `libgbm1` and `libegl-mesa0`
   and conflicts with Debian's Mesa, so apt never installs both; but a package that needs Debian's exact versions
   (`libgbm-dev`, pulled by many `-dev` packages) makes apt propose removing `mesa-freedreno` and installing Debian's

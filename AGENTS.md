@@ -104,8 +104,8 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   `mesa-freedreno`, so it offers to **remove** `mesa-freedreno` instead: read the list of removals before answering yes.
   `-dev` packages (`libgbm-dev`, pulled by GStreamer's or WebKit's `-dev`) do this: build elsewhere.
   Our Mesa fixes live in `image/mesa-patches/` (applied by `build-mesa.sh`, each with its reason in the header; bump
-  the package revision `MESA_DEBREV` with them). `FD_MESA_DEBUG=sysmem` is only for images before 26.3.0-2, and only
-  in the browser's environment, never system-wide.
+  the package revision `MESA_DEBREV` with them). `FD_MESA_DEBUG=sysmem` is only for packages before 26.3.3-2, and
+  only in the browser's environment, never system-wide.
 - The camera DTB ([driver/s5kc505a](driver/s5kc505a/README.md)) changes what lk2nd boots: keep the old DTB, keep a
   copy of `extlinux.conf`, and ask before rebooting into it (or flashing a `CAMERA=1` image). `kernel.panic` is 0 and
   there is no watchdog, so a hang needs someone at the device. Never put `fdt` next to `fdtdir` (fdtdir wins) and never

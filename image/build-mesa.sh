@@ -46,9 +46,9 @@ case "$VER" in
     *) SUM=${MESA_SHA256:-} ;;
 esac
 [ -n "$SUM" ] || { echo "no known sha256 for Mesa $VER: set MESA_SHA256 (after checking the .sig)" >&2; exit 1; }
-# The revision counts our own changes on one Mesa release (image/mesa-patches/): 26.3.0-2 was the first with 0001
-# (GMEM sizing with MSAA: no more endless loop, no FD_MESA_DEBUG=sysmem needed); 26.3.2-1 and 26.3.3-1 carry it too.
-DEBVER=${VER/-rc/\~rc}-${MESA_DEBREV:-1}
+# The revision counts our own changes on one Mesa release (image/mesa-patches/). 26.3.0-2 was the first with 0001 (a
+# page with 4x MSAA no longer hangs), 26.3.3-2 is the first with 0002 (nor does one with buffers too big for GMEM).
+DEBVER=${VER/-rc/\~rc}-${MESA_DEBREV:-2}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${PARTS_DIR:-$REPO/image/parts}
 W=${MESA_WORK:-/var/tmp/mesa-freedreno-build}

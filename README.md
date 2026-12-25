@@ -81,8 +81,9 @@ On the `v0.6` branch, tested on one device: as an upgrade in place, and as a gen
   work with the lk2nd of the install guide as before.
 - **A clean screen while booting**: the boot picture (below), then the login prompt; the initramfs's leftover
   lines are cleared before the display starts.
-- **`mesa-freedreno` 26.3.3-1**: Mesa 26.3.3 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
-  with our GMEM patch, which Mesa's main branch still needs.
+- **`mesa-freedreno` 26.3.3-2**: Mesa 26.3.3 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
+  with our GMEM patch and a second one: a WebGL page with several or heavy colour buffers and MSAA no longer hangs
+  (tried with Mesa's simulated GPU, not on a device yet). Mesa's main branch still needs both.
 - The front camera's device tree patch states its licence (BSD-3-Clause).
 - **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
   from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
@@ -120,7 +121,8 @@ Tested on one device, as a written `WEB=1 AIRPLAY=1 CAMERA=1` image of this code
   several programs can share the speaker ([driver/q6asm](driver/q6asm/README.md)).
 - **`mesa-freedreno` 26.3.0-2**: freedreno no longer loops forever sizing its tiles for 4x MSAA with depth (WebKit's
   GPU canvas, WebGL, some Home Assistant dashboards). The web engine runs on the GPU's normal path: **drop
-  `FD_MESA_DEBUG=sysmem`** from your units after updating ([image/mesa-patches](image/mesa-patches)).
+  `FD_MESA_DEBUG=sysmem`** from your units after updating ([image/mesa-patches](image/mesa-patches)). Only WebGL pages
+  with several or heavy colour buffers and MSAA need it until v0.6.
 - **Docs**: the FT8201 panel variant runs the same image ([hardware.md](docs/hardware.md#the-ft8201-panel-variant)),
   `persist` after repartitioning, EDL tips, and the projects built on this system (below).
 - Known: a heavy WebGL page hung the GPU once without sysmem (the kernel recovered it); `/etc/asound.conf` does not
@@ -203,8 +205,8 @@ The full walkthrough (backup, lk2nd, kernel files, speaker driver, Mesa, build, 
 - [x] Suspend, woken by the volume keys
 - [x] Hardware video decoder (Venus); optional AirPlay runtime
 - [x] Mesa 26.3.0 final (v0.3), 26.3.3 (v0.6)
-- [x] Fix for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5)
-- [ ] The GMEM fix proposed to Mesa upstream
+- [x] Fixes for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5, the heaviest WebGL pages v0.6)
+- [ ] The GMEM fixes proposed to Mesa upstream
 - [ ] `poweroff` that stays off with the supply plugged in
 - [x] Wi-Fi setup from a web page at the first boot (v0.6)
 - [ ] Generic image (`GENERIC=1`, v0.6: built, not booted on a device)
