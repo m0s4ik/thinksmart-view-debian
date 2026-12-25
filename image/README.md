@@ -318,7 +318,10 @@ Three files, no reboot needed for the first, one reboot for the other two, and t
 - `image/rootfs/usr/local/sbin/msm-firmware-loader.sh` and `image/rootfs/usr/local/sbin/thinksmart-audio` to
   `/usr/local/sbin/` (mode 755), keeping the old ones. The firmware loader runs before udev and Wi-Fi needs its
   firmware: with a broken copy the device boots without network. Check it with `sh -n` and reboot when someone can
-  reach the device.
+  reach the device;
+- with the front camera, also its module (`s5kc505a.ko`, CI artifact `s5kc505a-7.1.3-msm8953`), which no longer stays
+  off after one error: over the old one in `/usr/lib/modules/7.1.3-msm8953/extra/`, `depmod -a 7.1.3-msm8953`, and it
+  is loaded at the same reboot.
 
 ### From v0.4 to v0.5
 

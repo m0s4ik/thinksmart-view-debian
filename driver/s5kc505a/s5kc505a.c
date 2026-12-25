@@ -16,7 +16,8 @@
  * Written by Jetha Chan (jethac/lenovo-thinksmart-view, kernel patches 0402
  * and 0404). thinksmart-view-debian adds the horizontal and vertical flip
  * controls (register 0x0101) with the Bayer order that follows them, so that
- * the read-out can be turned upright in the sensor.
+ * the read-out can be turned upright in the sensor, and corrects what an error
+ * left behind.
  */
 
 #include <linux/clk.h>
@@ -714,8 +715,11 @@ static int s5kc505a_enable_streams(struct v4l2_subdev *sd,
 	int ret;
 
 	ret = pm_runtime_resume_and_get(s5kc505a->dev);
-	if (ret)
+	if (ret) {
+		/* Clear the error, or runtime PM refuses every later start */
+		pm_runtime_set_suspended(s5kc505a->dev);
 		return ret;
+	}
 
 	ret = cci_multi_reg_write(s5kc505a->regmap, s5kc505a_init_a,
 				  ARRAY_SIZE(s5kc505a_init_a), NULL);
@@ -773,7 +777,11 @@ static int s5kc505a_disable_streams(struct v4l2_subdev *sd,
 
 	pm_runtime_put_autosuspend(s5kc505a->dev);
 
-	return ret;
+	/*
+	 * The sensor loses its power anyway. With an error here the streams
+	 * would count as still enabled, and every later start would fail.
+	 */
+	return 0;
 }
 
 static void s5kc505a_update_pad_format(struct s5kc505a *s5kc505a,

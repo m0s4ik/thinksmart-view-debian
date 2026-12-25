@@ -139,5 +139,6 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - `.github/scripts/check-private.sh`: no private IP or MAC addresses, home host names, tokens or keys (CI runs it too;
   put your own host names, SSIDs and serial numbers in the git-ignored `.private-patterns`).
 - `shellcheck -S warning` on the scripts you touched (CI runs it on all of them).
-- `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`).
+- `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`, the
+  camera driver's a C compiler).
 - Code, comments and docs in English; new files start with the SPDX header of their neighbours.
