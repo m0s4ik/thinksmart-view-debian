@@ -65,7 +65,7 @@ it was (a browser without the session asks for the code again: it stays at the b
   asked to the network the device is on). One self-contained HTML page, English, no external resources.
 - **Joining.** The network is tried with an in-memory profile; the password goes into that keyfile (0600), never on a
   command line. When it connects (60 s at most), `nmcli connection modify` saves it to
-  `/etc/NetworkManager/system-connections` as the image's own profile is (autoconnect, priority 100, endless retries,
+  `/etc/NetworkManager/system-connections` as the image's own profile is (autoconnect, priority 100,
   the fixed MAC of an older profile if it had one) and older profiles of the **same network name** are deleted. Other
   saved networks stay. When it does not, the profile is deleted and the device goes back to the network it was on.
 - **GitHub.** The device reads `https://github.com/<name>.keys`, nothing else, without following redirects (64 KB and

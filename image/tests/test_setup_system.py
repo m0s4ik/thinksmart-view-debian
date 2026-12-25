@@ -144,9 +144,10 @@ class Networks(unittest.TestCase):
         p = self.nm.profiles[self.nm.on]
         for what, want in (("file", self.nm.ETC + "Home"), ("802-11-wireless.ssid", "Home"),
                            ("connection.autoconnect", "yes"), ("connection.autoconnect-priority", "100"),
-                           ("connection.autoconnect-retries", "0"),   # for ever: the router may be off for hours
                            ("connection.interface-name", ""), ("802-11-wireless-security.psk", "correct horse")):
             self.assertEqual(p[what], want, what)
+        # 0 is "for ever": with two saved networks the other one would never be tried
+        self.assertNotEqual(p.get("connection.autoconnect-retries"), "0")
 
     def test_a_network_that_does_not_work_leaves_nothing(self):
         self.nm.saved("u-old", "Old")

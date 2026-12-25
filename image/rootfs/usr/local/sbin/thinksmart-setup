@@ -62,6 +62,7 @@ SSID_PREFIX = "thinksmart-setup-"
 RUN_DIR = os.environ.get("THINKSMART_SETUP_RUN", "/run/thinksmart-setup")
 SHARE = os.environ.get("THINKSMART_SETUP_SHARE", "/usr/local/share/thinksmart-setup")
 DEFAULTS = "/etc/default/thinksmart-setup"
+OPENED = "/run/thinksmart-setup-opened"     # thinksmart-setup-watch has started this, and not a person
 HOSTS = "/etc/hosts"
 NM_RUN = "/run/NetworkManager/system-connections"
 NFT_TABLE = "inet filter"
@@ -721,7 +722,7 @@ class NmSystem:
         # /etc/NetworkManager/system-connections; the connection stays up. Settings as in the image's profile.
         rc, _, err = self.run("nmcli", "connection", "modify", con_uuid, "connection.id", profile_name(req["ssid"]),
                               "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
-                              "connection.autoconnect-retries", "0", "connection.interface-name", "", *wpa3)
+                              "connection.interface-name", "", *wpa3)
         if rc:
             # still named TRY_CON and only in /run: it would be gone when the service ends
             self.run("nmcli", "connection", "down", con_uuid, timeout=30)
@@ -2170,7 +2171,7 @@ class Controller:
         with self.lock:
             self.ssid = SSID_PREFIX + self.sys.mac(self.iface).replace(":", "").lower()[-6:]
             self.saved, self.current, self.required = saved, current, required
-            self.offline_start = bool(saved) and not current
+            self.offline_start |= bool(saved) and not current
             self.hostname = self.old_hostname = self.sys.hostname()
             self.timezone = self.old_timezone = self.sys.timezone()
             self.matrix = qr_matrix(wifi_qr(self.ssid))
@@ -2523,6 +2524,9 @@ def cmd_run(args):
     system = NmSystem()
     console = Console(cfg)
     ctl = Controller(system, write_state, console.show, fallback_s=max(60, minutes * 60), initial_code=initial_code)
+    if os.path.exists(OPENED):              # the network may be back already
+        os.unlink(OPENED)
+        ctl.offline_start = True
 
     lsock = listen_socket()
     parent_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)

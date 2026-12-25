@@ -30,4 +30,5 @@ case "$checks" in ''|*[!0-9]*) checks=0 ;; esac
 [ "$checks" -ge "$OFFLINE_MINUTES" ] || { echo $((checks + 1)) > "$STAMP"; exit 0; }
 rm -f "$STAMP"
 echo "no network for $OFFLINE_MINUTES minutes with a saved Wi-Fi network: starting the Wi-Fi setup"
+touch /run/thinksmart-setup-opened
 exec systemctl --no-block start thinksmart-setup.service

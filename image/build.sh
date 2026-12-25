@@ -485,7 +485,6 @@ uuid={uuid.uuid4()}
 type=wifi
 autoconnect=true
 autoconnect-priority=100
-autoconnect-retries=0
 
 [wifi]
 mode=infrastructure
