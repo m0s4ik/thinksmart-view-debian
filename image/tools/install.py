@@ -179,11 +179,15 @@ def by_name(parts, name):
     raise Stop(f"no `{name}` partition")
 
 
-def sha256(path):
-    h = hashlib.sha256()
+def sha256(path, label=None):
+    """The checksum of a file; with a label its bar is shown, for the files that take a while."""
+    h, size, done = hashlib.sha256(), os.path.getsize(path), 0
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
+        for chunk in iter(lambda: f.read(1 << 24), b""):
             h.update(chunk)
+            done += len(chunk)
+            if label:
+                status(label, done * 100 // size)
     return h.hexdigest()
 
 
@@ -245,10 +249,24 @@ def status(msg, pct=None):
     Nothing when the output is not a terminal."""
     global _live
     if TTY:
-        line = f"  {msg[:44]:<44} {bar(pct)} {pct:3d}%" if pct is not None else "  " + paint(msg[:76], DIM)
+        # never as wide as the window: a line that wraps is not rewritten, it piles up
+        room = max(20, min(78, shutil.get_terminal_size().columns - 2))
+        if pct is None:
+            line = "  " + paint(msg[:room - 2], DIM)
+        else:
+            wide = max(6, min(24, room - 40))
+            text = max(6, room - wide - 7)
+            line = f"  {msg[:text]:<{text}} {bar(pct, wide)} {pct:3d}%"
         sys.stdout.write("\r\033[K" + line)
         sys.stdout.flush()
         _live = True
+
+
+def left(start, pct):
+    """What a bar still takes, for its label: once it has gone on long enough to tell, and only when it is minutes."""
+    gone = time.monotonic() - start
+    minutes = gone * (100 - pct) / max(pct, 0.1) / 60
+    return f", {minutes + 0.5:.0f} min left" if gone > 20 and pct >= 1 and minutes >= 1 else ""
 
 
 def banner(sub):
@@ -381,6 +399,55 @@ def no_libusb():
     return not (find_library("usb-1.0") or os.path.exists("/opt/homebrew/lib/libusb-1.0.dylib"))
 
 
+def linux_missing():
+    """Of the packages edl is installed with, those that are not here."""
+    import importlib.util
+    import sysconfig
+    here = {"git": shutil.which("git"), "gcc": shutil.which("gcc"),
+            "python3-dev": os.path.exists(os.path.join(sysconfig.get_paths()["include"], "Python.h")),
+            "python3-venv": importlib.util.find_spec("ensurepip"), "libusb-1.0-0": not no_libusb()}
+    return [package for package, there in here.items() if not there]
+
+
+# How far an installation is when pip says this: it gives no percentage. Measured, 37 s in all.
+PIP_SAYS = ((r"Cloning ", 3), (r"Resolved .* to commit", 14), (r"Installing build dependencies: started", 30),
+            (r"Preparing metadata .*done", 38), (r"Building wheel for .*started", 42),
+            (r"Successfully built", 78), (r"Installing collected packages", 80), (r"Successfully installed", 100))
+
+
+def with_bar(label, line):
+    """Run a command that installs something, with a bar: it follows what pip says, and between two of those moments
+    goes on by itself, slower and slower, never past the next one. -> (exit code, what it said)"""
+    status(label, 0)
+    p = subprocess.Popen(line, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
+                         errors="replace", env={**os.environ, "PYTHONUNBUFFERED": "1", "PIP_NO_INPUT": "1",
+                                                "PIP_DISABLE_PIP_VERSION_CHECK": "1"})
+    said, at = [], {"pct": 0, "since": time.monotonic()}
+
+    def reader():
+        for text in p.stdout:
+            said.append(text)
+            for pattern, pct in PIP_SAYS:
+                if pct > at["pct"] and re.search(pattern, text):
+                    at.update(pct=pct, since=time.monotonic())
+
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+    try:
+        while t.is_alive():
+            t.join(0.3)
+            pct, gone = at["pct"], time.monotonic() - at["since"]
+            upto = next((x for _, x in PIP_SAYS if x > pct), 100)
+            status(label, int(pct + (upto - pct) * 0.95 * gone / (gone + 8)))
+        code = p.wait()
+    except BaseException:                            # Ctrl-C: nothing goes on behind the person's back
+        p.kill()
+        raise
+    if not code:
+        status(label, 100)
+    return code, "".join(said)
+
+
 def get_edl(given, ask):
     """find_edl, and when there is none that works: say what it is and offer to install it into ./edl-venv."""
     cmd = find_edl(given)
@@ -388,35 +455,43 @@ def get_edl(given, ask):
         return cmd
     if given:
         raise Stop(f"`{given}` (--edl) is not a program that works on this computer")
-    note("warn", "A working edl is missing: the program that talks to the device (https://github.com/bkerler/edl).")
-    if sys.platform == "darwin" and not shutil.which("brew"):
-        say("    It needs libusb, which on macOS comes with Homebrew (https://brew.sh): install Homebrew first.")
-    if sys.platform.startswith("linux"):
-        say("    On Debian and Ubuntu it needs these packages first (in another terminal):")
-        say("      " + EDL_PACKAGES)
+    note("do", "edl, the program that talks to the device: not on this computer yet")
+    mac, linux = sys.platform == "darwin", sys.platform.startswith("linux")
+    brew = mac and no_libusb()
+    if brew and not shutil.which("brew"):
+        note("warn", "It needs libusb, which on macOS comes with Homebrew (https://brew.sh): install Homebrew first.")
+        brew = False
+    missing = linux and linux_missing()
+    if missing:
+        note("warn", "It needs these packages first (on Debian and Ubuntu, in another terminal):")
+        say("      sudo apt install " + " ".join(missing))
     programs = os.path.join(EDL_VENV, "Scripts" if os.name == "nt" else "bin")
-    lines = ([["brew", "install", "libusb"]] if sys.platform == "darwin" and shutil.which("brew") else []) + [
-        [sys.executable, "-m", "venv", "--clear", EDL_VENV], [os.path.join(programs, "pip"), "install", EDL_SOURCE]]
-    say("    This installs it in the folder ./" + EDL_VENV + " (needs git; 1-2 minutes):")
-    for line in lines:
-        say("      " + paint(" ".join(line), DIM))
-    if ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Install it now? Enter = yes, n = no: ").strip().lower() in ("n", "no", "q"):
-        raise Stop("install edl with the lines above, then run this script again")
-    for line in lines:
-        status(" ".join(line)[:60] + " ...")
+    jobs = ([("libusb", ["brew", "install", "libusb"])] if brew else []) + [
+        ("edl", [sys.executable, "-m", "venv", "--clear", EDL_VENV]),
+        ("edl", [os.path.join(programs, "pip"), "install", EDL_SOURCE])]
+    say(paint(f"    It goes into the folder ./{EDL_VENV}{', and libusb is installed with Homebrew' if brew else ''}. "
+              "About a minute.", DIM))
+    if ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Press {paint('Enter', BOLD)} to install it (n = no): "
+           ).strip().lower() in ("n", "no", "q"):
+        raise Stop("edl is needed. To install it by hand:\n      " + "\n      ".join(" ".join(line) for _, line in jobs)
+                   + "\n    then run this script again")
+    for what, line in jobs:
         try:
-            r = subprocess.run(line, capture_output=True, text=True)
+            code, said = with_bar(f"Installing {what}", line)
         except OSError as e:
             raise Stop(f"`{line[0]}` could not be run ({e}): install edl by hand, then run this script again") from None
-        if r.returncode:
-            say((r.stdout + r.stderr).strip()[-600:])
-            needs = ". What it needs on Debian and Ubuntu: " + EDL_PACKAGES if sys.platform.startswith("linux") else ""
+        if code:
+            say(said.strip()[-600:])
+            needs = ". What it needs on Debian and Ubuntu: " + EDL_PACKAGES if linux else ""
             raise Stop(f"`{' '.join(line)}` failed (above). Fix that, then run this script again" + needs)
     cmd = find_edl(os.path.join(programs, "edl"))
     if not cmd:
         raise Stop("edl was installed but does not work here: install it by hand, then run this again with --edl PATH")
     note("ok", "edl installed")
     return cmd
+
+
+WHAT = {"image": "the system", "lk2nd": "the bootloader", "splash": "the boot picture"}
 
 
 def http_json(url):
@@ -426,7 +501,7 @@ def http_json(url):
         return json.load(r)
 
 
-def http_download(url, path):
+def http_download(url, path, what=None):
     """To path, through path.part; an interrupted download starts again."""
     req = urllib.request.Request(url, headers={"User-Agent": "thinksmart-install"})
     with urllib.request.urlopen(req, timeout=60) as r, open(path + ".part", "wb") as f:
@@ -434,10 +509,11 @@ def http_download(url, path):
         for chunk in iter(lambda: r.read(1 << 20), b""):
             f.write(chunk)
             done += len(chunk)
-            if total:
-                status(f"{os.path.basename(path)[:28]} {done >> 20}/{total >> 20} MB", done * 100 // total)
+            if total >> 20:
+                status(f"Downloading {what or os.path.basename(path)}, {done >> 20} of {total >> 20} MB",
+                       done * 100 // total)
             else:
-                status(f"{os.path.basename(path)}: {done >> 20} MB")
+                status(f"Downloading {what or os.path.basename(path)} ...")
     os.replace(path + ".part", path)
 
 
@@ -482,13 +558,13 @@ def fetch_release(tag, folder, want=("image", "lk2nd", "splash"), repo=REPO):
                 raise Stop(f"{fname} is not in the SHA256SUMS of release {name}: not used")
             path = os.path.join(folder, fname)
             if not (os.path.exists(path) and sha256(path) == sums[fname]):
-                http_download(assets[fname], path)
+                http_download(assets[fname], path, WHAT[what])
                 if sha256(path) != sums[fname]:
                     os.remove(path)
                     raise Stop(f"{fname} does not match the checksum of release {name}: removed, nothing written")
-                note("ok", f"{fname} {paint('downloaded, checksum right', DIM)}")
+                note("ok", f"{WHAT[what][0].upper()}{WHAT[what][1:]}: {paint('downloaded, checksum right', DIM)}")
             else:
-                note("ok", f"{fname} {paint('already here, checksum right', DIM)}")
+                note("ok", f"{WHAT[what][0].upper()}{WHAT[what][1:]}: {paint('already here, checksum right', DIM)}")
             out[what] = path
     except OSError as e:
         raise Stop(f"download failed ({e}); run the script again") from None
@@ -524,10 +600,11 @@ class Edl:
         self.device = None                            # which device this is: a digest of its eMMC's serial number
         self.asked = False                            # edl said that number, or was asked for it, since EDL mode
 
-    def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=90):
+    def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=90, span=(0, 1), since=None):
         """Run one command; True if it worked. Its output is read (and its percentage shown under `label`);
         `grows` is a file being read, `expect` its final size. No sign of life for a while ends it:
-        `quiet` seconds without output, or 90 s for a file that does not grow whatever edl says."""
+        `quiet` seconds without output, or 90 s for a file that does not grow whatever edl says.
+        `span`: which stretch of the bar this command is, when it is one of several, and `since` when they began."""
         p = subprocess.Popen([*self.cmd, *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         seen = {"at": time.monotonic(), "pct": None, "tail": b""}
 
@@ -559,7 +636,9 @@ class Edl:
                     pct = sz * 100 // expect
             if label:
                 if pct is not None:
-                    status(label, min(100, pct))
+                    pct = 100 * span[0] + min(100, pct) * (span[1] - span[0])
+                    # what a run that goes on from an earlier one did not read now says nothing about its speed
+                    status(label + (left(start, pct) if span == (0, 1) else since(pct) if since else ""), int(pct))
                 else:
                     status(f"{label} ... {int(now - start)} s")
             if now - start > timeout or now - max(moved, seen["at"]) > quiet or (grows and now - moved > 90):
@@ -620,7 +699,7 @@ class Edl:
                 raise Stop("stopped; run the script again to go on from here")
             look, self.asked = True, False
 
-    def read(self, start, count, path, what, places=0):
+    def read(self, start, count, path, what, places=0, **kw):
         """Sectors of the device into a file. With `places`, that many of them are read again and have to be the same:
         a read that went wrong can have the right length."""
         tmp = path + ".part"
@@ -632,29 +711,32 @@ class Edl:
             if os.path.exists(tmp):
                 os.remove(tmp)
             self.retry(what, "rs", start, count, tmp, check=whole, grows=tmp, expect=count * SECTOR,
-                       timeout=600 + (count * SECTOR >> 20))
-            if not places or self.holds(start, tmp, places, what):
+                       timeout=600 + (count * SECTOR >> 20), **kw)
+            if not places or self.holds(start, tmp, places, what, **kw):
                 os.replace(tmp, path)
                 return
             note("warn", f"{what}: read again, it is not the same.")
         raise Stop(f"{what} reads differently every time: nothing was written to the device. "
                    "Try another cable or another USB port, then run this again")
 
-    def sectors(self, start, count, what):
+    def sectors(self, start, count, what, **kw):
         """Sectors of the device, as bytes."""
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "sectors")
-            self.read(start, count, path, what)
+            self.read(start, count, path, what, **kw)
             with open(path, "rb") as f:
                 return f.read()
 
-    def holds(self, start, path, places, what):
-        """Is this file on the device, from this sector on? Its spots are read and compared."""
+    def holds(self, start, path, places, what, span=None, since=None):
+        """Is this file on the device, from this sector on? Its spots are read and compared.
+        With a `span`, the bar stays at its end: this is the last bit of it."""
+        looks = spots(path, places)
         with open(path, "rb") as f:
-            for at, count in spots(path, places):
+            for n, (at, count) in enumerate(looks):
+                here = (span[1], span[1]) if span else (n / len(looks), (n + 1) / len(looks))
                 f.seek(at * SECTOR)
                 want = f.read(count * SECTOR)
-                if self.sectors(start + at, count, what)[:len(want)] != want:
+                if self.sectors(start + at, count, what, span=here, since=since)[:len(want)] != want:
                     return False
         return True
 
@@ -664,14 +746,13 @@ class Edl:
         if self.dry:
             say(f"  {paint('would write', DIM)} {what} {paint(f'({size} bytes at sector {start})', DIM)}")
             return
-        name = re.sub(r" \(about[^)]*\)", "", what)
         for _ in range(2):
             self.retry(f"Writing {what}", "ws", start, path, timeout=600 + (size >> 20), quiet=180)
-            if self.holds(start, path, 6, f"Checking {name}"):
-                note("ok", name + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
+            if self.holds(start, path, 6, f"Checking {what}"):
+                note("ok", what[0].upper() + what[1:] + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
                 return
-            note("warn", f"{name}: written, but the device does not hold it.")
-        raise Stop(f"the device did not take {name}, twice: this is NOT finished, and the device may not start as it "
+            note("warn", f"{what}: written, but the device does not hold it.")
+        raise Stop(f"the device did not take {what}, twice: this is NOT finished, and the device may not start as it "
                    "is. Put it in EDL mode again and run this again, with another cable or USB port if you can")
 
     def reset(self):
@@ -734,17 +815,17 @@ class DemoEdl(Edl):
     def __init__(self, ask=input):
         super().__init__(["edl"], ask=ask)
 
-    def holds(self, *args):
+    def holds(self, *args, **kw):
         return True
 
-    def run(self, *args, grows=None, expect=0, label=None, **kw):
+    def run(self, *args, grows=None, expect=0, label=None, span=(0, 1), **kw):
         cmd = args[0]
         if expect == SECTOR:                          # the look at the device before a write
             label = None
         seconds = {"reset": 0.3}.get(cmd, 1.2 if cmd == "rs" else 4.0 if "system" in (label or "") else 1.0)
         t0 = time.monotonic()
         while label and time.monotonic() - t0 < seconds:
-            status(label, int((time.monotonic() - t0) * 100 / seconds))
+            status(label, int(100 * (span[0] + min(1, (time.monotonic() - t0) / seconds) * (span[1] - span[0]))))
             time.sleep(0.05)
         if cmd == "rs":
             start, count, out = int(args[1]), int(args[2]), args[3]
@@ -770,9 +851,12 @@ def demo_files(folder):
             f.write(data)
         steps = 40 if megabytes > 10 else 6
         for i in range(steps + 1):
-            status(f"{name[:28]} {megabytes * i // steps}/{megabytes} MB", i * 100 // steps)
+            if megabytes > 1:
+                status(f"Downloading {WHAT[what]}, {megabytes * i // steps} of {megabytes} MB", i * 100 // steps)
+            else:
+                status(f"Downloading {WHAT[what]} ...")
             time.sleep(0.06)
-        note("ok", f"{name} {paint('downloaded, checksum right', DIM)}")
+        note("ok", f"{WHAT[what][0].upper()}{WHAT[what][1:]}: {paint('downloaded, checksum right', DIM)}")
     return out
 
 
@@ -851,14 +935,21 @@ def backup(edl, folder):
         raise Stop(f"the backup needs {-(-need >> 30)} GB more in {folder}, {free >> 30} GB are free")
     starts = range(0, edl.total, edl.part)
     have = os.path.getsize(tmp) // SECTOR if os.path.exists(tmp) else 0
+    began, first = time.monotonic(), None
+
+    def since(pct):                                  # the time that is left, from what this run has read
+        return left(began, (pct - first) * 100 / (100 - first)) if first < 100 and pct > first else ""
+
     with open(tmp, "r+b" if have else "wb") as o:
-        for n, start in enumerate(starts, 1):
+        for start in starts:
             count = min(edl.part, edl.total - start)
             path = os.path.join(folder, f"part-{start:08d}.bin")
             if have >= start + count and not os.path.exists(path):
                 continue                             # it is in there already, and was on the disk before its file went
             if not (os.path.exists(path) and os.path.getsize(path) == count * SECTOR):
-                edl.read(start, count, path, f"Backup, part {n} of {len(starts)}", places=2)
+                first = start * 100 / edl.total if first is None else first
+                edl.read(start, count, path, "Backup", places=2, since=since,
+                         span=(start / edl.total, (start + count) / edl.total))
             o.seek(start * SECTOR)
             o.truncate()
             with open(path, "rb") as f:
@@ -866,8 +957,7 @@ def backup(edl, folder):
             on_disk(o)
             os.remove(path)
             have = start + count
-    status("Backup: its checksum (a minute) ...")
-    put(out + ".sha256", f"{sha256(tmp)}  emmc.bin\n".encode())
+    put(out + ".sha256", f"{sha256(tmp, 'Checksum of the backup')}  emmc.bin\n".encode())
     os.replace(tmp, out)
     with contextlib.suppress(OSError):               # the new name too, on a disk that can do that
         fd = os.open(folder, os.O_RDONLY)
@@ -880,9 +970,8 @@ def backup(edl, folder):
 
 def intact(full):
     """Is a copy still what was read from the device?"""
-    status("Checking the backup (a minute) ...")
     with open(full + ".sha256") as f:
-        return f.read().split()[:1] == [sha256(full)]
+        return f.read().split()[:1] == [sha256(full, "Checking the backup")]
 
 
 def belongs(edl, folder, table):
@@ -931,15 +1020,18 @@ def unpacked(path, folder):
     out = os.path.join(folder, os.path.basename(path)[:-3])
     if os.path.exists(out):
         os.remove(out)
-    status(f"Unpacking {os.path.basename(path)} (a minute) ...")
-    with gzip.open(path, "rb") as src, open(out + ".tmp", "wb") as dst:
+    size, whole = os.path.getsize(path), SYSTEM_SECTORS * SECTOR
+    with open(path, "rb") as packed, gzip.open(packed) as src, open(out + ".tmp", "wb") as dst:
         for chunk in iter(lambda: src.read(1 << 20), b""):           # empty stretches stay holes: ~1 GB on disk
+            # half of the bar for what is read, half for what is written: the end of the image is empty, and takes no reading
+            status("Unpacking the image", int(50 * packed.tell() / size + min(50, 50 * dst.tell() / whole)))
             if chunk.count(0) == len(chunk):
                 dst.seek(len(chunk), 1)
             else:
                 dst.write(chunk)
         dst.truncate()
     os.replace(out + ".tmp", out)
+    note("ok", "The image is unpacked")
     return out
 
 
@@ -953,7 +1045,7 @@ def tick_apps(image, apps):
     if len(body) > room:
         raise Stop("--app: too many applications for the room in the image")
     body += b"\n" * (room - len(body))
-    found, step, keep = [], 1 << 24, len(TICKED_MAGIC) - 1
+    found, step, keep, size = [], 1 << 24, len(TICKED_MAGIC) - 1, os.path.getsize(image)
     with open(image, "r+b") as f:
         pos, tail = 0, b""
         while True:
@@ -966,6 +1058,7 @@ def tick_apps(image, apps):
                 found.append(pos - len(tail) + i)
                 i = buf.find(TICKED_MAGIC, i + 1)
             tail, pos = buf[-keep:], pos + len(chunk)
+            status("Preparing the image", pos * 100 // size)
         done = 0
         for at in found:
             f.seek(at + len(TICKED_MAGIC))
@@ -1090,17 +1183,17 @@ def install(args, edl, ask=input):
         old = [p for p in parse_gpt(in_copy(args.backup_dir, 0, 34, edl.part))[1].values() if p[0] == "persist"]
         for _, start, count in old:
             put(persist, in_copy(args.backup_dir, start, count, edl.part))
-    edl.write(boot[1], args.lk2nd, "lk2nd")
+    edl.write(boot[1], args.lk2nd, "the bootloader (lk2nd)")
     # The first table comes last: with it the device counts as installed, and a run that goes on from here leaves the
     # tables and persist alone.
     if old:
         edl.write(by_name(parse_gpt(main)[1], "persist")[1], persist, "the original persist")
     at = TOTAL - len(tail) // SECTOR
     if state != "installed" or not edl.holds(at, second, 1, "Checking the partition table"):
-        edl.write(at, second, "partition table (second copy)")
+        edl.write(at, second, "the partition table (second copy)")
     if state != "installed":
-        edl.write(0, first, "partition table")
-    edl.write(SYSTEM_START, image, "the system (about 5 minutes)")
+        edl.write(0, first, "the partition table")
+    edl.write(SYSTEM_START, image, "the system")
     if args.splash:
         edl.write(splash_part[1] + SPLASH_OFFSET, args.splash, "the boot picture")
     edl.reset()
@@ -1137,7 +1230,7 @@ def restore(args, edl, ask=input):
         own_copy(edl, args.restore, f.read(), args, ask, "A copy goes back only to the device it was made from")
     if not args.yes and not args.dry_run:
         confirm(ask, "The whole device is replaced by the backup.")
-    edl.write(0, full, "the backup (about 25 minutes)")
+    edl.write(0, full, "the backup")
     edl.reset()
     say()
     note("ok", "--dry-run: nothing was written." if args.dry_run else
@@ -1192,9 +1285,11 @@ def main(argv=None, ask=input):
         if short:
             raise Stop(f"{need} GB are needed in {os.path.abspath(args.backup_dir)}, {free} GB are free: "
                        "make room, or give another folder with --backup-dir")
-        edl = Edl(get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
-        note("ok", "edl, the program that talks to the device"
-             + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
+        had = find_edl(args.edl)
+        edl = Edl(had or get_edl(args.edl, ask), dry=args.dry_run, ask=ask)
+        if had:                                      # one that was installed just now is said already
+            note("ok", "edl, the program that talks to the device"
+                 + ("" if edl.cmd == ["edl"] else " " + paint("(" + " ".join(edl.cmd) + ")", DIM)))
         say()
         explain("Nothing is written to the device before you type yes.")
         pause(args, ask, "start")
@@ -1240,7 +1335,15 @@ def demo(args, ask=input):
     note("warn", "DEMO: a made-up device. Nothing is downloaded, read or written; no cable is needed.")
     shown = os.path.abspath("thinksmart-backup")
     intro(f"11 GB of disk in {shown}", 0, 0)
-    note("ok", "edl, the program that talks to the device")
+    note("do", "edl, the program that talks to the device: not on this computer yet")
+    say(paint(f"    It goes into the folder ./{EDL_VENV}. About a minute.", DIM))
+    if not args.yes and ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Press {paint('Enter', BOLD)} to install it "
+                            "(n = no): ").strip().lower() in ("n", "no", "q"):
+        raise Stop("edl is needed")
+    for i in range(41):
+        status("Installing edl", i * 100 // 40)
+        time.sleep(0.06)
+    note("ok", "edl installed")
     say()
     explain("Nothing is written to the device before you type yes.")
     args.guided = not args.yes

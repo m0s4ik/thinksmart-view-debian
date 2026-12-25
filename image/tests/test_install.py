@@ -7,6 +7,7 @@ import importlib.util
 import io
 import os
 import random
+import re
 import shutil
 import stat
 import struct
@@ -572,8 +573,48 @@ class Guided(unittest.TestCase):
                 inst.get_edl(None, lambda q: asked.append(q) or "n")
         finally:
             inst.find_edl = old
-        self.assertIn("Install it now", asked[0])
+        self.assertIn("to install it", asked[0])
         self.assertIn("run this script again", str(e.exception))
+
+    def test_only_what_is_missing_is_installed(self):
+        """libusb with Homebrew only where there is none; the packages of Debian by name, only those not here."""
+        for there, brews in ((False, True), (True, False)):
+            asked, ran = [], []
+            with mock.patch.object(inst.sys, "platform", "darwin"), mock.patch.object(inst, "no_libusb", lambda: not there), \
+                    mock.patch.object(inst.shutil, "which", lambda name: "/x/" + name), \
+                    mock.patch.object(inst, "find_edl", lambda given: [given] if given else None), \
+                    mock.patch.object(inst, "with_bar", lambda label, line: ran.append(line) or (0, "")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(inst.get_edl(None, lambda q: asked.append(q) or ""), ["edl-venv/bin/edl"])
+            self.assertEqual([line[0] == "brew" for line in ran], [True, False, False] if brews else [False, False])
+        with mock.patch.object(inst, "no_libusb", lambda: False), \
+                mock.patch.object(inst.shutil, "which", lambda name: None if name == "git" else "/x/" + name):
+            self.assertIn("git", inst.linux_missing())
+            self.assertNotIn("gcc", inst.linux_missing())
+            self.assertNotIn("libusb-1.0-0", inst.linux_missing())
+
+    def test_the_installation_of_edl_has_a_bar_that_only_goes_on(self):
+        seen = []
+        code = ("import time\nfor x in ('  Cloning https://x', '  Building wheel for edl (x): started', "
+                "'Successfully built edl', 'Successfully installed edl'):\n    print(x)\n    time.sleep(0.7)")
+        with mock.patch.object(inst, "status", lambda msg, pct=None: seen.append(pct)):
+            self.assertEqual(inst.with_bar("Installing edl", [sys.executable, "-c", code])[0], 0)
+            self.assertEqual(seen, sorted(seen))
+            self.assertEqual((seen[0], seen[-1]), (0, 100))
+            self.assertTrue({p for p in seen if 42 <= p < 78})
+            bad = inst.with_bar("Installing edl", [sys.executable, "-c", "print('no compiler'); raise SystemExit(3)"])
+        self.assertEqual((bad[0], bad[1].strip()), (3, "no compiler"))
+        self.assertNotEqual(seen[-1], 100)                           # it failed: the bar does not say that it is done
+
+    def test_a_bar_fits_in_the_window(self):
+        for columns in (40, 60, 80, 200):
+            with mock.patch.object(inst, "TTY", True), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    mock.patch.object(inst.shutil, "get_terminal_size", lambda: os.terminal_size((columns, 24))):
+                inst.status("Downloading the system, 100 of 369 MB, and more words than there is room for", 100)
+                inst.status("x" * 300)
+                inst._live = False
+            for line in out.getvalue().split("\r\033[K")[1:]:
+                self.assertLess(len(re.sub(r"\033\[[0-9;]*m", "", line)), columns)
 
     def test_the_edl_that_is_installed(self):
         """The commit that was used on a device, the same in the guides; and a Python that it can be installed with."""
@@ -660,7 +701,7 @@ class Guided(unittest.TestCase):
                 self.assertEqual(inst.main(["--demo"], ask=lambda q: "no"), 1)
                 asked = []
                 self.assertEqual(inst.main(["--demo"], ask=lambda q: asked.append(q) or "q"), 1)
-                self.assertEqual(len(asked), 1)                  # q at the first pause: stopped, nothing more asked
+                self.assertEqual(len(asked), 1)                  # q at the first question: stopped, nothing more asked
                 self.assertIn("Enter", asked[0])
             finally:
                 inst.time.sleep, inst.time.monotonic = old, real
@@ -715,7 +756,7 @@ class FromARelease(Flow):
             self.asked.append(url)
             return self.release
 
-        def download(url, path):
+        def download(url, path, what=None):
             name = url.rsplit("/", 1)[1]
             self.fetched.append(name)
             with open(self.files[name], "rb") as src, open(path, "wb") as dst:

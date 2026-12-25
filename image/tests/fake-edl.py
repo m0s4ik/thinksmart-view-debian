@@ -47,6 +47,7 @@ def progress(verb, done, total):
     pct = 100 * done // total
     text = f"{prefix} |{'█' * (pct // 10):-<10}| {pct:5.1f}% {verb} (Sector 0x{done // S:X} of 0x{total // S:X}{left})"
     sys.stdout.write("\r" + (text + " 0.00 MB/s").ljust(79) + ("\n" if done == total else ""))
+    sys.stdout.flush()
 
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -89,6 +90,8 @@ elif args[0] == "ws":
             f.seek(start * S)
             while chunk := s.read(min(1 << 20, end - s.tell())):
                 f.write(chunk.ljust(-(-len(chunk) // S) * S, b"\0"))        # the last sector is filled up
+                if s.tell() % (64 << 20) == 0 and s.tell() < size:
+                    progress("Write", s.tell(), size)
         progress("Write", size, size)
     print(f"Wrote {src} to sector {start}.")
 elif args[0] == "send" and args[1].startswith("getstorageinfo "):
