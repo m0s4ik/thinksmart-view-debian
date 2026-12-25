@@ -785,12 +785,8 @@ class NmSystem:
                     return False
         except OSError:
             pass
-        homes = ["/root"]
-        try:
-            homes += [e.path for e in os.scandir("/home") if e.is_dir()]
-        except OSError:
-            pass
-        return not any(self._has_key(home) for home in homes)
+        # of the accounts: a home that is still there after its user has gone lets nobody in
+        return not any(self._has_key(p.pw_dir) for p in pwd.getpwall() if p.pw_uid == 0 or p.pw_uid >= 1000)
 
     @staticmethod
     def _has_key(home):
@@ -832,9 +828,12 @@ class NmSystem:
             rc, _, err = self.run("useradd", "--create-home", "--shell", "/bin/bash", "--groups", ",".join(groups), name)
             if rc:
                 raise SystemError_("User: " + (err.strip().splitlines() or ["useradd failed"])[-1])
-        # These also for an account that is there already: when the power goes right after useradd it has neither, and
-        # the setup opens again to make that login.
+        # These also for an account that is there already: when the power goes right after useradd it has neither, or a
+        # home that is still root's, and the setup opens again to make that login.
         self.run("mkhomedir_helper", name, "0077")
+        entry = pwd.getpwnam(name)
+        if entry.pw_dir == f"/home/{name}" and os.path.isdir(entry.pw_dir):
+            os.chown(entry.pw_dir, entry.pw_uid, entry.pw_gid)
         fd = os.open(f"/etc/sudoers.d/010_{name}-nopasswd", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o440)
         with os.fdopen(fd, "w") as f:
             f.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
