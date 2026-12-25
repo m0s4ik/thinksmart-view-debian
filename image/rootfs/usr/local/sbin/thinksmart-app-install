@@ -45,6 +45,7 @@ REQUEST = os.environ.get("THINKSMART_APPS_REQUEST", "/var/lib/thinksmart-setup/a
 INFO = os.environ.get("THINKSMART_APPS_INFO", "/run/thinksmart-app-install/info.json")
 STATUS = os.environ.get("THINKSMART_APPS_STATUS", "/run/thinksmart-app-install/status")
 WORK = os.environ.get("THINKSMART_APPS_WORK", "/var/lib/thinksmart-setup/install")
+LOCK = os.environ.get("THINKSMART_APPS_LOCK", "/run/thinksmart-app-install.lock")
 LOG_DIR = os.environ.get("THINKSMART_APPS_LOG", "/var/log")
 API = "https://api.github.com/repos/{repo}/releases/latest"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -352,22 +353,23 @@ def main(argv):
     if os.geteuid() != 0:
         print("must be run as root", file=sys.stderr)
         return 1
-    lock = open("/run/thinksmart-app-install.lock", "w", encoding="utf-8")      # until this program ends
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("another installation is running", file=sys.stderr)
-        return 1
-    if cmd == "install":
-        ids = [argv[2]]
-    else:
+    # for root only: whoever can open the file can hold the lock, and nobody installs anything
+    with open(LOCK, "w", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as lock:
         try:
-            with open(REQUEST, encoding="utf-8") as f:
-                ids = [line.strip() for line in f if line.strip()]
-            os.unlink(REQUEST)                  # asked once: a failure is not tried again at every boot
-        except OSError:
-            ids = []
-    return 1 if install_all(ids) else 0
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("another installation is running", file=sys.stderr)
+            return 1
+        if cmd == "install":
+            ids = [argv[2]]
+        else:
+            try:
+                with open(REQUEST, encoding="utf-8") as f:
+                    ids = [line.strip() for line in f if line.strip()]
+                os.unlink(REQUEST)              # asked once: a failure is not tried again at every boot
+            except OSError:
+                ids = []
+        return 1 if install_all(ids) else 0
 
 
 if __name__ == "__main__":

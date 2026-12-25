@@ -3,17 +3,21 @@
 """Tests of image/rootfs/usr/local/sbin/thinksmart-app-install without a network: the apps.d files, the choice of the
 release's files, the checksum, the unpacking and a whole install against a made-up release."""
 
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "image/rootfs/usr/local/sbin/thinksmart-app-install")
@@ -55,6 +59,10 @@ class Base(unittest.TestCase):
         with open(path, "w") as f:
             f.write(app if isinstance(app, str) else json.dumps(app))
         return path
+
+    def patch(self, patcher):
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
 class AppsDir(Base):
@@ -233,6 +241,49 @@ class Install(Base):
         r = subprocess.run([sys.executable, "-B", SCRIPT], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertIn("apps.d", r.stderr)
+
+
+class Run(Base):
+    """The program as the service and a person start it."""
+
+    def setUp(self):
+        super().setUp()
+        d = self.tmp.name
+        self.patch(mock.patch.multiple(ai, REQUEST=os.path.join(d, "request"), LOCK=os.path.join(d, "lock"),
+                                       APPS_DIR=self.apps_dir))
+        self.patch(mock.patch.object(os, "geteuid", lambda: 0))
+
+    def ask(self, *ids):
+        with open(ai.REQUEST, "w") as f:
+            f.writelines(i + "\n" for i in ids)
+
+    def test_one_at_a_time(self):
+        """By hand while the setup installs: the second one stops there and leaves the first one's files alone."""
+        started, end, asked = threading.Event(), threading.Event(), []
+
+        def install_all(ids):
+            asked.append(ids)
+            if ids == ["first"]:
+                started.set()
+                end.wait(30)
+            return []
+        self.patch(mock.patch.object(ai, "install_all", install_all))
+        first = threading.Thread(target=ai.main, args=(["", "install", "first"],))
+        self.addCleanup(first.join)
+        self.addCleanup(end.set)
+        first.start()
+        self.assertTrue(started.wait(30))
+        self.ask("second")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(ai.main(["", "run"]), 1)
+        self.assertEqual(err.getvalue(), "another installation is running\n")
+        self.assertEqual(asked, [["first"]])
+        self.assertEqual(stat.S_IMODE(os.stat(ai.LOCK).st_mode), 0o600)       # nobody else can hold it
+        end.set()
+        first.join()
+        self.assertEqual(ai.main(["", "run"]), 0)
+        self.assertEqual(asked, [["first"], ["second"]])
 
 
 if __name__ == "__main__":
