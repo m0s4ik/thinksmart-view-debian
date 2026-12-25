@@ -9,3 +9,6 @@ After=NetworkManager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/thinksmart-setup-watch
+# not three lines in the journal every minute (starting, finished), only the one that says why the setup starts
+SyslogLevel=notice
+LogLevelMax=notice

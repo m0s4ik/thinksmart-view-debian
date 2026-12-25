@@ -12,7 +12,7 @@ set -u
 OFFLINE_MINUTES=10
 # shellcheck disable=SC1090
 [ -r "${SETUP_DEFAULTS:=/etc/default/thinksmart-setup}" ] && . "$SETUP_DEFAULTS"
-STAMP=${WATCH_STAMP:-/run/thinksmart-setup-watch}
+STAMP=/run/thinksmart-setup-watch
 NEEDED=${SETUP_NEEDED:-/usr/local/sbin/thinksmart-setup-needed}
 
 case "$OFFLINE_MINUTES" in ''|*[!0-9]*|0) rm -f "$STAMP"; exit 0 ;; esac
@@ -23,11 +23,11 @@ if systemctl is-active --quiet thinksmart-setup.service || "$NEEDED" >/dev/null 
 # any connection that is up (Wi-Fi, or Ethernet on a USB adapter) counts as online
 if nmcli -t -f TYPE,STATE device 2>/dev/null | grep -Eq '^(wifi|ethernet):connected'; then rm -f "$STAMP"; exit 0; fi
 
-now=$(cut -d. -f1 "${WATCH_UPTIME:-/proc/uptime}")       # seconds awake since boot (a suspended device does not count)
-since=$(cat "$STAMP" 2>/dev/null || true)
-case "$since" in ''|*[!0-9]*) echo "$now" > "$STAMP"; exit 0 ;; esac
-[ "$now" -ge "$since" ] || { echo "$now" > "$STAMP"; exit 0; }
-[ $((now - since)) -ge $((OFFLINE_MINUTES * 60)) ] || exit 0
+# The file counts the checks in a row that found no network, one a minute. Not the seconds: /proc/uptime goes on while
+# the device is suspended, and after a night with the router off it would wake up to an open setup network.
+checks=$(cat "$STAMP" 2>/dev/null || true)
+case "$checks" in ''|*[!0-9]*) checks=0 ;; esac
+[ "$checks" -ge "$OFFLINE_MINUTES" ] || { echo $((checks + 1)) > "$STAMP"; exit 0; }
 rm -f "$STAMP"
 echo "no network for $OFFLINE_MINUTES minutes with a saved Wi-Fi network: starting the Wi-Fi setup"
 exec systemctl --no-block start thinksmart-setup.service
