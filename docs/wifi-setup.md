@@ -116,8 +116,8 @@ landscape. The kernel's console cannot turn here (`CONFIG_FRAMEBUFFER_CONSOLE_RO
 kernel, and writing `fbcon/rotate` does nothing), so the program draws the same grid of characters as pixels on
 `/dev/fb0`, turned, with the console's own 8×16 font: **160×50 characters**, about 0.3 s for a whole screen; after the
 first one only the part that changes is drawn. The colours are the page's: white on black, Debian's red in small marks,
-amber for an error, green for what is done. Without a framebuffer it falls back to plain text on the console, not
-turned (100×80). The service switches to the terminal, and back to the previous one when it ends.
+amber for an error, green for what is done. As long as there is no framebuffer it falls back to plain text on the
+console, not turned (100×80). The service switches to the terminal, and back to the previous one when it ends.
 
 The first screen (`thinksmart-setup render --plain`; `#` = white cell: the QR code's light modules and quiet zone, the
 code's digits; `+` = dark cell):

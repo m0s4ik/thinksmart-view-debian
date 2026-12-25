@@ -1508,13 +1508,7 @@ class Console:
                     time.sleep(0.05)
             threading.Thread(target=self._watch_wiped, daemon=True).start()
             self.unimap = console_unimap(self.fd)
-            if self.rotate in ("1", "3") and self._fg_vt()[0] == self.vt:
-                try:
-                    os.write(self.fd, b"\033[0m\033[?25l\033[H\033[2J")   # an empty console under the pixels
-                    self.fb = Framebuffer(self.fd, int(self.rotate))
-                except (OSError, ValueError) as e:
-                    log(f"thinksmart-setup: no framebuffer ({e}), plain text on the console")
-                    self.fb = None
+            self._find_framebuffer(first=True)
             return True
         except OSError as e:
             log(f"thinksmart-setup: no console ({e}), state.json only")
@@ -1529,6 +1523,18 @@ class Console:
             return cols, rows
         except OSError:
             return 160, 50
+
+    def _find_framebuffer(self, first=False):
+        """It comes with the display's driver, sometimes after the setup has started: show() looks for it again."""
+        if self.fb is not None or self.rotate not in ("1", "3"):
+            return
+        try:
+            self.fb = Framebuffer(self.fd, int(self.rotate))
+            os.write(self.fd, b"\033[0m\033[?25l\033[H\033[2J")           # an empty console under the pixels
+            self.last, self.wiped = None, True      # and once more a second later: its console may be drawn meanwhile
+        except (OSError, ValueError) as e:
+            if first:
+                log(f"thinksmart-setup: no framebuffer ({e}), plain text on the console")
 
     def _watch_wiped(self):
         """(A thread.) An application that had this terminal has stopped: the kernel has drawn the terminal's own
@@ -1553,10 +1559,13 @@ class Console:
             self.wiped, self.last = False, None
             if self.fb is not None:
                 self.fb.cells = None
-        now = (dict(state, updated=None), tick)
-        if not free or now == self.last:
+        if not free:
             return
+        self._find_framebuffer()
         cols, rows = self.size()
+        now = (dict(state, updated=None), tick, cols, rows)
+        if now == self.last:
+            return
         scr = render(state, cols, rows, matrix, tick=tick)
         try:
             if self.fb is not None:

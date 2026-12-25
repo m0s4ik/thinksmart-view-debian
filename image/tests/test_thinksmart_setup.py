@@ -1403,16 +1403,23 @@ def has_qr_tools():
 
 
 class SharedScreen(unittest.TestCase):
-    """The setup's terminal and applications that take the screen: Console, with the kernel's answers made up."""
+    """The setup's terminal, a display that may come late and applications that take the screen: Console, with the
+    kernel's answers made up."""
     STATE = ts.example_states()["waiting"]
 
     def setUp(self):
         self.front, self.mode, self.master = 8, ts.KD_TEXT, False
+        self.display = True
         self.drawn = []
         test = self
 
         class Pixels:
-            cols, rows, cells = 160, 50, None
+            cols, rows = 160, 50
+
+            def __init__(self, tty, rotate):
+                if not test.display:
+                    raise FileNotFoundError("/sys/class/graphics/fb0/virtual_size")
+                self.cells = None
 
             def draw(self, scr):
                 test.drawn.append("all" if self.cells is None else "changes")
@@ -1429,7 +1436,7 @@ class SharedScreen(unittest.TestCase):
         """Console.open(), without a terminal."""
         self.console.fd = os.open(os.devnull, os.O_WRONLY)
         self.addCleanup(os.close, self.console.fd)
-        self.console.fb = ts.Framebuffer()
+        self.console._find_framebuffer(first=True)
         self.show()
 
     def show(self, **changes):
@@ -1465,6 +1472,15 @@ class SharedScreen(unittest.TestCase):
             self.console._watch_wiped()
         self.assertEqual(ioctl.call_args.args[1:], (ts.VT_WAITEVENT, struct.pack("7I", 4, 0, 0, 0, 0, 0, 0)))
         self.assertEqual(self.show(), ["all"])
+        self.assertEqual(self.show(), [])
+
+    def test_a_display_that_comes_after_the_setup(self):
+        self.display = False
+        self.start()
+        self.assertEqual(self.drawn, [])                              # plain text, for a screen nobody sees yet
+        self.display = True
+        self.assertEqual(self.show(), ["all"])
+        self.assertEqual(self.show(), ["all"])                        # the kernel may have drawn its console meanwhile
         self.assertEqual(self.show(), [])
 
     def test_nothing_of_the_setup_stays_in_front(self):
