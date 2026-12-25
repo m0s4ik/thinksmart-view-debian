@@ -15,9 +15,9 @@
 # rule, no Debian Mesa pulled by them. Wi-Fi setup: its files, thinksmart-setup-boot enabled, the empty nftables chain
 # "setup", qrencode and dnsmasq-base, the Python syntax and an example screen rendered through qemu, and whether it
 # starts at boot (only without a Wi-Fi profile).
-# Headless boot: dmsetup and the device-mapper udev rules, /boot nofail (fstab generator of the image), and a test
-# device-mapper on p1 (read-only, removed at the end) run through `udevadm test` with the rules of the image and an
-# empty udev database, as after switch_root from the postmarketOS initramfs.
+# Headless boot: dmsetup and the device-mapper udev rules, /boot nofail (fstab generator of the image), and p1 opened in
+# the two ways of the postmarketOS initramfs (partition of a loop device, device-mapper; read-only, removed at the end)
+# and run through `udevadm test` with the rules of the image and an empty udev database (3.7.2 leaves its own behind).
 # Generic image (GENERIC=1, "image: generic" in /etc/thinksmart-version): no secrets or identities inside (no Wi-Fi
 # profile or PSK, no authorized_keys, root locked, no ssh host keys, an empty machine-id, no private key or PSK
 # anywhere in /etc, /root or /var), and the first-boot units that make them on the device.
@@ -39,7 +39,7 @@ ERR=0
 LOOP1=
 LOOP2=
 DMN=verify-image-p1
-LOOP_DM=
+LOOP_T=
 
 ok() { echo "  ok    $*"; }
 no() { echo "  FAIL  $*"; ERR=$((ERR + 1)); }
@@ -47,8 +47,7 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else no "$d"
 cleanup() {
     for d in $(awk '{print $2}' /proc/mounts | grep -E "^$V(/|$)" | sort -r); do umount -l "$d" 2>/dev/null || true; done
     dmsetup remove "$DMN" 2>/dev/null || true
-    [ -n "$LOOP_DM" ] && losetup -d "$LOOP_DM" 2>/dev/null || true
-    for l in "$LOOP1" "$LOOP2"; do [ -n "$l" ] && losetup -d "$l" 2>/dev/null || true; done
+    for l in "$LOOP_T" "$LOOP1" "$LOOP2"; do [ -n "$l" ] && losetup -d "$l" 2>/dev/null || true; done
     rmdir "$V" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -143,44 +142,59 @@ cmp -s "$V/boot/apq8053-lenovo-cd-18781y.dtb" "$V/boot/dtbs/qcom/apq8053-lenovo-
 check "/sbin/init -> systemd" test "$(readlink -f "$V/sbin/init" | sed "s|^$V||")" = /usr/lib/systemd/systemd
 check "/etc/os-release (required by the initramfs)" test -e "$V/usr/lib/os-release" -a -L "$V/etc/os-release"
 
-echo "-- device-mapper of /boot as created by the initramfs (kpartx), coldplug without udev database"
-# on a separate loop with only the bytes of p1: the image loop has its partitions mounted
-LOOP_DM=$(loop_attach "$IMG" 2048 497664 -r)
-if dmsetup create --readonly "$DMN" --table "0 497664 linear $LOOP_DM 0"; then
+echo "-- /boot as the initramfs leaves it, coldplug without udev database"
+# udevadm test in a mount namespace: rules of the image, empty /run/udev (database and runtime rules; in a
+# container without udev /run/udev does not exist yet)
+test_add() {  # test_add DEVICE RULES
+    unshare -m sh -c 'mkdir -p /run/udev && mount -t tmpfs tmpfs /run/udev \
+        && mount --bind "$1/usr/lib/udev/rules.d" /usr/lib/udev/rules.d && mount --bind "$2" /etc/udev/rules.d \
+        && udevadm test --action=add "/sys/class/block/$3"' sh "$V" "$2" "$1" 2>/dev/null | sed 's/^ *//'
+}
+NODE=
+test_boot() {  # test_boot DEVICE HOW: p1 opened as the initramfs does. Will systemd find /boot there?
+    local out
     udevadm settle 2>/dev/null || true
-    D=$(dmsetup info --noheadings -c -o blkdevname "$DMN")
-    # in a container nothing creates /dev/dm-N, and udev's blkid needs it: make the node for the test
-    DM_NODE=
-    if [ ! -b "/dev/$D" ]; then
-        mknod -m 0600 "/dev/$D" b "$(dmsetup info --noheadings -c -o major "$DMN")" \
-            "$(dmsetup info --noheadings -c -o minor "$DMN")" && DM_NODE=/dev/$D
+    # in a container nothing creates the node, and udev's blkid needs it: make it for the test
+    if [ ! -b "/dev/$1" ]; then
+        # shellcheck disable=SC2046
+        mknod -m 0600 "/dev/$1" b $(tr : ' ' < "/sys/class/block/$1/dev") && NODE=/dev/$1
     fi
-    # udevadm test in a mount namespace: rules of the image, empty /run/udev (database and runtime rules; in a
-    # container without udev /run/udev does not exist yet)
-    test_dm() {
-        unshare -m sh -c 'mkdir -p /run/udev && mount -t tmpfs tmpfs /run/udev && mount --bind "$1/usr/lib/udev/rules.d" /usr/lib/udev/rules.d \
-            && mount --bind "$2" /etc/udev/rules.d && udevadm test --action=add "/sys/class/block/$3"' sh "$V" "$1" "$D" 2>/dev/null | sed 's/^ *//'
-    }
-    out=$(test_dm "$V/etc/udev/rules.d")
-    if ! dd if="/dev/$D" of=/dev/null bs=512 count=1 status=none 2>/dev/null; then
-        # e.g. an LXC container whose device cgroup allows loop but not device-mapper (major 252) devices
-        echo "  --    add without database: SKIPPED, /dev/$D cannot be opened here (container?), udev's blkid needs it"
+    out=$(test_add "$1" "$V/etc/udev/rules.d")
+    if ! dd if="/dev/$1" of=/dev/null bs=512 count=1 status=none 2>/dev/null; then
+        # e.g. an LXC container whose device cgroup allows loop devices but not these
+        echo "  --    $2: SKIPPED, /dev/$1 cannot be opened here (container?), udev's blkid needs it"
     elif echo "$out" | grep -q "^DEVLINKS=.*/dev/disk/by-uuid/$U1" && ! echo "$out" | grep -q '^SYSTEMD_READY=0'; then
-        ok "add without database: /dev/disk/by-uuid/$U1 and device ready for systemd"
+        ok "$2: /dev/disk/by-uuid/$U1 and device ready for systemd"
     else
-        no "add without database: no by-uuid or SYSTEMD_READY=0 (/boot would not mount)"
+        no "$2: no by-uuid or SYSTEMD_READY=0 (/boot would not mount)"
         echo "$out" | grep -E '^(DEVLINKS|SYSTEMD_READY|DM_)' | sed 's/^/        /'
     fi
+}
+# initramfs 3.12 (fetch-parts-mirror.sh): the whole image on a loop device with partitions, /boot is /dev/loopNp1
+LOOP_T=$(loop_attach "$IMG" 0 "$SECTORS" -r -P)
+if [ -e "/sys/class/block/${LOOP_T#/dev/}p1/dev" ]; then
+    test_boot "${LOOP_T#/dev/}p1" "partition of a loop device"
+    [ -z "$NODE" ] || { rm -f "$NODE"; NODE=; }
+else
+    no "losetup -P: no partitions of the test loop device"
+fi
+losetup -d "$LOOP_T" 2>/dev/null || true
+# initramfs 3.7.2 (fetch-parts.sh): kpartx, /boot is a device-mapper device. On a separate loop with only the bytes of
+# p1: the image loop has its partitions mounted
+LOOP_T=$(loop_attach "$IMG" 2048 497664 -r)
+if dmsetup create --readonly "$DMN" --table "0 497664 linear $LOOP_T 0"; then
+    D=$(dmsetup info --noheadings -c -o blkdevname "$DMN")
+    test_boot "$D" "device-mapper device"
     empty=$(mktemp -d)
-    if test_dm "$empty" | grep -q '^SYSTEMD_READY=0'; then
+    if test_add "$D" "$empty" | grep -q '^SYSTEMD_READY=0'; then
         echo "  --    without 54-dm-initramfs.rules: SYSTEMD_READY=0 and no by-uuid (the cause of the emergency mode)"
     else
         echo "  --    without 54-dm-initramfs.rules the device would be ready anyway (dm rules changed?)"
     fi
     rmdir "$empty"
-    [ -n "$DM_NODE" ] && rm -f "$DM_NODE"
+    [ -z "$NODE" ] || { rm -f "$NODE"; NODE=; }
     dmsetup remove "$DMN" 2>/dev/null || true
-    losetup -d "$LOOP_DM" 2>/dev/null || true; LOOP_DM=
+    losetup -d "$LOOP_T" 2>/dev/null || true; LOOP_T=
 else
     no "dmsetup create of the test device"
 fi

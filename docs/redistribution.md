@@ -33,11 +33,11 @@ on 2026-12-09. Where a component has no licence statement, it says so; the absen
 ## initramfs
 
 The postmarketOS initramfs is a cpio archive of scripts and programs: the scripts of `postmarketos-initramfs`
-(GPL-2.0-or-later), BusyBox (GPL-2.0-only), kpartx/multipath-tools, e2fsprogs, util-linux, cryptsetup, btrfs-progs and
-others from Alpine (mostly GPL-2.0, some LGPL), musl (MIT), and kernel modules copied from the kernel package. Every
-GPL program in it carries the same source obligation as the kernel: the Alpine and postmarketOS source of exactly
-those package versions. `image/fetch-parts-mirror.sh` records the main versions in `parts-mirror.txt`; a publisher
-would have to archive the matching source packages (aports and pmaports at those commits, with their upstream
+(GPL-2.0-or-later), BusyBox (GPL-2.0-only), e2fsprogs, util-linux, cryptsetup,
+btrfs-progs and others from Alpine (mostly GPL-2.0, some LGPL), musl (MIT), and kernel modules copied from the kernel
+package. Every GPL program in it carries the same source obligation as the kernel: the Alpine and postmarketOS source of
+exactly those package versions. `image/fetch-parts-mirror.sh` records the main versions in `parts-mirror.txt`; a
+publisher would have to archive the matching source packages (aports and pmaports at those commits, with their upstream
 tarballs).
 
 ## Firmware in `firmware.tar`

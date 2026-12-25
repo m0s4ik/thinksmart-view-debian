@@ -74,11 +74,11 @@ sudo ./image/fetch-parts-mirror.sh            # -> image/parts/boot.tar, modules
 What to keep in mind:
 
 - **The initramfs is little tested.** postmarketOS has moved on since our device made its initramfs: 3.12 brings up early
-  userspace with mdev instead of eudev, parses the kernel command line itself and checks `/usr/lib/os-release` of the
-  root. What this image depends on is still there (`pmos_boot_uuid`/`pmos_root_uuid`, the sub-partitions mapped with
-  kpartx, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to systemd), and one generic image with it
-  has booted on one device (v0.6, 10-11 s). The old 3.7.2 initramfs is not on any mirror and no published image carries it.
-  `/etc/thinksmart-version` names the initramfs version of every image.
+  userspace with mdev instead of eudev, parses the kernel command line itself, opens the sub-partitions with a loop
+  device instead of kpartx and checks `/usr/lib/os-release` of the root. What this image depends on is still there
+  (`pmos_boot_uuid`/`pmos_root_uuid`, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to
+  systemd), and one generic image with it has booted on one device (v0.6, 10-11 s). The old 3.7.2 initramfs is not on
+  any mirror and no published image carries it. `/etc/thinksmart-version` names the initramfs version of every image.
 - **Only today's packages.** The mirror keeps the current package of each branch only (7.1.3-r0 and -r1 are gone).
   When the kernel package is updated there, the download stops matching the pinned sum and the script stops: the
   modules built by CI (vermagic `7.1.3-msm8953`, KCFI) need exactly this kernel build. Keep the cache directory
@@ -131,19 +131,25 @@ acceleration, and packs it as `mesa-freedreno_26.3.3-2_arm64.deb`. The tarball's
 
 ## How the postmarketOS initramfs boots Debian
 
-The initramfs (postmarketOS 3.7.2, from the 7.1.3 package):
+The initramfs, whether 3.12 (`fetch-parts-mirror.sh`, the generic images) or 3.7.2 (`fetch-parts.sh`, from a device
+with the 7.1.3 package):
 
-- runs `kpartx -afs` on the partition with two sub-partitions and finds boot and root by `pmos_boot_uuid` /
-  `pmos_root_uuid` from the kernel command line (`build.sh` writes the same UUIDs in `extlinux.conf` and in the file
-  systems; there is no fallback);
-- runs `e2fsck -p`, grows p2 and the root file system if the partition is larger, mounts root, requires only
-  `/etc/os-release` (a symlink to `/usr/lib/os-release` on Debian is fine) and `switch_root`s to `/sbin/init`
-  (systemd);
-- **does not move `/run`** into the new root: Debian starts without the initramfs udev database, which is why the
-  image needs `54-dm-initramfs.rules` ([boot.md](boot.md));
-- loads no modules (ext4, dm and mmc are built in);
+- opens the partition with two sub-partitions and finds boot and root by `pmos_boot_uuid` / `pmos_root_uuid` from the
+  kernel command line (`build.sh` writes the same UUIDs in `extlinux.conf` and in the file systems; there is no
+  fallback);
+- runs `e2fsck -p`, grows p2 and the root file system if the partition is larger, mounts root, requires only an
+  `os-release` file (on Debian `/etc/os-release` is a symlink to `/usr/lib/os-release`, which is fine) and
+  `switch_root`s to `/sbin/init` (systemd);
 - waits up to 10 s for `/dev/fb0`, which never comes (the panel driver is not in the initramfs), unless
   `deviceinfo_no_framebuffer=true` is on the kernel command line: the image puts it there since v0.4
   ([boot.md](boot.md#kernel-command-line)).
+
+Where the two differ:
+
+| | 3.12 | 3.7.2 |
+|---|---|---|
+| The sub-partitions | `losetup -P`: `/boot` is `/dev/loop0p1`, the root `/dev/loop0p2` | `kpartx -afs`: `/dev/dm-0` and `/dev/dm-1` |
+| `/run` | goes to Debian | stays behind: Debian starts without the initramfs udev database, which is why the image needs `54-dm-initramfs.rules` ([boot.md](boot.md)) |
+| Kernel modules | `evdev` (the keys), panels and touchscreens of other phones | none (ext4, dm and mmc are built in): it never sees a key |
 
 The kernel has everything systemd needs (cgroups, `FHANDLE`, `DEVTMPFS`, `AUTOFS`, seccomp, BPF).

@@ -2,7 +2,7 @@
 
 ```
 PBL → aboot (Lenovo) → lk2nd (partition "boot") → extlinux.conf on p1 of "system"
-    → kernel 7.1.3-msm8953 + postmarketOS initramfs → kpartx, e2fsck, mount p2 → switch_root → Debian systemd
+    → kernel 7.1.3-msm8953 + postmarketOS initramfs → e2fsck, mount p2 → switch_root → Debian systemd
 ```
 
 ## Image layout
@@ -28,8 +28,8 @@ plus
 - `consoleblank=0 vt.global_cursor_default=0`: no blanking, no cursor;
 - `quiet loglevel=0 systemd.show_status=0`: no kernel text on the screen while booting (an application can show its
   own splash, see below);
-- `deviceinfo_no_framebuffer=true` (since v0.4), last: the postmarketOS initramfs (3.7.2) waits for `/dev/fb0`
-  in a loop of 100 × `sleep 0.1` before showing its splash, but it contains no kernel modules, so fb0 cannot appear
+- `deviceinfo_no_framebuffer=true` (since v0.4), last: the postmarketOS initramfs waits for `/dev/fb0` in a loop
+  of 100 × `sleep 0.1` before showing its splash, but the driver of this panel is not in it, so fb0 cannot appear
   there and every boot lost 10 s (`ERROR: /dev/fb0 did not appear after waiting 10 seconds!`). The kernel passes
   `name=value` parameters it does not know into the environment of `/init` (that is how `pmos_root_uuid` gets
   there), and neither `deviceinfo` file of the initramfs sets this one, so the value stays: the initramfs logs `NOTE: Skipping framebuffer setup (deviceinfo_no_framebuffer)` and goes on. Nothing in `/boot` other than
@@ -157,15 +157,17 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
 
 The first boot of an early image stopped in **emergency mode**: `Timed out waiting for device
 dev-disk-by\x2duuid-<boot uuid>`, then `Dependency failed` for `boot.mount` and `local-fs.target`. Without a keyboard
-that is a dead end (`sulogin` waits for a password on the console). Two causes, reproduced with `udevadm test` on a
-device-mapper with an empty udev database:
+that is a dead end (`sulogin` waits for a password on the console). It concerns the images made with the initramfs of
+a device (3.7.2), which opens the two sub-partitions with kpartx; with 3.12 they are partitions of a loop device, which
+udev and systemd take as they are ([kernel.md](kernel.md#how-the-postmarketos-initramfs-boots-debian)). Two causes,
+reproduced with `udevadm test` on a device-mapper with an empty udev database:
 
 1. **`dmsetup` was missing**: without its udev rules (`55-dm.rules`, `60-persistent-storage-dm.rules`) the
    device-mapper devices created by kpartx (`dm-0` = `/boot`, `dm-1` = root) get no `/dev/mapper/*` or
    `/dev/disk/by-uuid/*`, and `99-systemd.rules` marks them `SYSTEMD_READY=0`.
 2. **Even with `dmsetup`**: at coldplug `55-dm.rules` accepts an already existing device-mapper only if the udev
    database says it was activated properly (`DM_UDEV_PRIMARY_SOURCE_FLAG`). A Debian/dracut initramfs keeps that by
-   moving `/run`; the postmarketOS one does not, so the device ends up in `dm_disable`.
+   moving `/run`; postmarketOS's 3.7.2 does not, so the device ends up in `dm_disable`.
 
 Fixes in the image:
 
@@ -180,5 +182,5 @@ Fixes in the image:
 - `systemd-gpt-auto-generator` disabled: it follows the root up to `mmcblk0` (Android's GPT, dozens of partitions).
 
 None of our units requires `local-fs.target` or `/boot`; everything else is `Wants=`. `image/verify.sh` checks all of
-this on the built image, including a `udevadm test` of a real device-mapper with the image's rules and an empty
-database.
+this on the built image, including a `udevadm test` of `/boot` opened in both ways (loop device, device-mapper) with
+the image's rules and an empty database.

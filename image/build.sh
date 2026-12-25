@@ -29,7 +29,7 @@
 #
 # Image = the whole "system" partition after apply-ubuntu-gpt.sh ($SYSTEM_SECTORS sectors) with an MBR inside:
 #   p1 2048 + 497664 sectors, ext2 (minimal features like postmarketOS: lk2nd reads it), /boot with extlinux;
-#   p2 from 499712 to the end, ext4 (root). Both are mounted by the postmarketOS initramfs (kpartx, pmos_*_uuid).
+#   p2 from 499712 to the end, ext4 (root). The postmarketOS initramfs finds both by their UUIDs (pmos_*_uuid).
 set -eu
 umask 022
 
@@ -118,9 +118,10 @@ CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
 # DHCP/DNS of NetworkManager's shared connection for its access point (dnsmasq-base is the program only, no service).
 # tzdata-legacy: the old names of the time zones (Asia/Calcutta, Europe/Kiev): Chrome still gives them to the page of
 # the Wi-Fi setup, and with an unknown name the clock stays on UTC
-# dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). /boot and the root file system
-# are device-mapper devices (kpartx in the initramfs): without them, no /dev/disk/by-uuid for /boot and emergency mode
-# at boot. The postmarketOS initramfs also needs rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
+# dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). With the initramfs of a device
+# (3.7.2, fetch-parts.sh) /boot and the root file system are device-mapper devices (kpartx): without the rules, no
+# /dev/disk/by-uuid for /boot and emergency mode at boot. That initramfs also needs
+# rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
 
 step() { echo; echo "=== $(date +%T) $*"; }
 
