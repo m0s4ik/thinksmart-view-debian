@@ -92,6 +92,7 @@ LOCKOUT_S = 30                      # then no code is accepted for this long
 CONNECT_TIMEOUT_S = 60
 DEVICE_WAIT_S = 120
 RETRY_S = 30                        # access point failed to start: next try
+STARTING_S = 40                     # from power on: the Wi-Fi is there after about 15 s (as in thinksmart-console)
 READY_SHOW_S = 60                   # after the last step: then the setup network goes and the service ends
 MAX_BODY = 16384
 REQUEST_S = 30                      # for a whole request and its answer; Handler.timeout is for each read
@@ -1233,7 +1234,8 @@ def with_password(users, shadow="/etc/shadow"):
 def render_info(info, cols, rows):
     """What the screen shows when nothing else does: is the device on a network, at which address, how to log in.
     info: hostname, network, address, users (those who can log in), mdns, version, setup_at_restart (whether a restart
-    opens the setup), setup_minutes (after how many without the saved network it opens by itself, 0: never)."""
+    opens the setup), setup_minutes (after how many without the saved network it opens by itself, 0: never), starting
+    (the device was just switched on and its saved network is still to come: nothing is wrong yet)."""
     scr = Screen(cols, rows)
     x = 6 if cols >= 120 else 2
     tx, width = x + 4 + 12, cols - x - 20
@@ -1241,20 +1243,24 @@ def render_info(info, cols, rows):
     scr.text(x + 16, 3, info.get("hostname", ""), fg=MUTED)
     online = bool(info.get("address"))
     users = info.get("users") or []
-    rows_ = [("wifi", info.get("network") or "not connected", online),
-             ("address", info.get("address") or "none", online),
+    starting = bool(info.get("starting")) and not online
+    rows_ = [("wifi", info.get("network") or ("connecting" if starting else "not connected"), online),
+             ("address", info.get("address") or ("" if starting else "none"), online),
              ("login", ", ".join(users) if users else "no account yet", bool(users))]
     y = 6
     for label, text, good in rows_:
-        colour = OK if good else WARN
+        coming = starting and label != "login"
+        colour = OK if good else MUTED if coming else WARN
         scr.text(x, y, "[", fg=colour)
-        scr.text(x + 1, y, CHECK if good else "!", fg=colour)
+        scr.text(x + 1, y, CHECK if good else " " if coming else "!", fg=colour)
         scr.text(x + 2, y, "]", fg=colour)
         scr.text(x + 4, y, label)
-        scr.text(tx, y, text, fg=WHITE if good else WARN)
+        scr.text(tx, y, text, fg=WHITE if good else colour)
         y += 2
     y += 1
-    if online and users:
+    if starting:
+        scr.text(x, y, "starting", fg=MUTED)
+    elif online and users:
         scr.text(x, y, CHECK + " ready", fg=OK, bold=True)
         scr.text(x, y + 2, "log in from a computer on the same network", fg=MUTED)
         y += 3
@@ -2571,6 +2577,15 @@ def cmd_run(args):
     return code
 
 
+def uptime():
+    """Seconds since the device was switched on."""
+    try:
+        with open("/proc/uptime") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return float("inf")
+
+
 def gather_info(system):
     """The facts of render_info, from the running system."""
     rc, out, _ = system.run("nmcli", "-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS", "device", "show", system.wifi_device() or "wlan0")
@@ -2592,10 +2607,11 @@ def gather_info(system):
     except OSError:
         pass
     minutes = load_defaults()["OFFLINE_MINUTES"]
+    at_restart = system.run("/usr/local/sbin/thinksmart-setup-needed")[0] == 0
     return {"hostname": socket.gethostname(), "network": net, "address": addr,
             "users": read_logins() + (["root"] if system.root_logs_in() else []),
             "mdns": os.path.exists("/usr/sbin/avahi-daemon"), "version": version,
-            "setup_at_restart": system.run("/usr/local/sbin/thinksmart-setup-needed")[0] == 0,
+            "setup_at_restart": at_restart, "starting": not up and not at_restart and uptime() < STARTING_S,
             "setup_minutes": int(minutes) if minutes.isdigit() else 0}
 
 

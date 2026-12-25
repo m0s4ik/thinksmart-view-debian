@@ -566,6 +566,25 @@ class StatusScreen(unittest.TestCase):
                     self.assertEqual([a for a in (restart, wait, never) if a in text], [want])
                     self.assertNotIn("$ ssh", text)
 
+    def test_at_power_on_nothing_is_wrong_yet(self):
+        """An application takes the screen before the Wi-Fi is up: "not connected" was the last thing one saw."""
+        lost = dict(self.INFO, network="", address="", starting=True)
+        text = ts.render_info(lost, 160, 50).plain()
+        self.assertIn("connecting", text)
+        for never in ("not connected", "none", "not on a network", "[!]", "OFFLINE", "$ ssh"):
+            self.assertNotIn(never, text)
+        self.assertIn("[!] login", ts.render_info(dict(lost, users=[]), 160, 50).plain())
+        self.assertIn("ready", ts.render_info(dict(self.INFO, starting=True), 160, 50).plain())
+        for state, needed, seconds, want in (("30 (disconnected)", 1, 12, True), ("50 (connecting)", 1, 12, True),
+                                             ("30 (disconnected)", 1, 41, False), ("30 (disconnected)", 0, 12, False),
+                                             ("100 (connected)", 1, 12, False)):
+            with self.subTest(state, needed=needed, seconds=seconds), mock.patch.object(ts, "uptime", lambda: seconds), \
+                    mock.patch.object(ts, "read_logins", lambda: ["alex"]):
+                s = ts.NmSystem()
+                s.wifi_device, s.root_logs_in = lambda: "wlan0", lambda: False
+                s.run = lambda *cmd: (0, f"GENERAL.STATE:{state}\n", "") if cmd[0] == "nmcli" else (needed, "", "")
+                self.assertEqual(ts.gather_info(s)["starting"], want)
+
     def test_root_is_named_when_it_gets_in(self):
         """A key is enough, unless sshd refuses root; a password only when its settings were changed to take it."""
         def sshd_t(root, password):

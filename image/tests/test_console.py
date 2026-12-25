@@ -90,6 +90,29 @@ class Status(unittest.TestCase):
         self.connected()
         self.wait_for("status: Home")
 
+    def test_after_the_start_it_is_drawn_again_by_itself(self):
+        """Without a network nobody sends the signal, and "connecting" would stay."""
+        self.wait_for("status: not connected")
+        self.p.kill()
+        self.p.wait()
+        with open(os.path.join(self.d, "console")) as f:
+            text = f.read()
+        self.assertIn("/proc/uptime", text)
+        self.write("uptime", "39.50 100.00\n")
+        self.write("console", text.replace("/proc/uptime", os.path.join(self.d, "uptime")))
+        self.write("network", "connecting")
+        screen, terminal = pty.openpty()
+        self.addCleanup(os.close, screen)
+        self.screen, self.seen = screen, ""
+        p = subprocess.Popen([shutil.which("dash") or "sh", os.path.join(self.d, "console")], stdin=terminal,
+                             stdout=terminal, stderr=terminal, start_new_session=True)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        os.close(terminal)
+        self.wait_for("status: connecting")
+        self.write("network", "gone")
+        self.wait_for("status: gone")
+
     @unittest.skipUnless(shutil.which("setsid"), "no setsid")
     def test_a_name_typed_goes_to_login(self):
         self.wait_for("status: not connected")

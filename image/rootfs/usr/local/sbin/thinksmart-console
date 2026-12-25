@@ -11,6 +11,12 @@ echo $$ > "$PIDFILE"
 again=0
 trap 'again=1' USR1
 trap 'rm -f "$PIDFILE"' EXIT
+# At power on the status says "connecting" (STARTING_S in thinksmart-setup): when that time is over it is drawn again,
+# because without a network nobody else would say so
+up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+if [ "${up:-40}" -lt 40 ]; then
+    (sleep $((41 - up)); [ "$(cat "$PIDFILE" 2>/dev/null)" = $$ ] && kill -USR1 $$) &
+fi
 while :; do
     again=0
     /usr/local/sbin/thinksmart-setup info --terminal 2>/dev/null || printf '\n  %s\n' "$(uname -n)"

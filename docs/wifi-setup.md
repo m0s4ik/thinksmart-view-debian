@@ -242,6 +242,8 @@ Another network or account: sudo systemctl start thinksmart-setup
 
 - The status is drawn again when the Wi-Fi connection changes (NetworkManager's dispatcher sends `SIGUSR1` to
   `/run/thinksmart-console.pid`) and when the setup ends.
+- For the first 40 seconds after power on a saved network that is not there yet is `connecting`, not a fault: an
+  application usually takes the screen before the Wi-Fi is up.
 - `root` is one of the logins when it gets in over ssh, as in an image built with `SSH_AUTHORIZED_KEYS_FILE`.
 - Without a network, and when nobody can log in, the screen says what opens the setup on this device: a restart, when
   there is no saved network or the last setup did not get as far as the login; otherwise `OFFLINE_MINUTES` without the
