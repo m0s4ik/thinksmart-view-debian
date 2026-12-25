@@ -18,12 +18,13 @@ An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
      "icon": "name.jpg",                   optional, a PNG or JPEG next to this file (64 KB at most), for the setup page
      "installed": "/opt/name/VERSION"}     a path that exists once the application is there
 
-The bundle is taken over HTTPS, checked against the SHA-256 of the same release, unpacked under /var/tmp and its
+The bundle is taken over HTTPS, checked against the SHA-256 of the same release, unpacked where only root writes and its
 installer run as root: an application listed here is trusted like the image itself. Only root writes apps.d; the setup
 page chooses among the ids, nothing else. Progress: /run/thinksmart-app-install/status (JSON), the journal, and
 /var/log/thinksmart-app-install-<id>.log for the installer's own output.
 """
 
+import fcntl
 import fnmatch
 import glob
 import hashlib
@@ -43,7 +44,7 @@ APPS_DIR = os.environ.get("THINKSMART_APPS_DIR", "/etc/thinksmart-setup/apps.d")
 REQUEST = os.environ.get("THINKSMART_APPS_REQUEST", "/var/lib/thinksmart-setup/apps.request")
 INFO = os.environ.get("THINKSMART_APPS_INFO", "/run/thinksmart-app-install/info.json")
 STATUS = os.environ.get("THINKSMART_APPS_STATUS", "/run/thinksmart-app-install/status")
-WORK = os.environ.get("THINKSMART_APPS_WORK", "/var/tmp/thinksmart-app-install")
+WORK = os.environ.get("THINKSMART_APPS_WORK", "/var/lib/thinksmart-setup/install")
 LOG_DIR = os.environ.get("THINKSMART_APPS_LOG", "/var/log")
 API = "https://api.github.com/repos/{repo}/releases/latest"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -349,6 +350,12 @@ def main(argv):
         return 2
     if os.geteuid() != 0:
         print("must be run as root", file=sys.stderr)
+        return 1
+    lock = open("/run/thinksmart-app-install.lock", "w", encoding="utf-8")      # until this program ends
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another installation is running", file=sys.stderr)
         return 1
     if cmd == "install":
         ids = [argv[2]]
