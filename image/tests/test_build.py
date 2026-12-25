@@ -298,7 +298,7 @@ class Repair(unittest.TestCase):
     def tool(self, *cmd):
         return subprocess.run(cmd, env=dict(os.environ, PATH=SBIN), text=True, capture_output=True)
 
-    def make(self):
+    def make(self, block=4096):
         """A small root file system, made like the image's."""
         os.makedirs(os.path.join(self.d, "tree/data"))
         for i in range(40):
@@ -306,7 +306,7 @@ class Repair(unittest.TestCase):
                 f.write(f"file {i}\n")
         with open(self.fs, "wb") as f:
             f.truncate(16 << 20)
-        r = self.tool("mkfs.ext4", "-q", "-b", "4096", "-O", "^metadata_csum",
+        r = self.tool("mkfs.ext4", "-q", "-b", str(block), "-O", "^metadata_csum",
                       "-d", os.path.join(self.d, "tree"), self.fs)
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -354,6 +354,28 @@ class Repair(unittest.TestCase):
         self.assertEqual(self.next_check(), 0)
         self.assertEqual(len(re.findall(r"#\d+", self.debugfs("ls /lost+found"))), 40)     # the files are still there
 
+    def test_the_copies_are_used_before_they_are_lost(self):
+        """Damaged group descriptors: e2fsck -p writes them over their copies, and then there is no file left."""
+        for damaged in (2,), (2, 8194):                     # 1 KB blocks: the descriptors, and their first copy
+            with self.subTest(damaged=damaged):
+                shutil.rmtree(os.path.join(self.d, "tree"), ignore_errors=True)
+                self.make(1024)
+                with open(self.fs, "r+b") as f:
+                    for place in damaged:
+                        f.seek(place * 1024)
+                        f.write(bytes(1024))
+                with open(self.fs, "rb") as f:
+                    before = f.read()
+                said = self.run_hook(PMOS_ROOT=self.fs)
+                if len(damaged) == 1:
+                    self.assertIn("repaired from its copies", said)
+                    self.assertEqual(self.next_check(), 0)
+                    for i in range(40):
+                        self.assertEqual(self.debugfs(f"cat /data/{i}"), f"file {i}\n")
+                else:
+                    with open(self.fs, "rb") as f:
+                        self.assertEqual(f.read(), before)                  # nothing to repair it from: hands off
+
     def test_nothing_that_goes_wrong_stops_the_boot(self):
         bin_ = os.path.join(self.d, "bin")
         os.makedirs(bin_)
@@ -361,15 +383,16 @@ class Repair(unittest.TestCase):
             pass
         self.assertEqual(self.run_hook(bin_, PMOS_ROOT=self.fs), "")         # no e2fsck
         calls = os.path.join(self.d, "calls")
+        look = "-n -E journal_only"
         for name, text in (("e2fsck", 'echo "$*" >> "$CALLS"; exit "$E2FSCK"'),
                            ("blkid", 'if [ "$2" = 1-2 ]; then echo "$FS"; else exit 2; fi')):
             with open(os.path.join(bin_, name), "w", encoding="utf-8") as f:
                 f.write(f"#!/bin/sh\n{text}\n")
             os.chmod(os.path.join(bin_, name), 0o755)
-        for e2fsck, env, said in ((4, {"PMOS_ROOT": self.fs}, ["-p", "-fy"]),              # not even -y repairs it
-                                  (8, {"PMOS_ROOT": self.fs}, ["-p"]),                     # it cannot work: hands off
-                                  (12, {"PMOS_ROOT": self.fs}, ["-p"]),
-                                  (0, {"root_uuid": "1-2"}, ["-p"]),
+        for e2fsck, env, said in ((4, {"PMOS_ROOT": self.fs}, [look, "-p", "-fy"]),        # not even -y repairs it
+                                  (8, {"PMOS_ROOT": self.fs}, [look, "-p"]),               # it cannot work: hands off
+                                  (12, {"PMOS_ROOT": self.fs}, [look, "-p"]),
+                                  (0, {"root_uuid": "1-2"}, [look, "-p"]),
                                   (0, {"root_uuid": "3-4"}, []),                           # no such disk
                                   (0, {"PMOS_ROOT": "/dev/none"}, []),
                                   (0, {}, [])):

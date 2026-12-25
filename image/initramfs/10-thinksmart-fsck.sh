@@ -9,6 +9,17 @@
 # this file.
 root=${PMOS_ROOT:-$(blkid --uuid "$root_uuid" 2>/dev/null)}
 if [ -e "$root" ] && command -v e2fsck >/dev/null; then
+    # -p does not look at the copies of the superblock and of the group descriptors: when these are damaged, it writes
+    # them over the copies too, and a full repair after it finds no file. So first a look, which writes nothing.
+    look=$(e2fsck -n -E journal_only "$root" 2>&1); r=$?
+    case "$look" in
+        *"Bad magic number"*) ;;            # no ext4 at all: the copies could be of what was there before
+        *"trying backup blocks"*)
+            [ $r -eq 0 ] || exit 0          # nor are the copies good: hands off
+            e2fsck -fy "$root" || e2fsck -fy "$root"; r=$?      # the first can stop when it has put them back
+            echo "thinksmart: the root file system was damaged, repaired from its copies, e2fsck -fy: $r" > /dev/kmsg
+            exit 0 ;;
+    esac
     e2fsck -p "$root"; r=$?
     # 4: errors left as they are. 8 and more: e2fsck could not do its work, which says nothing of the files: hands off
     if [ $((r & 4)) -ne 0 ] && [ $r -lt 8 ]; then
