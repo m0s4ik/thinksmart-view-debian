@@ -62,8 +62,10 @@ Copy the module and `install-module.sh` to the device, stop every program that p
 
 It checks the vermagic, refuses to go on while `/dev/snd` is open, installs into
 `/usr/lib/modules/7.1.3-msm8953/extra/`, runs `depmod`, unbinds the codec and reloads the module, then restarts
-`thinksmart-audio` (which sets the volume again). If the old module cannot be unloaded, or the card does not come back
-within 30 s, it reboots the device: the new module is already in place. It plays no sound.
+`thinksmart-audio` (which sets the volume again). If a program opens the card in the meantime it stops before the
+unbind: the new module is installed and loads at the next boot, or when the script runs again. If the old module cannot
+be unloaded, or the card does not come back within 30 s, it reboots the device: the new module is already in place. It
+plays no sound.
 
 ## Usage
 
@@ -121,6 +123,8 @@ is a write that the chip always refuses: please open an issue with that line, be
   [above](#when-writes-to-the-chip-fail). Without errors the chip gets the same writes at the same moments as before.
 - **Sleep**: the system waits for a load under way before it goes to sleep (freezable workqueue). Before, the I²C
   controller could lose its clocks in the middle of it.
+- **`unbind` while a program is playing** left the delayed standby to run on freed memory 3 s later. Now no work can be
+  queued once the driver is on its way out.
 
 Not tried on a device yet: only on a made-up chip, with each write failing in turn (`image/tests/test_tas5782m.py`), and
 on the 7.1.3 kernel in a virtual machine.

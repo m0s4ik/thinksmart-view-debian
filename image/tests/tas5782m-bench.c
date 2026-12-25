@@ -112,29 +112,35 @@ struct workqueue_struct { int freezable; };
 static struct workqueue_struct workqueues[] = { { 0 }, { 1 } };
 #define system_wq (&workqueues[0])
 #define system_freezable_wq (&workqueues[1])
-struct work_struct { void (*run)(struct work_struct *work); };
+struct work_struct { void (*run)(struct work_struct *work); int disabled; };
 struct delayed_work { struct work_struct work; double at_ms; };
 static struct work_struct *queued;
 static struct delayed_work *delayed;
 static int not_freezable;
+static void (*meanwhile)(void);		/* what another program does as soon as remove() has stopped the works */
 #define to_delayed_work(w) container_of(w, struct delayed_work, work)
 #define INIT_WORK(w, f) (*(w) = (struct work_struct){ .run = (f) })
 #define INIT_DELAYED_WORK(w, f) INIT_WORK(&(w)->work, f)
 #define schedule_work(w) queue_work(system_wq, w)
 #define cancel_work_sync(w) ((void)(w), queued = NULL)
 #define cancel_delayed_work(w) ((void)(w), delayed = NULL)
-#define cancel_delayed_work_sync(w) ((void)(w), delayed = NULL)
+#define cancel_delayed_work_sync(w) ((void)(w), delayed = NULL, meanwhile())
+#define disable_work_sync(w) ((w)->disabled = 1, queued = NULL)
+#define disable_delayed_work_sync(w) ((w)->work.disabled = 1, delayed = NULL, meanwhile())
 #define msecs_to_jiffies(ms) (ms)
 
 static void queue_work(struct workqueue_struct *q, struct work_struct *work)
 {
 	not_freezable += !q->freezable;
-	queued = work;
+	if (!work->disabled)
+		queued = work;
 }
 
 static void mod_delayed_work(struct workqueue_struct *q, struct delayed_work *work, int ms)
 {
 	not_freezable += !q->freezable;
+	if (work->work.disabled)
+		return;
 	work->at_ms = now_ms + ms;
 	delayed = work;
 }
@@ -562,6 +568,34 @@ static void test_dead(void)
 	CHECK(chip_is(&right), "the chip answers again: the next sound is not right");
 }
 
+static void nothing(void)
+{
+}
+
+/* The driver is taken away while a program plays (AddressSanitizer looks at the memory). */
+static void test_remove(void)
+{
+	void (*const what[])(void) = { nothing, sound_ends };
+
+	for (size_t i = 0; i < ARRAY_SIZE(what); i++) {
+		module_loaded();
+		sound_starts();
+		meanwhile = what[i];
+		tas5782m_i2c_remove(&client);
+		transfers = 0;
+		/* only now devm takes the card away: the program is stopped, and may try to go on */
+		sound_ends();
+		CHECK(!delayed, "standby queued after remove()");
+		tas5782m_mute_stream(&dai, 0, SNDRV_PCM_STREAM_PLAYBACK);
+		tas5782m_trigger(NULL, SNDRV_PCM_TRIGGER_START, &dai);
+		CHECK(!queued, "load queued after remove()");
+		CHECK(!transfers, "%d writes to a chip that is switched off", transfers);
+		devm_free();
+		run_queued();
+		silence(3100);
+	}
+}
+
 /* The system waits for work of a freezable queue before it goes to sleep. */
 static void test_sleep(void)
 {
@@ -574,7 +608,7 @@ static void test_sleep(void)
 static const struct { const char *name; void (*run)(void); } tests[] = {
 	{ "no_errors", test_no_errors }, { "one_error", test_one_error }, { "lost_write", test_lost_write },
 	{ "away", test_away }, { "refused", test_refused }, { "volume", test_volume }, { "stuck", test_stuck },
-	{ "dead", test_dead }, { "sleep", test_sleep },
+	{ "dead", test_dead }, { "remove", test_remove }, { "sleep", test_sleep },
 };
 
 int main(int argc, char **argv)

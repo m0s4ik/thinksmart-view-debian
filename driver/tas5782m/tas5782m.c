@@ -58,7 +58,8 @@
  *  - I2C errors are not ignored any more: a write that fails is repeated, a
  *    load that loses one starts again, the volume is there before the unmute,
  *    and one line in the log says what happened;
- *  - the system waits for a load under way before it goes to sleep.
+ *  - the system waits for a load under way before it goes to sleep;
+ *  - no work can be queued after remove().
  */
 
 #include <linux/module.h>
@@ -905,8 +906,16 @@ static void tas5782m_i2c_remove(struct i2c_client *i2c)
 {
 	struct tas5782m_priv *priv = i2c_get_clientdata(i2c);
 
-	cancel_work_sync(&priv->work);
-	cancel_delayed_work_sync(&priv->standby_work);
+	/* devm takes the card away only after this function: a stream that is
+	 * still open is closed then, and its trigger or PRE_PMD would queue the
+	 * work again, to run on freed memory. Disabled, it cannot be queued. */
+	disable_work_sync(&priv->work);
+	disable_delayed_work_sync(&priv->standby_work);
+
+	/* From here on nothing writes to the chip, which goes off now. */
+	mutex_lock(&priv->lock);
+	priv->is_powered = false;
+	mutex_unlock(&priv->lock);
 
 	if (priv->gpio_pdn)
 		gpiod_set_value_cansleep(priv->gpio_pdn, 0);
