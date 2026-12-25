@@ -205,6 +205,11 @@ Checked on the device: bit 9 reads 0 with the cover open and 1 with it closed (t
 The sensor keeps streaming with the cover closed (a dark frame). Changes also arrive as `EV_SW` events on the same
 device, for an application that wants to react instead of polling.
 
+The microphone switch goes the other way: bit 4 reads 1 with the microphones on and 0 when they are muted. Muted, it
+cuts them in hardware: the device tree says so, and [home-companion](https://github.com/m0s4ik/home-companion), which
+reads the switch, recorded exact zeros on one device. The sound card's "Headset Jack" input has a bit 4 too, always 0
+here: take the device that also has bit 9.
+
 ## libcamera
 
 **libcamera 0.7.1 of trixie-backports** works (one device, 2026-11-11, installed by hand as below; `CAMERA=1`
