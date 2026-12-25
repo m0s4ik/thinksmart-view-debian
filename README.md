@@ -1,11 +1,10 @@
 # 🖥️ ThinkSmart View Debian
 
-Run an **ultra-light Debian 13** on the **Lenovo ThinkSmart View** (CD-18781Y, the 8" Teams/Zoom desk display), with
-working **screen, touch, GPU, speaker, microphones, Wi-Fi, sensors and hardware video decoder**. No Android, no
-browser: a clean Linux base with no desktop, for whatever you want to build on it — a voice assistant, a smart-home
-panel, a clock, a kiosk. Two optional layers add what some applications need: a web engine (WPE WebKit) to show web
-pages, and the GStreamer runtime of an AirPlay receiver (UxPlay) for music and screen mirroring; a third one turns on
-the front camera.
+Give a **Lenovo ThinkSmart View** (CD-18781Y, the 8" Teams/Zoom desk display) a second life with a **light Debian 13**:
+screen, touch, GPU, speaker, microphones, Wi-Fi, sensors and hardware video decoder all work. No Android and no desktop:
+a clean Linux base for what you want to build on it, a voice assistant, a smart-home panel, a clock, a kiosk.
+
+**One line installs it, your phone sets it up, and it starts in 9 seconds.**
 
 <p align="center"><img src="docs/images/thinksmart-view.png" width="720" alt="A ThinkSmart View in landscape showing fastfetch: Debian GNU/Linux 13 (trixie) aarch64, kernel 7.1.3-msm8953, GPU freedreno FD506"></p>
 <p align="center"><sub>The ThinkSmart View running this system: the real <code>fastfetch</code> output (v0.1, no application
@@ -19,145 +18,26 @@ running). This project is not affiliated with or endorsed by Lenovo; ThinkSmart 
 [<img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">](LICENSE)
 [<img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-m0s4ik-FFDD00?logo=buymeacoffee&logoColor=black">](https://buymeacoffee.com/m0s4ik)
 
-<a href="#built-on-it">Built on it</a> | <a href="#installation">Install it 🚀</a> | <a href="docs/hardware.md">Hardware</a> |
-<a href="docs/flashing.md">Flashing over EDL</a> | <a href="docs/known-issues.md">Known issues</a>
+<a href="#installation">Install it 🚀</a> | <a href="#what-works">What works</a> | <a href="#built-on-it">Built on it</a> |
+<a href="#documentation">Documentation</a> | <a href="docs/known-issues.md">Known issues</a>
 
 **⭐ If you have one of these devices gathering dust, give it a second life, and star the repo if it helps!**
 
 If this project saved you some time, you can also
 [buy me a coffee ☕](https://buymeacoffee.com/m0s4ik): it keeps the next one coming.
 
-## Why this one
+## What's new in v0.6
 
-Built to be **as light as possible**, so that the 2 GB of RAM and the eight small Cortex-A53 cores are left to your
-application:
+- ⏱️ **It starts in 9 seconds instead of 14**: lighter firmware and audio start-up, and the current lk2nd, which gives the
+  kernel its random seed at once.
+- 📱 **Wi-Fi from your phone**: the device opens its own network and shows a QR code; a page asks for your Wi-Fi, a login
+  and, if you want, an application. No file to edit. It opens again by itself when your network stays away for ten
+  minutes.
+- 🪄 **One line installs it**: a script downloads a ready-made image, copies the whole device to your computer and writes
+  it. Nothing to build.
 
-| | |
-|---|---|
-| 🪶 **~190 MB of RAM** | used by the whole system, kernel included, with no application running: ~1.7 GB left for yours |
-| 📦 **~220 Debian packages** | ~470 MB on disk with kernel modules and GPU drivers; the compressed image is ~185 MB |
-| ⚙️ **A handful of services** | systemd, journald, udev, NetworkManager, wpa_supplicant, ssh, timesyncd, nftables, avahi (mDNS), plus the audio and light sensor setup. No desktop, no display server, no browser |
-| ⏱️ **~14 s boot** | 6 s kernel and initramfs, 8 s userspace (`systemd-analyze`; 24 s in v0.3) |
-| 🎮 **GPU without the weight** | Mesa built for this GPU only and without LLVM: ~22 MB instead of the ~170 MB of Debian's Mesa |
-| 🧱 **Plain Debian** | apt and Debian's security updates, systemd, nothing custom to learn; the whole image comes from one script you can read |
-
-<sub>RAM measured on our device on 2026-11-04, right after flashing v0.1, with no application running (the picture
-above; v0.1 had 208 packages, before avahi). Boot time: the same device on 2026-11-11, 13.1-14.1 s over about ten
-boots. Packages and disk: a test build of v0.3-rc3 with the optional layers off (the same on test builds of
-v0.4).</sub>
-
-## What works
-
-| | |
-|---|---|
-| 🖥️ **Display** | 800×1280 Himax or FT8201 panel, framebuffer `/dev/fb0`, backlight 0-4095 |
-| ✋ **Touch** | Himax touchscreen, or FT8201 multi-touch (evdev) |
-| 🎮 **GPU** | Adreno 506 with a reduced Mesa 26.3 (freedreno, OpenGL ES 3.1, EGL/GBM, Wayland platform, no LLVM): 60 fps with vsync |
-| 🎞️ **Video decoder** | Venus hardware decoder (H.264, HEVC, VP8, VP9, MPEG-2/4) through V4L2, with a rebuilt `venus-core` module: 1080p30 H.264 with ~5% of one core |
-| 🌐 **Web (optional)** | WPE WebKit 2.54 on the GPU with its sandbox, for an application that shows web pages (`WEB=1`) |
-| 📡 **AirPlay runtime (optional)** | GStreamer plugins and libraries for an AirPlay receiver built on UxPlay, shipped by the application (`AIRPLAY=1`) |
-| 📷 **Front camera (optional)** | Samsung S5KC505A with jethac's driver (plus flip controls) and a patched DTB: raw RAW10 frames up to 2608×1960 through V4L2, libcamera 0.7 with auto exposure and the GPU debayering, upright, ~14 fps at 2560×1600 (`CAMERA=1`, or [by hand](driver/s5kc505a/README.md#installing)) |
-| 🔊 **Speaker** | TAS5782M amplifier with the out-of-tree driver, hardware volume (`Speaker Amp Master`), 16-bit playback |
-| 🎙️ **Microphones** | two digital microphones, ready for wake word and speech recognition |
-| 📶 **Wi-Fi** | QCA9379 (ath10k), NetworkManager profile from the build config, or from a web page through the setup network (v0.6, [what is tested](docs/wifi-setup.md)) |
-| 🧭 **Sensors and keys** | BMA253 accelerometer (rotation), VCNL4200 ambient light and proximity, Vol+ / Vol− keys, camera shutter switch |
-| 🔒 **Access** | ssh with keys only, nftables firewall open only to your LAN |
-| 🌙 **Suspend** | `systemctl suspend`: under 0.5 W, Vol+ / Vol− or an RTC alarm wake it |
-| 🚀 **Headless boot** | ready in ~14 s, survives without a keyboard (no emergency-mode dead ends) |
-| 🧩 **Your app on top** | a customization hook adds your application to the image at build time |
-
-Not yet: camera tuning. `poweroff` does not stay off with the power supply plugged in (use suspend, or `systemctl
-halt` before unplugging). See [known issues](docs/known-issues.md).
-
-## Coming in v0.6
-
-On the `v0.6` branch, tested on one device: as an upgrade in place, and as a generic image written to it and set up from a phone.
-
-- **Faster boot, 14 s → 11 s**: the firmware loader makes the same links with about 60 processes instead of 500
-  (2.4 s → 0.3 s before udev can start), and the audio setup waits for the mixer controls instead of a fixed second.
-- **lk2nd 23.1, 11 s → 9 s** (optional, tested on one device): `image/build-lk2nd.sh` builds the bootloader's
-  current release, which gives the kernel a random seed (no more waiting for one, and KASLR on) and, in our build,
-  no longer writes its name over the boot picture ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd)). Images
-  work with the lk2nd of the install guide as before.
-- **A clean screen while booting**: the boot picture (below), then the login prompt; the initramfs's leftover
-  lines are cleared before the display starts.
-- **`mesa-freedreno` 26.3.3-2**: Mesa 26.3.3 (26.3.1 corrected the a505/a506/a510 entries and other a5xx details),
-  with our GMEM patch and a second one: a WebGL page with several or heavy colour buffers and MSAA no longer hangs
-  (tried with Mesa's simulated GPU, not on a device yet). Mesa's main branch still needs both.
-- The front camera starts again after an I²C or power error, instead of staying off until a restart (tried with a
-  simulated sensor only); its device tree patch states its licence (BSD-3-Clause).
-- The speaker driver tries an I²C write that failed again and says so in the log, and the system no longer sleeps in the
-  middle of a load (tried on a simulated chip only).
-- **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
-  from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
-  initramfs, which is a newer postmarketOS version (3.12): booted on one device
-  ([docs/kernel.md](docs/kernel.md#without-a-device)).
-- **Generic image** (`GENERIC=1`): no Wi-Fi profile, user, ssh key, password, host keys or machine-id inside; host keys,
-  machine-id and a `thinksmart-xxxxxx` host name are made at the first boot. It joins a network with the Wi-Fi setup (below). Booted and set up on one device
-  ([image/README.md](image/README.md#generic-image)). **A built generic image is attached to the release**, so
-  nobody has to build one to try the system.
-- [Licences of a built image](docs/redistribution.md): what each component allows, where the source of the free
-  parts is, and which firmware files come with no licence statement.
-- **Wi-Fi setup, step by step**: a device without a saved Wi-Fi network opens its own network
-  `thinksmart-setup-xxxxxx`; a phone or a computer joins it (QR code on the screen) and enters the code shown on the
-  screen at `http://10.42.0.1/`. Then one step at a time, each checked before the next: the real network, tried at once
-  while the page stays open; a login as on a Raspberry Pi (user name with a password, the SSH keys of a GitHub account,
-  looked up while you type, or a pasted key); a tick box to install
-  [home-companion](https://github.com/m0s4ik/home-companion) (or your own application), host name and time zone; then
-  the progress, on the page and on the screen. Done from an iPhone on one device, where the two Wi-Fi roles at once
-  were measured as well. Also on demand
-  (`systemctl start thinksmart-setup`), by itself after 10 minutes without any network when the saved one stays
-  away (new router, new password), and readable by applications from a state file
-  ([docs/wifi-setup.md](docs/wifi-setup.md)).
-- **Your own boot picture**: `thinksmart-splash` replaces the Lenovo logo that the
-  first bootloader shows, keeping a copy of the original; a neutral picture comes with the image, and
-  `image/tools/make-splash.py` makes one from any picture ([docs/splash.md](docs/splash.md)).
-
-## What's new in v0.5
-
-Tested on one device, as a written `WEB=1 AIRPLAY=1 CAMERA=1` image of this code
-([release notes](https://github.com/m0s4ik/thinksmart-view-debian/releases/tag/v0.5)).
-
-- **Sound that restarts after a pause, and dmix**: rebuilt `q6asm` and `q6asm-dai` (optional in the image, built by
-  CI). On the stock modules, stopping and restarting a stream or recovering from an underrun stalls playback, and
-  drain only ends on its timeout. Two upstream fixes (`Cc: stable`) and one of ours that makes **dmix** work, so
-  several programs can share the speaker ([driver/q6asm](driver/q6asm/README.md)).
-- **`mesa-freedreno` 26.3.0-2**: freedreno no longer loops forever sizing its tiles for 4x MSAA with depth (WebKit's
-  GPU canvas, WebGL, some Home Assistant dashboards). The web engine runs on the GPU's normal path: **drop
-  `FD_MESA_DEBUG=sysmem`** from your units after updating ([image/mesa-patches](image/mesa-patches)). Only WebGL pages
-  with several or heavy colour buffers and MSAA need it until v0.6.
-- **Docs**: the FT8201 panel variant runs the same image ([hardware.md](docs/hardware.md#the-ft8201-panel-variant)),
-  `persist` after repartitioning, EDL tips, and the projects built on this system (below).
-- Known: a heavy WebGL page hung the GPU once without sysmem (the kernel recovered it); `/etc/asound.conf` does not
-  use dmix yet ([known issues](docs/known-issues.md)).
-
-Upgrading a device in place: the Mesa package attached to the release, and the q6asm modules with
-`driver/q6asm/install-module.sh` ([image/README.md](image/README.md#from-v04-to-v05)).
-
-v0.4 brought a faster boot (24 s → 14 s), the optional front camera (`CAMERA=1`) and the boot report
-([release notes](https://github.com/m0s4ik/thinksmart-view-debian/releases/tag/v0.4)); v0.3 Mesa 26.3.0 in `/usr`, the
-optional web layer and AirPlay runtime, application firewall rules, mDNS, the hardware video decoder and 16-bit audio
-([release notes](https://github.com/m0s4ik/thinksmart-view-debian/releases/tag/v0.3)).
-
-## Built on it
-
-The system is a base: the application is yours. Projects that run on it:
-
-- **[home-companion](https://github.com/m0s4ik/home-companion)** (ours): a lightweight voice companion for Home
-  Assistant with **Alfred**, an elderly butler, on the screen: a wake word heard on the device, local timers and
-  alarms, AirPlay music and screen mirroring, the Home Assistant dashboard one tap away; the thinking is done by the AI
-  you already set up in Home Assistant. It is what the optional layers are for: `WEB=1` for the dashboard,
-  `AIRPLAY=1` and the video decoder for AirPlay, the freedreno fixes for the web engine on the GPU.
-
-<p align="center"><img src="https://raw.githubusercontent.com/m0s4ik/home-companion/main/docs/images/device-home.png" width="560" alt="A ThinkSmart View running home-companion: Alfred's home screen with the clock, the weather, a reminder, a timer and AirPlay music, and the HA, Talk and More buttons"></p>
-
-- **[Thinksmart-Home](https://github.com/rabfulton/Thinksmart-Home)** (by rabfulton): a native Qt Quick dashboard with
-  a voice assistant, radio, weather, music (Jellyfin, Navidrome), films, news and chess, in landscape and portrait;
-  you choose the modules.
-
-**Built something on this system?** Add it with a pull request: one line in this list, in the same form (name and
-link, then one sentence on what it does), at the end. It should be public and run on this image (say which options, if
-any: `WEB=1`, `AIRPLAY=1`, `CAMERA=1`). No repository yet? Open an issue with a few screenshots.
+Everything else, with the fixes: the [release notes](https://github.com/m0s4ik/thinksmart-view-debian/releases). Already
+running v0.5? [Upgrade without reflashing](image/README.md#from-v05-to-v06).
 
 ## Installation
 
@@ -189,7 +69,68 @@ step by hand: [docs/flashing.md](docs/flashing.md#in-one-command).
 > its eMMC. The image and the setup from a phone have. The Himax panel variant is the one we have; two units with the
 > FT8201 panel are reported working.
 
-### Build your own image
+## Why this one
+
+Built to be **as light as possible**, so that the 2 GB of RAM and the eight small Cortex-A53 cores are left to your
+application:
+
+| | |
+|---|---|
+| 🪶 **~190 MB of RAM** | used by the whole system, kernel included, with no application running: ~1.7 GB left for yours |
+| ⏱️ **~9 s boot** | 4 s kernel and initramfs, 5 s userspace (`systemd-analyze`; it was 24 s in v0.3) |
+| ⚙️ **A handful of services** | systemd, journald, udev, NetworkManager, wpa_supplicant, ssh, timesyncd, nftables, avahi (mDNS), plus the audio and light sensor setup. No desktop, no display server |
+| 🎮 **GPU without the weight** | Mesa built for this GPU only and without LLVM: ~22 MB instead of the ~170 MB of Debian's Mesa |
+| 📦 **Only what you need** | the ready-made image holds the web engine, the AirPlay runtime and the camera, for the applications that want them (370 MB to download); your own build without them has ~220 packages and takes ~470 MB |
+| 🧱 **Plain Debian** | apt and Debian's security updates, systemd, nothing custom to learn; the whole image comes from one script you can read |
+
+<sub>RAM: our device with v0.1, no application running (the picture above). Boot: the same device with v0.6 in development,
+9.0-9.9 s over four boots ([docs/boot.md](docs/boot.md)). Packages and disk of the build without layers: v0.3-rc3.</sub>
+
+## What works
+
+| | |
+|---|---|
+| 🖥️ **Display** | 800×1280 Himax or FT8201 panel, framebuffer `/dev/fb0`, backlight 0-4095 |
+| ✋ **Touch** | Himax touchscreen, or FT8201 multi-touch (evdev) |
+| 🎮 **GPU** | Adreno 506 with a reduced Mesa 26.3 (freedreno, OpenGL ES 3.1, EGL/GBM, Wayland platform, no LLVM): 60 fps with vsync |
+| 🎞️ **Video decoder** | Venus hardware decoder (H.264, HEVC, VP8, VP9, MPEG-2/4) through V4L2, with a rebuilt `venus-core` module: 1080p30 H.264 with ~5% of one core |
+| 🌐 **Web (optional)** | WPE WebKit 2.54 on the GPU with its sandbox, for an application that shows web pages (`WEB=1`) |
+| 📡 **AirPlay runtime (optional)** | GStreamer plugins and libraries for an AirPlay receiver built on UxPlay, shipped by the application (`AIRPLAY=1`) |
+| 📷 **Front camera (optional)** | Samsung S5KC505A with jethac's driver (plus flip controls) and a patched DTB: raw RAW10 frames up to 2608×1960 through V4L2, libcamera 0.8 with auto exposure and the GPU debayering, upright, ~14 fps at 2560×1600 (`CAMERA=1`, or [by hand](driver/s5kc505a/README.md#installing)) |
+| 🔊 **Speaker** | TAS5782M amplifier with the out-of-tree driver, hardware volume (`Speaker Amp Master`), 16-bit playback |
+| 🎙️ **Microphones** | two digital microphones, for wake word and speech recognition |
+| 📶 **Wi-Fi** | QCA9379 (ath10k) with NetworkManager, set up from a phone ([docs/wifi-setup.md](docs/wifi-setup.md)) or from the build config |
+| 🧭 **Sensors and keys** | BMA253 accelerometer (rotation), VCNL4200 ambient light and proximity, Vol+ / Vol− keys, camera shutter switch |
+| 🔒 **Access** | the login you choose in the setup (password or ssh keys, root stays locked), nftables firewall open only to your LAN |
+| 🌙 **Suspend** | `systemctl suspend`: under 0.5 W, Vol+ / Vol− or an RTC alarm wake it |
+| 🚀 **Headless boot** | ready in ~9 s; a file system damaged by a power cut is repaired, no keyboard needed |
+| 🖼️ **Boot picture** | a neutral one in place of the Lenovo logo, or [yours](docs/splash.md) |
+| 🧩 **Your app on top** | a tick box in the setup installs it from its GitHub release, or a hook adds it to your own image |
+
+Not yet: camera tuning. `poweroff` does not stay off with the power supply plugged in (use suspend, or `systemctl
+halt` before unplugging). See [known issues](docs/known-issues.md).
+
+## Built on it
+
+The system is a base: the application is yours. Projects that run on it:
+
+- **[home-companion](https://github.com/m0s4ik/home-companion)** (ours): a lightweight voice companion for Home
+  Assistant with **Alfred**, an elderly butler, on the screen: a wake word heard on the device, local timers and
+  alarms, AirPlay music and screen mirroring, the Home Assistant dashboard one tap away; the thinking is done by the AI
+  you already set up in Home Assistant. It is what the optional layers are for: `WEB=1` for the dashboard,
+  `AIRPLAY=1` and the video decoder for AirPlay, the freedreno fixes for the web engine on the GPU.
+
+<p align="center"><img src="https://raw.githubusercontent.com/m0s4ik/home-companion/main/docs/images/device-home.png" width="560" alt="A ThinkSmart View running home-companion: Alfred's home screen with the clock, the weather, a reminder, a timer and AirPlay music, and the HA, Talk and More buttons"></p>
+
+- **[Thinksmart-Home](https://github.com/rabfulton/Thinksmart-Home)** (by rabfulton): a native Qt Quick dashboard with
+  a voice assistant, radio, weather, music (Jellyfin, Navidrome), films, news and chess, in landscape and portrait;
+  you choose the modules.
+
+**Built something on this system?** Add it with a pull request: one line in this list, in the same form (name and
+link, then one sentence on what it does), at the end. It should be public and run on this image (say which options, if
+any: `WEB=1`, `AIRPLAY=1`, `CAMERA=1`). No repository yet? Open an issue with a few screenshots.
+
+## Build your own image
 
 For other settings or your own application inside, or with your Wi-Fi and ssh keys already there. On Debian or Ubuntu
 (or a VM) with root and about 20 GB free, after putting the parts in `image/parts/`:
@@ -217,33 +158,18 @@ Every step, from the parts to the flashing: the **[installation guide 📚](docs
 | [Hardware](docs/hardware.md) | panel, audio, Wi-Fi, sensors, keys, camera |
 | [Known issues](docs/known-issues.md) | what does not work (yet) |
 | [`image/`](image/README.md) | the build script, its options (web layer, AirPlay runtime, front camera), customization hook and upgrades in place |
-| [`driver/`](driver/) | the speaker driver ([tas5782m](driver/tas5782m/README.md)), the light sensor ([vcnl4000](driver/vcnl4000/README.md)), video decoder ([venus](driver/venus/README.md)), audio stream ([q6asm](driver/q6asm/README.md), v0.5) and front camera ([s5kc505a](driver/s5kc505a/README.md)) modules, the experimental [thinksmart-poweroff](driver/thinksmart-poweroff/README.md) |
+| [`driver/`](driver/) | the speaker driver ([tas5782m](driver/tas5782m/README.md)), the light sensor ([vcnl4000](driver/vcnl4000/README.md)), video decoder ([venus](driver/venus/README.md)), audio stream ([q6asm](driver/q6asm/README.md)) and front camera ([s5kc505a](driver/s5kc505a/README.md)) modules, the experimental [thinksmart-poweroff](driver/thinksmart-poweroff/README.md) |
 
 ## Roadmap
 
-- [x] Debian 13 image on the postmarketOS 7.1.3 kernel, headless boot
-- [x] Speaker, microphones, Wi-Fi, touch, accelerometer, light and proximity sensor, keys
-- [x] Customization hook for applications
-- [x] Hardware volume of the TAS5782M amplifier
-- [x] Mesa 26.3 in `/usr` with the Wayland platform; optional web layer (WPE WebKit 2.54)
-- [x] Suspend, woken by the volume keys
-- [x] Hardware video decoder (Venus); optional AirPlay runtime
-- [x] Mesa 26.3.0 final (v0.3), 26.3.3 (v0.6)
-- [x] Fixes for the freedreno GMEM loop: no more `FD_MESA_DEBUG=sysmem` (v0.5, the heaviest WebGL pages v0.6)
-- [ ] The GMEM fixes proposed to Mesa upstream
+What is still to do; what is done is in the [release notes](https://github.com/m0s4ik/thinksmart-view-debian/releases).
+
 - [ ] `poweroff` that stays off with the supply plugged in
-- [x] Wi-Fi setup from a web page at the first boot (v0.6)
-- [x] Generic image, set up from a phone (v0.6)
-- [ ] Installation in one command (v0.6: not tried on a device yet)
-- [x] Faster boot: no initramfs framebuffer wait, 24 s → 14 s (v0.4)
-- [x] Faster boot, the userspace part: firmware loader and audio setup, 14 s → 11 s (v0.6)
-- [x] lk2nd 23.1 with a random seed for the kernel, 11 s → 9 s (v0.6, optional)
-- [ ] Faster boot, the initramfs part (entropy wait, `check_keys`, sub-partition mapping)
-- [x] Front camera (S5KC505A), optional (`CAMERA=1`): raw frames, upright frames through libcamera 0.7 on the GPU,
-  full size (v0.4)
-- [x] Playback that restarts after a stop or an underrun, and dmix: rebuilt q6asm modules, optional (v0.5)
-- [ ] Camera sensor tuning (colours are acceptable untuned with libcamera 0.7)
-- [x] FT8201 panel variant: same image, working on two units ([hardware.md](docs/hardware.md#the-ft8201-panel-variant))
+- [ ] Camera sensor tuning (the colours are acceptable without)
+- [ ] An even faster boot: what is left is in the initramfs (`check_keys`, the mapping of the sub-partitions)
+- [ ] Our freedreno fixes proposed to Mesa, so that nobody has to carry them
+
+Missing something? [Open an issue](https://github.com/m0s4ik/thinksmart-view-debian/issues).
 
 ## Credits
 
