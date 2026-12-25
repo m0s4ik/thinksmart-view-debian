@@ -1197,6 +1197,21 @@ class Commands(unittest.TestCase):
                 r = self.system([("systemctl is-active", "active")]).install_status()
                 self.assertEqual((r["failure"], r["version"], r["percent"], r["running"]), want + (not st["done"],))
 
+    def test_an_installer_that_ends_while_the_page_asks(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.addCleanup(setattr, ts, "APPS_STATUS", ts.APPS_STATUS)
+        ts.APPS_STATUS = os.path.join(d.name, "status")
+
+        def write(**status):
+            with open(ts.APPS_STATUS, "w") as f:
+                json.dump(status, f)
+        write(done=False, app="a", step="installing", percent=66)
+        s = self.system()
+        s._unit_state = lambda: write(done=True, failures=[], installed=[["a", "v1"]]) or "inactive"
+        r = s.install_status()
+        self.assertEqual((r["running"], r["failure"], r["version"]), (False, "", "v1"))       # not "stopped (inactive)"
+
 
 def nft(rules):
     """Loads the rules in a network namespace of our own; the resulting ruleset, or None where that is not possible."""

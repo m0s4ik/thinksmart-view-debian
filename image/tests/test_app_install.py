@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """Tests of image/rootfs/usr/local/sbin/thinksmart-app-install without a network: the apps.d files, the choice of the
-release's files, the checksum, the unpacking and a whole install against a made-up release."""
+release's files, the checksum, the unpacking, a whole install against a made-up release, the download from a server on
+127.0.0.1 and the run of the service."""
 
 import contextlib
 import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import shutil
+import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -17,6 +22,8 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.parse
+import urllib.request
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -28,6 +35,7 @@ _loader = importlib.machinery.SourceFileLoader("thinksmart_app_install", SCRIPT)
 _spec = importlib.util.spec_from_loader("thinksmart_app_install", _loader)
 ai = importlib.util.module_from_spec(_spec)
 _loader.exec_module(ai)
+REQUEST, STATUS = ai.REQUEST, ai.STATUS        # the real ones: every test has its own
 
 APP = {"name": "Example", "description": "An example", "url": "https://example.org/", "repo": "someone/example",
        "asset": "example-*-arm64.tar.gz", "sums": "SHA256SUMS", "run": ["./install.sh", "--yes"],
@@ -42,6 +50,41 @@ def bundle(files, top="example-1.0-arm64"):
             info.size, info.mode = len(body), 0o755
             t.addfile(info, io.BytesIO(body))
     return out.getvalue()
+
+
+def made_up_release(script, base="https://example.org", sums=None):
+    """{path: body} of a release of someone/example: GitHub's answer, the bundle and its checksum file."""
+    data = bundle({"install.sh": script, "data": os.urandom(ai.MAX_SUMS)})      # more than fetch takes unless told
+    name = "example-1.0-arm64.tar.gz"
+    good = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
+    release = {"tag_name": "v1.0", "assets": [
+        {"name": name, "browser_download_url": f"{base}/dl/{name}", "size": len(data)},
+        {"name": "SHA256SUMS", "browser_download_url": f"{base}/dl/SHA256SUMS"}]}
+    return {"/repos/someone/example/releases/latest": json.dumps(release).encode(), "/dl/" + name: data,
+            "/dl/SHA256SUMS": good if sums is None else sums}
+
+
+class Web(http.server.BaseHTTPRequestHandler):
+    """The other end of a real download. server.answers: {path: [(status, body, how), ...]}, one for each request, the
+    last one from then on. how: "whole", "cut" (closed half way) or "pieces" (the same, without a length before)."""
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        self.server.asked.append(self.path)
+        left = self.server.answers.get(self.path, [(404, b"no", "whole")])
+        status, body, how = left.pop(0) if len(left) > 1 else left[0]
+        part = body if how == "whole" else body[:len(body) // 2]
+        self.send_response(status)
+        if how == "pieces":
+            self.send_header("Transfer-Encoding", "chunked")
+            part = b"%x\r\n" % len(body) + part
+        else:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(part)
+
+    def log_message(self, *args):
+        pass
 
 
 class Base(unittest.TestCase):
@@ -63,6 +106,34 @@ class Base(unittest.TestCase):
     def patch(self, patcher):
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def serve(self, answers, certificate=None):
+        """A server on 127.0.0.1 that gives these answers: (server, its address); server.asked has what was asked."""
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web)
+        server.answers, server.asked = answers, []
+        if certificate:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(*certificate)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, f"http{'s' if certificate else ''}://127.0.0.1:{server.server_port}"
+
+    def certificate(self):
+        """(certificate, key) for 127.0.0.1 that nobody has signed. Made here: no key belongs in the repository."""
+        if not shutil.which("openssl"):
+            self.skipTest("no openssl")
+        cert, key = os.path.join(self.tmp.name, "cert.pem"), os.path.join(self.tmp.name, "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+                        "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-addext", "keyUsage=critical,digitalSignature,keyCertSign"], check=True, capture_output=True)
+        return cert, key
+
+    def trust(self, cert):
+        self.patch(mock.patch.dict(os.environ, SSL_CERT_FILE=cert))
+        urllib.request.install_opener(None)             # the one in use has already read which certificates are good
+        self.addCleanup(urllib.request.install_opener, None)
 
 
 class AppsDir(Base):
@@ -164,30 +235,80 @@ class Release(Base):
             ai.unpack(flat, os.path.join(d, "tree2"))
 
 
+class Download(Base):
+    """fetch itself, in memory and into a file."""
+    BODY = b"0123456789" * 10
+
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.tmp.name, "file")
+
+    def content(self):
+        with open(self.file, "rb") as f:
+            return f.read()
+
+    def test_whole(self):
+        body = os.urandom(2 << 20) + b"the end"
+        _, url = self.serve({"/x": [(200, body, "whole")]})
+        self.assertEqual(ai.fetch(url + "/x", limit=len(body)), body)
+        steps = []
+        self.assertEqual(ai.fetch(url + "/x", self.file, limit=len(body), progress=steps.append), len(body))
+        self.assertEqual(self.content(), body)
+        self.assertEqual(steps, [1 << 20, 2 << 20, len(body)])
+
+    def test_what_is_not_a_download(self):
+        _, url = self.serve({"/cut": [(200, self.BODY, "cut")], "/pieces": [(200, self.BODY, "pieces")],
+                             "/down": [(503, self.BODY, "whole")], "/big": [(200, self.BODY + b"x", "whole")]})
+        for path, why in (("/cut", "cut short, 50 bytes missing"), ("/pieces", "IncompleteRead"), ("/down", "HTTP 503"),
+                          ("/gone", "HTTP 404"), ("/big", "larger than expected")):
+            for dest in None, self.file:
+                with self.subTest(path, dest=dest), self.assertRaisesRegex(ai.Failed, why):
+                    ai.fetch(url + path, dest, limit=len(self.BODY))
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            port = s.getsockname()[1]
+        with self.assertRaisesRegex(ai.Failed, "refused"):
+            ai.fetch(f"http://127.0.0.1:{port}/x")
+
+    def test_tried_again_until_it_is_whole(self):
+        server, url = self.serve({"/x": [(200, self.BODY, "cut"), (503, b"", "whole"), (200, self.BODY, "pieces"),
+                                         (200, self.BODY, "whole")]})
+        waits = []
+        ai.retrying(ai.fetch, url + "/x", self.file, sleep=waits.append)
+        self.assertEqual((self.content(), waits, len(server.asked)), (self.BODY, [5, 10, 15], 4))
+
+    def test_what_waiting_does_not_mend(self):
+        server, url = self.serve({"/x": [(200, self.BODY, "whole")]})
+        with self.assertRaisesRegex(ai.Failed, "HTTP 404"):
+            ai.retrying(ai.fetch, url + "/gone", sleep=self.fail)
+
+    def test_only_from_who_can_prove_its_name(self):
+        cert = self.certificate()
+        server, url = self.serve({"/x": [(200, self.BODY, "whole")]}, cert)
+        for dest in None, self.file:
+            with self.assertRaisesRegex(ai.Failed, "CERTIFICATE_VERIFY_FAILED"):
+                ai.fetch(url + "/x", dest)
+        self.assertEqual(server.asked, [])
+        self.trust(cert[0])
+        self.assertEqual(ai.fetch(url + "/x"), self.BODY)         # it was the certificate, and nothing else
+
+
 class Install(Base):
     def world(self, script=b"#!/bin/sh\necho installed \"$@\" > \"$MARK\"\n", sums=None, fail_first=0):
-        data = bundle({"install.sh": script})
-        name = "example-1.0-arm64.tar.gz"
-        good = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
-        release = {"tag_name": "v1.0", "assets": [
-            {"name": name, "browser_download_url": "https://example.org/dl/" + name, "size": len(data)},
-            {"name": "SHA256SUMS", "browser_download_url": "https://example.org/dl/SHA256SUMS"}]}
-        answers = {ai.API.format(repo="someone/example"): json.dumps(release).encode(),
-                   "https://example.org/dl/" + name: data,
-                   "https://example.org/dl/SHA256SUMS": good if sums is None else sums}
+        answers = made_up_release(script, sums=sums)
         left = [fail_first]
 
         def get(url, dest=None, limit=0, timeout=0, progress=None):
             if left[0]:
                 left[0] -= 1
                 raise ai.Failed(f"{url}: temporary failure in name resolution")
+            body = answers[urllib.parse.urlsplit(url).path]
             if dest is None:
-                return answers[url]
+                return body
             with open(dest, "wb") as f:
-                f.write(answers[url])
-            progress(len(answers[url]) // 2)
-            progress(len(answers[url]))
-            return len(answers[url])
+                f.write(body)
+            progress(len(body) // 2)
+            progress(len(body))
+            return len(body)
         return get
 
     def app(self):
@@ -225,6 +346,18 @@ class Install(Base):
         self.assertIn("ended with 3", str(e.exception))
         with open(os.path.join(self.tmp.name, "thinksmart-app-install-example.log")) as f:
             self.assertEqual(f.read(), "no luck\n")
+        self.assertFalse(os.path.exists(ai.WORK + "/example"))
+
+    def test_on_the_disk_before_it_says_installed(self):
+        """Who reads "installed" unplugs the device and takes it to its place."""
+        order = []
+
+        def installer(*args, **kw):
+            order.append("installer")
+            return subprocess.CompletedProcess(args, 0)
+        with mock.patch.object(os, "sync", lambda: order.append("sync")), mock.patch.object(ai, "log", order.append):
+            ai.install(self.app(), get=self.world(), run=installer)
+        self.assertEqual(order[-3:], ["installer", "sync", "thinksmart-app-install: Example v1.0 installed"])
 
     def test_install_all_writes_the_status(self):
         app = self.app()
@@ -265,6 +398,54 @@ class Run(Base):
     def ask(self, *ids):
         with open(ai.REQUEST, "w") as f:
             f.writelines(i + "\n" for i in ids)
+
+    def test_the_same_files_everywhere(self):
+        """What the setup writes and reads, what the unit waits for."""
+        for path, line in (("usr/local/sbin/thinksmart-setup", f'APPS_REQUEST = "{REQUEST}"'),
+                           ("usr/local/sbin/thinksmart-setup", f'APPS_STATUS = "{STATUS}"'),
+                           ("etc/systemd/system/thinksmart-app-install.service", f"ConditionPathExists={REQUEST}")):
+            with open(os.path.join(ROOT, "image/rootfs", path)) as f:
+                self.assertIn(line, f.read().splitlines())
+
+    def test_what_was_asked_and_only_once(self):
+        asked, failures = [], []
+        with mock.patch.object(ai, "install_all", lambda ids: asked.append(ids) or failures):
+            self.ask("example", "other")
+            self.assertEqual(ai.main(["", "run"]), 0)
+            self.assertFalse(os.path.exists(ai.REQUEST))
+            failures.append(("Example", "HTTP 503"))
+            self.ask("example")
+            self.assertEqual(ai.main(["", "run"]), 1)
+            self.assertFalse(os.path.exists(ai.REQUEST))          # a failure does not come back at every start
+            self.assertEqual(ai.main(["", "install", "by-hand"]), 1)
+        self.assertEqual(asked, [["example", "other"], ["example"], ["by-hand"]])
+
+    def test_whole_run_over_https(self):
+        mark = os.path.join(self.tmp.name, "mark")
+        self.write("example", dict(APP, installed=mark))
+        cert, answers = self.certificate(), {}
+        server, url = self.serve(answers, cert)
+        self.trust(cert[0])
+        self.patch(mock.patch.object(ai, "API", url + "/repos/{repo}/releases/latest"))
+        script = f"#!/bin/sh\necho \"$@\" >> '{mark}'\n".encode()
+        for path, body in made_up_release(script, url).items():
+            answers[path] = [(200, body, "whole")]
+        self.ask("example")
+        self.assertEqual(ai.main(["", "run"]), 0)
+        with open(mark) as f:
+            self.assertEqual(f.read(), "--yes\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ai.main(["", "list"])
+        self.assertEqual(out.getvalue(), "example\tinstalled\tExample: An example\n")
+        self.assertEqual(len(server.asked), 3)
+        answers.clear()                                           # and when GitHub has no such release
+        self.ask("example")
+        self.assertEqual(ai.main(["", "run"]), 1)
+        with open(ai.STATUS) as f:
+            status = json.load(f)
+        self.assertEqual((status["done"], status["installed"]), (True, []))
+        self.assertIn("HTTP 404", status["failures"][0][1])
 
     def test_one_at_a_time(self):
         """By hand while the setup installs: the second one stops there and leaves the first one's files alone."""
