@@ -85,6 +85,25 @@
   **If it happens again**, the boot report has recorded it: `journalctl -t thinksmart-boot -p warning` lists the
   `SLOW` boots, each followed by the samples taken while it was slow, the CPU clock state and the order of the two
   kernel messages ([boot.md](boot.md#boot-report)). Keep that journal (it is on disk).
+- **A device that worked stays black after a power cut and does not join the network** (the generic image v0.6-rc1):
+  the disk can be damaged in a way that the check made at every boot does not dare to repair without asking. It waits
+  for a key, for ever, and nothing on the screen says so. A minute after plugging the device in, press **Volume Up**:
+  Debian starts. Not in the first half minute: if the key is already down when the initramfs looks at the keys, it
+  stops the boot until the power is cut again. The damage is still there, and every boot asks again until it is
+  repaired, from Debian, as root:
+
+  ```sh
+  sync; echo u > /proc/sysrq-trigger       # from here on nothing is written to the disk
+  e2fsck -fy "$(findmnt -no SOURCE /)"     # files that lost their name go to /lost+found
+  echo b > /proc/sysrq-trigger             # restarts at once
+  ```
+
+  From v0.6 on, the images made with `fetch-parts-mirror.sh`, like the generic one, repair the disk by themselves and
+  go on: `journalctl -t thinksmart` tells when they did. All this was tried with whole images in a virtual machine,
+  damaged on purpose, and with a virtual keyboard, **not on a device**. An image made with the initramfs of a
+  device (`fetch-parts.sh`; all those before v0.6) stops in the same way, but sees no key: there the way out is to read
+  the partition over EDL (`edl r system system.img`), repair the second partition inside that file on a Linux computer
+  (`losetup -P --show -f system.img`, then `e2fsck -fy` on its `p2`) and write it back (not tried).
 - lk2nd supports a **single entry** in `extlinux.conf`.
 - **Volume Up at power-on is not a rescue path**: with a rescue boot image written to the `recovery` partition,
   holding Volume Up at power-on did not boot it (tried once on one device, 2026-11-11: black screen, no Linux; cause

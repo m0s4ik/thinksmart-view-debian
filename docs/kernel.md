@@ -69,7 +69,7 @@ sudo ./image/fetch-parts-mirror.sh            # -> image/parts/boot.tar, modules
 | flat DTBs next to the kernel | copies of `dtbs/qcom/{apq8053,msm8953,sdm450,sdm632}-*.dtb` (`deviceinfo_dtb` of `device-qcom-msm8953`) | yes, the same 23 files |
 | firmware | `firmware-qcom-msm8953-5-r0` and `firmware-qcom-adreno-a530-20260110-r1` (postmarketOS), `wireless-regdb-2024.07.04-r0` (Alpine 3.21), sha256 pinned | yes for all 47 files of the device; version 5 adds 5 files for two other phones (`flipkart/rimob`, `xiaomi/oxygen`), unused here |
 | UCM | `soc-qcom-msm8953-ucm-22-r0`, the three directories `fetch-parts.sh` takes | yes, all 14 files |
-| initramfs | **generated**: `mkinitfs` in a small Alpine arm64 root made with `apk.static` (`postmarketos-initramfs`, `postmarketos-mkinitfs`, `device-qcom-msm8953`, the pinned kernel), as the device does after `apk upgrade` | **no**: postmarketOS initramfs **3.12.x** instead of the tested **3.7.2** |
+| initramfs | **generated**: `mkinitfs` in a small Alpine arm64 root made with `apk.static` (`postmarketos-initramfs`, `postmarketos-mkinitfs`, `device-qcom-msm8953`, the pinned kernel), as the device does after `apk upgrade`, plus one script of ours ([below](#how-the-postmarketos-initramfs-boots-debian)) | **no**: postmarketOS initramfs **3.12.x** instead of the tested **3.7.2** |
 
 What to keep in mind:
 
@@ -140,6 +140,8 @@ with the 7.1.3 package):
 - runs `e2fsck -p`, grows p2 and the root file system if the partition is larger, mounts root, requires only an
   `os-release` file (on Debian `/etc/os-release` is a symlink to `/usr/lib/os-release`, which is fine) and
   `switch_root`s to `/sbin/init` (systemd);
+- **stops when `e2fsck -p` finds damage that it does not dare to repair by itself**: it waits for Volume Up for ever,
+  with nothing on the screen ([known-issues.md](known-issues.md#boot));
 - waits up to 10 s for `/dev/fb0`, which never comes (the panel driver is not in the initramfs), unless
   `deviceinfo_no_framebuffer=true` is on the kernel command line: the image puts it there since v0.4
   ([boot.md](boot.md#kernel-command-line)).
@@ -151,5 +153,12 @@ Where the two differ:
 | The sub-partitions | `losetup -P`: `/boot` is `/dev/loop0p1`, the root `/dev/loop0p2` | `kpartx -afs`: `/dev/dm-0` and `/dev/dm-1` |
 | `/run` | goes to Debian | stays behind: Debian starts without the initramfs udev database, which is why the image needs `54-dm-initramfs.rules` ([boot.md](boot.md)) |
 | Kernel modules | `evdev` (the keys), panels and touchscreens of other phones | none (ext4, dm and mmc are built in): it never sees a key |
+| A damaged root file system | repaired by our script | stops the boot, and no key helps |
+
+Our script is [`image/initramfs/10-thinksmart-fsck.sh`](../image/initramfs/10-thinksmart-fsck.sh), which
+`fetch-parts-mirror.sh` gives to `mkinitfs` as a hook (`/hooks-extra`). It runs before the check above: when
+`e2fsck -p` leaves errors, it runs `e2fsck -fy`, writes a line for `journalctl -t thinksmart` and lets the boot go on.
+In any other case it changes nothing. It cannot be added to 3.7.2, which `fetch-parts.sh` copies as the device made it.
+Tried with the whole image in a virtual machine, not on a device.
 
 The kernel has everything systemd needs (cgroups, `FHANDLE`, `DEVTMPFS`, `AUTOFS`, seccomp, BPF).

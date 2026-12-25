@@ -191,6 +191,9 @@ for pair in "sbin bin" "bin sbin"; do
     done
 done
 rm -f "$R/boot/initramfs"
+# our addition: a damaged root file system is repaired instead of stopping the boot
+HOOK=10-thinksmart-fsck.sh
+install -D -m 0755 "$REPO/image/initramfs/$HOOK" "$R/etc/mkinitfs/hooks-extra/$HOOK"
 mount -t proc proc "$R/proc"
 mount -t sysfs sys "$R/sys"
 mount --bind /dev "$R/dev"
@@ -199,6 +202,8 @@ mount --bind "$R/boot" "$R/boot"     # boot-deploy checks the free space of the 
 cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin /usr/bin/mkinitfs > "$W/mkinitfs.log" 2>&1 ||
     { tail -20 "$W/mkinitfs.log" >&2; echo "mkinitfs failed (log: $W/mkinitfs.log)" >&2; exit 1; }
+grep -q "/etc/mkinitfs/hooks-extra/$HOOK" "$W/mkinitfs.log" ||
+    { echo "mkinitfs left out $HOOK (log: $W/mkinitfs.log)" >&2; exit 1; }
 cp "$R/boot/initramfs" "$X/boot/initramfs"
 pkgver() { "$APK" --root "$R" info -v 2>/dev/null | grep -E "^$1-[0-9]" | head -n1; }
 [ "$(stat -c %s "$X/boot/initramfs")" -gt 1000000 ] || { echo "the initramfs is too small to be whole" >&2; exit 1; }

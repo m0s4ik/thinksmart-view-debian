@@ -4,6 +4,7 @@
 network, no device."""
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -273,6 +274,110 @@ class Firewall(unittest.TestCase):
                                          capture_output=True).stdout
                     self.assertEqual("FAIL" not in out, good, out)
                     self.assertEqual("        /etc/nftables.d/app.nft:1:" in out, not good, out)      # where it is
+
+
+SBIN = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("mkfs.ext4", path=SBIN), "e2fsprogs")
+class Repair(unittest.TestCase):
+    """The hook of the initramfs. After it the initramfs runs e2fsck -p on the root file system, and with 4 or more it
+    waits for a key for ever, on a black screen."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = tmp.name
+        self.fs = os.path.join(self.d, "fs")
+        self.kmsg = os.path.join(self.d, "kmsg")
+        self.hook = os.path.join(self.d, "hook.sh")
+        with open(self.hook, "w", encoding="utf-8") as f:
+            f.write(read("initramfs/10-thinksmart-fsck.sh").replace("/dev/kmsg", self.kmsg))
+
+    def tool(self, *cmd):
+        return subprocess.run(cmd, env=dict(os.environ, PATH=SBIN), text=True, capture_output=True)
+
+    def make(self):
+        """A small root file system, made like the image's."""
+        os.makedirs(os.path.join(self.d, "tree/data"))
+        for i in range(40):
+            with open(os.path.join(self.d, "tree/data", str(i)), "w", encoding="utf-8") as f:
+                f.write(f"file {i}\n")
+        with open(self.fs, "wb") as f:
+            f.truncate(16 << 20)
+        r = self.tool("mkfs.ext4", "-q", "-b", "4096", "-O", "^metadata_csum",
+                      "-d", os.path.join(self.d, "tree"), self.fs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def debugfs(self, command):
+        return self.tool("debugfs", "-w", "-R", command, self.fs).stdout
+
+    def run_hook(self, path=SBIN, **env):
+        """As the initramfs does; the hook never fails. What it says in the kernel log."""
+        r = subprocess.run(["/bin/sh", self.hook], env=dict(env, PATH=path), text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        if not os.path.exists(self.kmsg):
+            return ""
+        with open(self.kmsg, encoding="utf-8") as f:
+            return f.read()
+
+    def next_check(self):
+        return self.tool("e2fsck", "-p", self.fs).returncode
+
+    def test_a_healthy_disk_is_left_as_it_is(self):
+        self.make()
+        with open(self.fs, "rb") as f:
+            before = f.read()
+        self.assertEqual(self.run_hook(PMOS_ROOT=self.fs), "")
+        with open(self.fs, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_what_the_initramfs_would_repair_too(self):
+        self.make()
+        self.debugfs("freeb " + self.debugfs("blocks /data/7").split()[0])     # in use, but marked free
+        self.debugfs("ssv state 2")                                         # "with errors", as the kernel marks it
+        self.assertEqual(self.run_hook(PMOS_ROOT=self.fs), "")
+        self.assertEqual(self.next_check(), 0)
+
+    def test_what_stops_the_initramfs(self):
+        self.make()
+        block = int(self.debugfs("blocks /data").split()[0])
+        with open(self.fs, "r+b") as f:                                     # the block with the names of the files
+            f.seek(block * 4096)
+            f.write(bytes(4096))
+        damaged = os.path.join(self.d, "copy")
+        shutil.copy(self.fs, damaged)
+        self.assertEqual(self.tool("e2fsck", "-fp", damaged).returncode, 4)
+        self.debugfs("ssv state 2")
+        self.assertIn("e2fsck -fy: 1", self.run_hook(PMOS_ROOT=self.fs))
+        self.assertEqual(self.next_check(), 0)
+        self.assertEqual(len(re.findall(r"#\d+", self.debugfs("ls /lost+found"))), 40)     # the files are still there
+
+    def test_nothing_that_goes_wrong_stops_the_boot(self):
+        bin_ = os.path.join(self.d, "bin")
+        os.makedirs(bin_)
+        with open(self.fs, "w", encoding="utf-8"):
+            pass
+        self.assertEqual(self.run_hook(bin_, PMOS_ROOT=self.fs), "")         # no e2fsck
+        calls = os.path.join(self.d, "calls")
+        for name, text in (("e2fsck", 'echo "$*" >> "$CALLS"; exit "$E2FSCK"'),
+                           ("blkid", 'if [ "$2" = 1-2 ]; then echo "$FS"; else exit 2; fi')):
+            with open(os.path.join(bin_, name), "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\n{text}\n")
+            os.chmod(os.path.join(bin_, name), 0o755)
+        for e2fsck, env, said in ((4, {"PMOS_ROOT": self.fs}, ["-p", "-fy"]),              # not even -y repairs it
+                                  (8, {"PMOS_ROOT": self.fs}, ["-p"]),                     # it cannot work: hands off
+                                  (12, {"PMOS_ROOT": self.fs}, ["-p"]),
+                                  (0, {"root_uuid": "1-2"}, ["-p"]),
+                                  (0, {"root_uuid": "3-4"}, []),                           # no such disk
+                                  (0, {"PMOS_ROOT": "/dev/none"}, []),
+                                  (0, {}, [])):
+            with self.subTest(e2fsck=e2fsck, **env):
+                with open(calls, "w", encoding="utf-8"):
+                    pass
+                self.run_hook(bin_, CALLS=calls, E2FSCK=str(e2fsck), FS=self.fs, **env)
+                with open(calls, encoding="utf-8") as f:
+                    self.assertEqual(f.read().splitlines(), [f"{option} {self.fs}" for option in said])
 
 
 @unittest.skipUnless(sys.platform == "linux", "truncate")

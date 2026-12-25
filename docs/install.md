@@ -218,6 +218,9 @@ evtest                                  # touch and volume keys (apt install evt
   (needs `snd-soc-tas5782m`).
 - **No network**: check the Wi-Fi profile in `config.env`; with a USB keyboard and `ROOT_PASSWORD` you can log in on
   the screen and run `nmcli`.
+- **It worked, and now it stays black and off the network**: the disk may be waiting for a yes before it is repaired.
+  Press Volume Up a minute after plugging the device in, and read [known-issues.md](known-issues.md#boot) before you
+  write an image again, which erases what is on the device.
 - **It does not boot**: see "Going back" in [flashing.md](flashing.md); the original firmware is always one
   `edl wf stock-full-emmc.bin` away.
 - More in [known-issues.md](known-issues.md).

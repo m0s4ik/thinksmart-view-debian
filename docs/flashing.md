@@ -311,6 +311,7 @@ install guide).
 | Situation | What to do |
 |---|---|
 | New image does not boot | remove `quiet` from `extlinux.conf` to see the kernel log, or add `pmos.debug-shell` for a shell in the initramfs ([above](#seeing-why-an-image-does-not-boot)); otherwise rewrite the last good image (`edl w system`) |
+| It worked, and now it stays black and off the network | first press Volume Up, a minute after plugging it in: [known-issues.md](known-issues.md#boot). Writing an image erases what is on the device |
 | Debian unusable | write rickx's bootstrap image to `system` again (its MBR is relative to `system`, so it also works after repartitioning) |
 | New lk2nd does not boot | `edl w boot boot-before-lk2nd-23.img`, the copy taken before ([above](#upgrading-lk2nd)) |
 | Back to Android | `edl wf stock-full-emmc.bin` (restores the original GPT too) |

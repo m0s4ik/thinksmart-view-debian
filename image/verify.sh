@@ -26,14 +26,16 @@ set -u
 # Tools of the build machine (build.sh installs the packages): without them the checks below would fail one by one
 # for the wrong reason, so stop first.
 missing=
-for t in sfdisk:fdisk tune2fs:e2fsprogs e2fsck:e2fsprogs dmsetup:dmsetup udevadm:udev systemctl:systemd nft:nftables; do
+for t in sfdisk:fdisk tune2fs:e2fsprogs e2fsck:e2fsprogs dmsetup:dmsetup udevadm:udev systemctl:systemd nft:nftables \
+         zstd:zstd cpio:cpio; do
     command -v "${t%%:*}" >/dev/null 2>&1 || missing="$missing ${t%%:*} (package ${t#*:})"
 done
 [ -z "$missing" ] || { echo "verify.sh: missing on the build machine:$missing" >&2; exit 2; }
 IMG=$1
 SECTORS=${2:-14280671}
 KVER=7.1.3-msm8953
-SUMS=$(cd "$(dirname "$0")/.." && pwd)/driver/s5kc505a/dtb.sha256
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+SUMS=$REPO/driver/s5kc505a/dtb.sha256
 V=$(mktemp -d /tmp/verify-image.XXXXXX)
 ERR=0
 LOOP1=
@@ -68,6 +70,11 @@ for_this_kernel() {  # for_this_kernel MODULE NAME: the kernel of the image refu
 }
 nft_check() {  # nft_check FILE: with the applications' rules of the image, not with this machine's /etc/nftables.d
     sed "s|\"/etc/nftables.d/|\"$V/etc/nftables.d/|" "$1" | nft -c -f - 2>&1
+}
+initrd() {  # initrd FILE: a file of the initramfs, a cpio in gzip or zstd
+    local unpack=gzip
+    [ "$(od -An -N4 -tx1 "$V/boot/initramfs" | tr -d ' ')" != 28b52ffd ] || unpack=zstd
+    $unpack -dcq "$V/boot/initramfs" 2>/dev/null | cpio -i --quiet --to-stdout "$1" 2>/dev/null
 }
 inside() { chroot "$V" /usr/bin/env -i PATH=/usr/sbin:/usr/bin HOME=/tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "$@"; }
 enabled() { systemctl --root="$V" is-enabled "$1" 2>/dev/null; }
@@ -523,6 +530,13 @@ done
 check "/etc/thinksmart-version" test -s "$V/etc/thinksmart-version"
 grep -Eq '^initramfs: postmarketOS [0-9]' "$V/etc/thinksmart-version" && ok "$(grep '^initramfs:' "$V/etc/thinksmart-version")" \
     || no "initramfs version unknown in /etc/thinksmart-version"
+if grep -q '^initramfs: .*fetch-parts-mirror' "$V/etc/thinksmart-version"; then
+    initrd hooks-extra/10-thinksmart-fsck.sh | cmp -s - "$REPO/image/initramfs/10-thinksmart-fsck.sh" \
+        && ok "initramfs: repairs a damaged root file system" \
+        || no "initramfs without our 10-thinksmart-fsck.sh: run fetch-parts-mirror.sh again"
+else
+    echo "  skip  initramfs from a device: a damaged root file system stops the boot (docs/kernel.md)"
+fi
 grep -q "^VOLUME=" "$V/etc/default/thinksmart-audio" && ok "/etc/default/thinksmart-audio" || no "/etc/default/thinksmart-audio"
 check "thinksmart-audio script" test -x "$V/usr/local/sbin/thinksmart-audio"
 check "thinksmart-light script" test -x "$V/usr/local/sbin/thinksmart-light"

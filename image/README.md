@@ -293,7 +293,8 @@ the camera DTB, `cma=128M` once on the `append` line and after `deviceinfo_no_fr
 rule (`udevadm verify`), groups `video` and `render`, `ldd` of libcamera (with `libEGL.so.1` and `libGLESv2.so.2`
 resolved for the GPU debayer), the IPA and the GStreamer plugin and `gst-inspect-1.0 libcamerasrc` (0.7) through
 qemu; without it, `fdtdir /`, no `cma=`, no backports source or `dma_heap` rule (and no GStreamer when the web layer
-and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-version`. Generic image: the checks of
+and the AirPlay runtime are off too). The initramfs version in `/etc/thinksmart-version` and, if it comes from
+`fetch-parts-mirror.sh`, our script that repairs the root file system inside it. Generic image: the checks of
 [Generic image](#generic-image) instead of the key, host key, machine-id and Wi-Fi profile checks.
 
 ## After the first boot
@@ -314,6 +315,9 @@ It keeps every service that a package installs later switched off:
 rm /etc/systemd/system-preset/00-thinksmart.preset     # the services installed from now on start by themselves
 systemctl enable --now <service>                       # for each one that is already installed
 ```
+
+Its initramfs stays as it is: if a damaged disk keeps the device black, it needs a key
+([docs/known-issues.md](../docs/known-issues.md#boot)).
 
 ### From v0.5 to v0.6
 
