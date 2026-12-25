@@ -485,16 +485,17 @@ class Edl:
         self.cmd, self.dry, self.ask = cmd, dry, ask
         self.last = self.error = ""                   # the end of the last command's output; what edl failed with
 
-    def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=180):
+    def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=90):
         """Run one command; True if it worked. Its output is read (and its percentage shown under `label`);
         `grows` is a file being read, `expect` its final size. No sign of life for a while ends it:
-        90 s for a file that does not grow, `quiet` seconds without output otherwise."""
+        `quiet` seconds without output, or 90 s for a file that does not grow whatever edl says."""
         p = subprocess.Popen([*self.cmd, *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         seen = {"at": time.monotonic(), "pct": None, "tail": b""}
 
         def reader():                                 # edl prints a progress bar: unread, the pipe fills and it hangs
             for chunk in iter(lambda: p.stdout.read1(4096), b""):
-                seen["at"] = time.monotonic()
+                if chunk.strip(b". \r\n"):            # a dot a second is edl waiting for a device that is not there
+                    seen["at"] = time.monotonic()
                 seen["tail"] = (seen["tail"] + chunk)[-2000:]
                 m = re.findall(rb"(\d{1,3})(?:\.\d+)?\s?%", chunk)
                 if m:
@@ -504,9 +505,11 @@ class Edl:
         t.start()
         start = moved = time.monotonic()
         size = -1
-        ok = None
-        while p.poll() is None:
-            time.sleep(0.5)
+        killed = False
+        while not killed:
+            t.join(0.5)                               # its output ends when edl does
+            if not t.is_alive():
+                break
             now = time.monotonic()
             pct = seen["pct"]
             if grows:
@@ -520,14 +523,14 @@ class Edl:
                     status(label, min(100, pct))
                 else:
                     status(f"{label} ... {int(now - start)} s")
-            if now - start > timeout or (grows and now - moved > 90) or (not grows and now - seen["at"] > quiet):
+            if now - start > timeout or now - max(moved, seen["at"]) > quiet or (grows and now - moved > 90):
                 p.kill()                 # edl does not always exit by itself when the connection drops
-                p.wait()
-                ok = False
+                killed = True
+        p.wait()
         t.join(2)
         self.last = seen["tail"].decode("utf-8", "replace")
-        self.error = self.why() if p.returncode and ok is None else ""
-        return p.returncode == 0 if ok is None else ok
+        self.error = self.why() if p.returncode and not killed else ""
+        return p.returncode == 0
 
     def why(self):
         """The last thing edl said, for the person: not its dots, not its bar, never a serial number."""
@@ -563,7 +566,7 @@ class Edl:
         if self.dry:
             say(f"  {paint('would write', DIM)} {what} {paint(f'({size} bytes at sector {start})', DIM)}")
             return
-        self.retry(f"Writing {what}", "ws", start, path)
+        self.retry(f"Writing {what}", "ws", start, path, timeout=600 + (size >> 20), quiet=180)
         note("ok", re.sub(r" \(about[^)]*\)", "", what) + " written" + (f" ({size >> 20} MB)" if size >> 20 else ""))
 
     def reset(self):

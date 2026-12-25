@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -236,6 +237,13 @@ class Guided(unittest.TestCase):
             with open(emmc + ".log") as f:
                 self.assertEqual(len(f.read().splitlines()), 1)
             self.assertEqual(os.path.getsize(os.path.join(d, "gpt.bin")), 34 * S)
+
+    def test_an_edl_that_only_waits_is_given_up(self):
+        """Without a device edl prints a dot a second and never ends: that is not a sign of life."""
+        code = "import time\nwhile True:\n    print('.', end='', flush=True)\n    time.sleep(0.1)"
+        start = time.monotonic()
+        self.assertFalse(inst.Edl([sys.executable, "-c", code]).run("ws", quiet=1, timeout=20))
+        self.assertLess(time.monotonic() - start, 10)
 
     def test_a_talkative_edl_does_not_hang(self):
         code = "import sys\nfor i in range(101):\n    sys.stdout.write('x' * 4000 + 'Progress: |###| %d.0%% Write\\r' % i)\n"
