@@ -152,7 +152,8 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
 - **Splash** (optional, done by an application): the screen is free about 12 s after the kernel starts (17.5 s
   in v0.3, [above](#boot-time)). The framebuffer is `/dev/fb0` (800×1280, BGRX); a unit with
   `DefaultDependencies=no` that loads `msm` and the panel module itself (without waiting for udev) and copies a
-  pre-rendered raw image can show it that early.
+  pre-rendered raw image can show it that early. When `thinksmart-console` starts it draws the status there too, over
+  the image: how an application keeps it away is in [wifi-setup.md](wifi-setup.md#when-nothing-else-is-on-the-screen).
 
 ## Headless boot: the emergency mode we hit (and fixed)
 

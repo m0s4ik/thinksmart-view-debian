@@ -245,6 +245,10 @@ keyboard login  user:
 - The kernel's console cannot be turned on this device (no `CONFIG_FRAMEBUFFER_CONSOLE_ROTATION`), so the terminal is
   `fbterm` (164 kB) with DejaVu Sans Mono, turned by `CONSOLE_ROTATE` like the setup's own screens. An application
   that takes the screen (KMS) covers it; it is there again when the application stops.
+- An application that draws on `/dev/fb0` by itself has to keep the status away: `fbterm` draws there too, at every
+  change of the network. With `Conflicts=thinksmart-console.service` in the `[Unit]` section of its unit and
+  `ExecStopPost=-+/usr/bin/systemctl --no-block start thinksmart-console.service` in `[Service]` there is no status
+  while it runs, and there is one again when it stops.
 - Tested on one device with a keyboard made with `uinput` (log in, a command, log out, a wrong password); not yet with
   a real USB keyboard.
 

@@ -85,5 +85,19 @@ class Status(unittest.TestCase):
         self.assertEqual(self.p.wait(5), 0)                           # the service starts a fresh one
 
 
+class Unit(unittest.TestCase):
+    def test_it_never_gives_up_and_never_takes_the_screen(self):
+        section, keys = "", {}
+        with open(os.path.join(ROOTFS, "etc/systemd/system/thinksmart-console.service")) as f:
+            for line in f.read().replace("\\\n", " ").splitlines():
+                if line.startswith("["):
+                    section = line
+                elif "=" in line and not line.startswith("#"):
+                    keys[section, line.split("=")[0]] = line.split("=", 1)[1]
+        self.assertEqual(keys["[Unit]", "StartLimitIntervalSec"], "0")    # systemd ignores it in [Service]
+        self.assertEqual(keys["[Service]", "TTYReset"], "no")
+        self.assertIn("until [ -e /dev/fb0 ]", keys["[Service]", "ExecStart"])
+
+
 if __name__ == "__main__":
     unittest.main()
