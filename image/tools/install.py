@@ -760,20 +760,22 @@ def backup(edl, folder):
 
 
 def unpacked(path, folder):
-    """An .img.gz as an .img next to the backup; an .img as it is."""
+    """An .img as it is. An .img.gz as an .img next to the backup, new every time: a newer image can have the same name.
+    """
     if not path.endswith(".gz"):
         return path
     out = os.path.join(folder, os.path.basename(path)[:-3])
-    if not os.path.exists(out):
-        status(f"Unpacking {os.path.basename(path)} (a minute) ...")
-        with gzip.open(path, "rb") as src, open(out + ".tmp", "wb") as dst:
-            for chunk in iter(lambda: src.read(1 << 20), b""):       # empty stretches stay holes: ~1 GB on disk
-                if chunk.count(0) == len(chunk):
-                    dst.seek(len(chunk), 1)
-                else:
-                    dst.write(chunk)
-            dst.truncate()
-        os.replace(out + ".tmp", out)
+    if os.path.exists(out):
+        os.remove(out)
+    status(f"Unpacking {os.path.basename(path)} (a minute) ...")
+    with gzip.open(path, "rb") as src, open(out + ".tmp", "wb") as dst:
+        for chunk in iter(lambda: src.read(1 << 20), b""):           # empty stretches stay holes: ~1 GB on disk
+            if chunk.count(0) == len(chunk):
+                dst.seek(len(chunk), 1)
+            else:
+                dst.write(chunk)
+        dst.truncate()
+    os.replace(out + ".tmp", out)
     return out
 
 
@@ -849,7 +851,7 @@ def install(args, edl, ask=input):
                 "stock": "It runs Lenovo's Android",
                 "other": "It runs another system on the ThinkSmart View's layout"}[state])
     boot, splash_part = by_name(parts, "boot"), by_name(parts, "splash")
-    image = args.image if args.dry_run and args.image.endswith(".gz") else unpacked(args.image, args.backup_dir)
+    image = args.image
     if not (args.dry_run and image.endswith(".gz")):
         check_files(image, args.lk2nd, args.splash, boot[2], splash_part[2])
         if not args.dry_run:
@@ -1017,6 +1019,8 @@ def main(argv=None, ask=input):
                 setattr(args, what, path)
         else:
             note("ok", "your own files: nothing to download")
+        if not args.dry_run:                         # now: later the device would wait for it, and leave EDL mode
+            args.image = unpacked(args.image, args.backup_dir)
         install(args, edl, ask)
     except Stop as e:
         say()

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """image/tools/install.py against a file that stands for the eMMC (fake-edl.py)."""
 import contextlib
+import gzip
 import importlib.util
 import io
 import os
@@ -137,7 +138,6 @@ class Flow(unittest.TestCase):
         self.assertNotIn("ws 0 ", open(self.emmc + ".log").read())
 
     def test_packed_image(self):
-        import gzip
         with open(self.image, "ab") as f:
             f.write(bytes(3 << 20) + b"end")
         with open(self.image, "rb") as f, gzip.open(self.image + ".gz", "wb") as g:
@@ -302,6 +302,13 @@ class Whole(unittest.TestCase):
             here = read(a)[inst.SYSTEM_START * S + len(self.files["image"]):][:inst.TICKED_SIZE]
             self.assertEqual(here, inst.TICKED_MAGIC + body.ljust(room, b"\n"))
 
+    def test_a_new_image_with_the_name_of_the_old_one(self):
+        a = self.device("a")
+        for data in (self.files["image"], b"\x01" * 510 + b"\x55\xaa" + b"corrected" * 9999):
+            path = self.put("system.img.gz", gzip.compress(data))
+            self.goes(a, "--skip-backup", "--image", path)
+            self.assertEqual(read(a)[inst.SYSTEM_START * S:][:len(data)], data)
+
 
 class Spots(unittest.TestCase):
     def test_where_a_large_file_is_compared(self):
@@ -444,7 +451,6 @@ class FromARelease(Flow):
 
     def setUp(self):
         super().setUp()
-        import gzip
         import hashlib
         d = self.tmp.name
         packed = os.path.join(d, "thinksmart-debian-generic-20260101.img.gz")
