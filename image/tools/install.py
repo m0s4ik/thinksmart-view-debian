@@ -20,6 +20,10 @@ table, the image, the boot picture). Whatever is written is read back. Anything 
 device is refused. The device then opens its setup: join "thinksmart-setup-..." with a phone or a computer and
 give it the network and a login (docs/wifi-setup.md).
 
+A backup folder is for one device. The first copy in it stays: it is the one that brings Lenovo's firmware back. A
+second device is told by the serial number of its eMMC (a digest of it is kept next to the copy) and sent to a folder
+of its own, before anything is written to it.
+
 --app ID (may be repeated) has that application's box ticked in the setup, e.g. --app home-companion: the image
 is the same, the script writes the choice into it before sending it (the list a device offers is
 /etc/thinksmart-setup/apps.d of the image). Without --app no box is ticked.
@@ -37,6 +41,7 @@ import gzip
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -58,6 +63,7 @@ LOOK = 2048                      # what is read again of a large file, in each p
 SMALL = 65536                    # up to 32 MiB (the size of `persist`) a file is read back whole
 SPLASH_OFFSET = 8                # sectors: the picture starts 4096 bytes into the splash partition
 FIXED = 23                       # partitions 1-23 (modem ... boot, recovery, devinfo) are never moved
+WHOSE = "emmc.bin.device"        # next to a copy: which device it is of, as a digest of a serial number
 
 # The partition table after repartitioning, as it is on every device installed so far: `system` grown to the end,
 # a new `persist` in the last 32 MiB. Byte for byte the table published by rickx/ubuntu-thinksmart
@@ -272,7 +278,7 @@ def pause(args, ask, what="go on"):
             raise Stop("nothing was written")
 
 
-def confirm(ask, question):
+def confirm(ask, question, no="nothing written"):
     """Only a typed yes goes on, only no or q stops; anything else (an Enter by mistake) asks again."""
     while True:
         answer = ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} {question} Type {paint('yes', BOLD)} to go on, "
@@ -280,8 +286,14 @@ def confirm(ask, question):
         if answer == "yes":
             return
         if answer in ("no", "n", "q", "quit"):
-            raise Stop("nothing written")
+            raise Stop(no)
         say(paint("    Neither yes nor no: nothing has been done yet.", AMBER))
+
+
+def command(*args):
+    """The line that runs this script with these arguments, the way it was started (install.sh says how)."""
+    start = os.environ.get("THINKSMART_COMMAND") or shlex.join((sys.executable or "python3", sys.argv[0]))
+    return f"{start} {shlex.join(args)}"
 
 
 def intro(disk, need, free, dry=False):
@@ -508,6 +520,8 @@ class Edl:
     def __init__(self, cmd, dry=False, ask=input):
         self.cmd, self.dry, self.ask = cmd, dry, ask
         self.last = self.error = ""                   # the end of the last command's output; what edl failed with
+        self.device = None                            # which device this is: a digest of its eMMC's serial number
+        self.asked = False                            # edl said that number, or was asked for it, since EDL mode
 
     def run(self, *args, grows=None, expect=0, label=None, timeout=1800, quiet=90):
         """Run one command; True if it worked. Its output is read (and its percentage shown under `label`);
@@ -520,7 +534,7 @@ class Edl:
             for chunk in iter(lambda: p.stdout.read1(4096), b""):
                 if chunk.strip(b". \r\n"):            # a dot a second is edl waiting for a device that is not there
                     seen["at"] = time.monotonic()
-                seen["tail"] = (seen["tail"] + chunk)[-2000:]
+                seen["tail"] = (seen["tail"] + chunk)[-20000:]
                 m = re.findall(rb"(\d{1,3})(?:\.\d+)?\s?%", chunk)
                 if m:
                     seen["pct"] = min(100, int(m[-1]))
@@ -554,6 +568,7 @@ class Edl:
         t.join(2)
         self.last = seen["tail"].decode("utf-8", "replace")
         self.error = self.why() if p.returncode and not killed else ""
+        self.same_device()
         return p.returncode == 0
 
     def why(self):
@@ -561,10 +576,39 @@ class Edl:
         lines = [re.sub(r"\033\[[0-9;]*m", "", x).strip() for x in re.split(r"[\r\n]+", self.last)]
         return ([x for x in lines if x.strip(". ") and "%" not in x and "serial" not in x.lower()] or [""])[-1][:200]
 
+    def same_device(self):
+        """edl says the serial number of the eMMC in the first command after EDL mode. Its digest is kept; when another
+        one comes, another device was connected in the place of the first, and nothing more is done."""
+        m = re.search(r"serial_num\W+([1-9]\d*)", self.last.replace("&quot;", '"'))
+        if m:
+            device = hashlib.sha256(f"ThinkSmart View, eMMC {m[1]}".encode()).hexdigest()
+            if self.device not in (None, device):
+                raise Stop("this is another ThinkSmart View than the one this began with: nothing was written to it. "
+                           "Connect the first one and run this again")
+            self.device, self.asked = device, True
+
+    def ask_number(self):
+        """For when edl had been used since EDL mode, and did not say the number by itself. Once: a device that does not
+        answer this is not asked again before every write."""
+        if not self.asked:
+            self.asked = True
+            self.run("send", 'getstorageinfo physical_partition_number="0"', timeout=60)
+
+    def there(self, what):
+        """One sector is read: is the device there? And it is seen whether it is still the same one."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sector")
+            ok = self.run("rs", 0, 1, path, grows=path, expect=SECTOR, label=what)
+            if ok and os.path.exists(path) and os.path.getsize(path) == SECTOR:
+                self.ask_number()
+                return True
+        return False
+
     def retry(self, what, *args, check=lambda: True, **kw):
         """Until it works: the device leaves EDL after a few idle minutes, and USB connections drop."""
+        look = args[0] == "ws"
         while True:
-            if self.run(*args, label=what, **kw) and check():
+            if (not look or self.there(what)) and self.run(*args, label=what, **kw) and check():
                 return
             say()
             note("warn", f"{what} stopped: the connection to the device dropped.")
@@ -573,6 +617,7 @@ class Edl:
             say("    Nothing is lost, what is done stays done. Put the device in EDL mode again:\n" + enter_edl())
             if self.ask(f"  {paint(MARK['do'][0], ACCENT, BOLD)} Enter when that is done (q = stop here): ").strip().lower() == "q":
                 raise Stop("stopped; run the script again to go on from here")
+            look, self.asked = True, False
 
     def read(self, start, count, path, what, places=0):
         """Sectors of the device into a file. With `places`, that many of them are read again and have to be the same:
@@ -656,8 +701,10 @@ class Edl:
             status("device on USB, reading its partition table ..." if seen else f"looking for the device ... {waited} s")
             if os.path.exists(tmp):
                 os.remove(tmp)
+            self.device, self.asked = None, False
             ok = self.run("rs", 0, 34, tmp, grows=tmp, timeout=60 if seen else 25)
             if ok and os.path.exists(tmp) and os.path.getsize(tmp) == 34 * SECTOR:
+                self.ask_number()
                 os.replace(tmp, path)
                 note("ok", "Device found")
                 return
@@ -691,6 +738,8 @@ class DemoEdl(Edl):
 
     def run(self, *args, grows=None, expect=0, label=None, **kw):
         cmd = args[0]
+        if expect == SECTOR:                          # the look at the device before a write
+            label = None
         seconds = {"reset": 0.3}.get(cmd, 1.2 if cmd == "rs" else 4.0 if "system" in (label or "") else 1.0)
         t0 = time.monotonic()
         while label and time.monotonic() - t0 < seconds:
@@ -746,6 +795,11 @@ def copy_files(folder):
     return [os.path.join(folder, n) for n in names if re.fullmatch(r"emmc\.bin(\.tmp)?|part-\d{8}\.bin", n)]
 
 
+def made(folder):
+    """The day of that copy."""
+    return time.strftime("%d %B %Y", time.localtime(max(map(os.path.getmtime, copy_files(folder))))).lstrip("0")
+
+
 def complete(folder, total):
     """The whole copy in this folder, or None."""
     out = os.path.join(folder, "emmc.bin")
@@ -761,13 +815,31 @@ def room(folder, total, part):
     return max(0, total * SECTOR - have) + part * SECTOR
 
 
+def in_copy(folder, start, count, part):
+    """These sectors out of the copy in this folder, b"" when they are not in it."""
+    first = start // part * part
+    for name, begins in (("emmc.bin", 0), ("emmc.bin.tmp", 0), (f"part-{first:08d}.bin", first)):
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                f.seek((start - begins) * SECTOR)
+                data = f.read(count * SECTOR)
+            if len(data) == count * SECTOR:
+                return data
+    return b""
+
+
 def backup(edl, folder):
     """The whole eMMC into folder/emmc.bin, with its checksum. It is read in parts, and each one is on the disk before
     the next is read: a copy that was interrupted goes on from there."""
     out = os.path.join(folder, "emmc.bin")
     tmp = out + ".tmp"
+    whose = os.path.join(folder, WHOSE)
+    if edl.device:
+        put(whose, (edl.device + "\n").encode())
+    elif os.path.exists(whose) and not copy_files(folder):
+        os.remove(whose)                             # it was of a copy that is not here any more
     if complete(folder, edl.total):
-        note("ok", f"already complete: {out}")
         return out
     if os.path.exists(out):                          # not whole, but it may be all that is left of what a device had
         n = next(n for n in range(1, 1000) if not os.path.exists(f"{out}.{n}"))
@@ -803,6 +875,51 @@ def backup(edl, folder):
     note("ok", f"Backup complete: {out}")
     say(paint("    Keep it: it is the only way back to what was on the device.", DIM))
     return out
+
+
+def intact(full):
+    """Is a copy still what was read from the device?"""
+    status("Checking the backup (a minute) ...")
+    with open(full + ".sha256") as f:
+        return f.read().split()[:1] == [sha256(full)]
+
+
+def belongs(edl, folder, table):
+    """Is the copy in this folder of the device that is connected? None when nothing tells.
+
+    The serial number of the eMMC does. Without it (the copy is from before it was kept, or edl does not say it)
+    `persist` can, on a device that still has the table of its copy: Android writes the time of every start in it, so
+    the same `persist` is the same device. A different one says nothing: Android may have run since the copy. Nor does
+    the one on an installed device: v0.6-rc1 gave a second device the `persist` of the first."""
+    whose = os.path.join(folder, WHOSE)
+    if edl.device and os.path.exists(whose):
+        with open(whose) as f:
+            return f.read().strip() == edl.device
+    if table != blob(GPT_MAIN, GPT_MAIN_SHA) and in_copy(folder, 0, 34, edl.part) == table:
+        for name, start, _ in parse_gpt(table)[1].values():
+            here = in_copy(folder, start, 64, edl.part) if name == "persist" else b""
+            # the superblock of an ext4 that was mounted at least once
+            if here[1080:1082] == b"\x53\xef" and here[1068:1072] != bytes(4):
+                return edl.sectors(start, 64, "Whose copy is it") == here or None
+    return None
+
+
+def own_copy(edl, folder, table, args, ask, other):
+    """Stop, unless the copy in this folder is of the device that is connected: with the copy of another one, what this
+    one has would be lost, or replaced by what the other one had. When nothing tells, the person is asked."""
+    copy = f"the copy in {folder}, of {made(folder)},"
+    mine = belongs(edl, folder, table)
+    if mine is False:
+        raise Stop(f"{copy} is of another ThinkSmart View. Nothing was written. {other}")
+    if mine:
+        note("ok", f"{copy[0].upper()}{copy[1:]} is of this device")
+        return
+    note("warn", f"Nothing tells whether {copy} is of this device.")
+    say("    It is, if no other ThinkSmart View was ever connected with this folder in use.")
+    if args.yes:
+        raise Stop(f"a person has to answer this: run it again without --yes. Nothing was written. {other}")
+    if not args.dry_run:
+        confirm(ask, "Is it of this device?", f"nothing was written. {other}")
 
 
 def unpacked(path, folder):
@@ -888,7 +1005,7 @@ def install(args, edl, ask=input):
     explain("The device has to be started in a service mode (EDL) so that this computer can read and write it.")
     explain("Have the USB cable and the device's power supply at hand.")
     pause(args, ask, "see how")
-    gpt_path = os.path.join(args.backup_dir, "gpt-before.bin")
+    gpt_path = os.path.join(args.backup_dir, "gpt-now.bin")
     edl.find_device(gpt_path)
     with open(gpt_path, "rb") as f:
         primary = f.read()
@@ -904,12 +1021,35 @@ def install(args, edl, ask=input):
             # always set, also to "none": an image file used before with --app does not keep that choice
             tick_apps(image, args.app)
 
+    full, begun = None, [] if args.skip_backup else copy_files(args.backup_dir)
+    if begun:
+        folder = os.path.normpath(args.backup_dir)
+        folder = next(f"{folder}-{n}" for n in range(2, 1000) if not os.path.exists(f"{folder}-{n}"))
+        again = [a for i, a in enumerate(args.given) if "--backup-dir" not in (a.split("=")[0], args.given[i - 1])]
+        other = "A folder of its own for this device:\n      " + command(*again, "--backup-dir", folder)
+        own_copy(edl, args.backup_dir, primary, args, ask, other)
+        full = complete(args.backup_dir, edl.total)
+        if in_copy(args.backup_dir, 0, 34, edl.part) not in (b"", primary) and (state == "stock" or not full):
+            raise Stop(f"the copy in {args.backup_dir} is of another system than the one the device has now, and does "
+                       f"not bring Lenovo's Android back. Nothing was written. {other}")
+        if full and state != "installed" and not args.dry_run and not intact(full):
+            raise Stop(f"{full} does not match its checksum: it could not bring the device back. Nothing was written. "
+                       "Move it away and run this again, the device is then copied anew")
+    before = os.path.join(args.backup_dir, "gpt-before.bin")
+    if not args.dry_run and not os.path.exists(before):
+        put(before, primary)
+
     say()
     say(paint("  What happens next", BOLD))
     if args.skip_backup:
         note("warn", "NO backup (--skip-backup): what is on the device cannot be brought back")
+    elif full:
+        say(f"    1. no new copy: the one in {paint(args.backup_dir, BOLD)}, of {made(args.backup_dir)}, is kept")
+        say(paint("       It brings back what the device had then. What it has now is not copied.", DIM))
     else:
         say(f"    1. the whole device is copied to {paint(args.backup_dir, BOLD)}  {paint('about 20 minutes', DIM)}")
+        if any(not f.endswith("emmc.bin") for f in begun):
+            say("       going on from the parts that are there")
     say(f"    2. the new system is written  {paint('about 5 minutes', DIM)}"
         + (f"\n       {paint(', '.join(args.app), BOLD)} ticked in its setup" if args.app else ""))
     say("    3. the device restarts and shows a QR code for its setup")
@@ -922,13 +1062,15 @@ def install(args, edl, ask=input):
         confirm(ask, "Everything on the device is replaced.")
 
     step(3, "Backup")
-    explain("Everything on the device is copied to this computer first: the only way back to what it has now.")
-    full = None
     if args.dry_run:
         say(paint("  skipped in a dry run", DIM))
     elif args.skip_backup:
         note("warn", "skipped (--skip-backup)")
     else:
+        if full:
+            note("ok", f"The copy of {made(args.backup_dir)} is kept: {full}")
+        else:
+            explain("Everything on the device is copied to this computer first: the only way back to what it has now.")
         full = backup(edl, args.backup_dir)
 
     step(4, "Install")
@@ -941,12 +1083,11 @@ def install(args, edl, ask=input):
     put(second, tail)
     old = []
     if full and state != "installed":
-        # the old persist (calibration files of Android) lies inside the new `system`: carried over from the copy
-        old = [p for p in parts.values() if p[0] == "persist"]
+        # the old persist (calibration files of Android) lies inside the new `system`: carried over from the copy, where
+        # it is where the table of the copy says
+        old = [p for p in parse_gpt(in_copy(args.backup_dir, 0, 34, edl.part))[1].values() if p[0] == "persist"]
         for _, start, count in old:
-            with open(full, "rb") as f, open(persist, "wb") as o:
-                f.seek(start * SECTOR)
-                o.write(f.read(count * SECTOR))
+            put(persist, in_copy(args.backup_dir, start, count, edl.part))
     edl.write(boot[1], args.lk2nd, "lk2nd")
     # The first table comes last: with it the device counts as installed, and a run that goes on from here leaves the
     # tables and persist alone.
@@ -976,26 +1117,29 @@ def install(args, edl, ask=input):
         + (f"\n       {paint('(' + ', '.join(args.app) + ' is already ticked)', DIM)}" if args.app else ""))
     if full:
         say()
-        say(f"  Your backup: {paint(full, BOLD)}")
-        say(paint(f"  Keep it. To go back to what was there: install --restore {args.backup_dir}", DIM))
+        say(f"  Your backup, of {made(args.backup_dir)}: {paint(full, BOLD)}")
+        say(paint("  Keep it. To go back to what was there then:", DIM))
+        say(paint(f"    {command('--restore', args.backup_dir)}", DIM))
 
 
 def restore(args, edl, ask=input):
     full = complete(args.restore, edl.total)
     if not full:
         raise Stop(f"{args.restore} has no complete backup: it takes the whole emmc.bin and its emmc.bin.sha256")
-    status("Checking the backup (a minute) ...")
-    with open(full + ".sha256") as f:
-        if f.read().split()[:1] != [sha256(full)]:
-            raise Stop(f"{full} does not match its checksum: not written")
+    if not intact(full):
+        raise Stop(f"{full} does not match its checksum: not written")
     note("ok", "The backup is whole")
-    edl.find_device(os.path.join(args.restore, "gpt-now.bin"))
-    if not args.yes:
+    gpt_path = os.path.join(args.restore, "gpt-now.bin")
+    edl.find_device(gpt_path)
+    with open(gpt_path, "rb") as f:
+        own_copy(edl, args.restore, f.read(), args, ask, "A copy goes back only to the device it was made from")
+    if not args.yes and not args.dry_run:
         confirm(ask, "The whole device is replaced by the backup.")
     edl.write(0, full, "the backup (about 25 minutes)")
     edl.reset()
     say()
-    note("ok", "Done. The device restarts with what the backup holds.")
+    note("ok", "--dry-run: nothing was written." if args.dry_run else
+         "Done. The device restarts with what the backup holds.")
 
 
 def main(argv=None, ask=input):
@@ -1017,6 +1161,7 @@ def main(argv=None, ask=input):
     ap.add_argument("--demo", action="store_true", help="show every step with a made-up device: nothing is "
                     "downloaded, read or written, no device and no edl are needed")
     args = ap.parse_args(argv)
+    args.given = sys.argv[1:] if argv is None else list(argv)
     if sys.version_info < (3, 10):
         ap.error(f"Python 3.10 or newer is needed, edl does not install on this one ({sys.version.split()[0]})")
     if args.no_splash and args.splash:

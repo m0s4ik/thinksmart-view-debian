@@ -11,7 +11,8 @@
 set -eu
 
 REF=${THINKSMART_REF:-v0.6}        # the branch install.py is taken from: `main` once v0.6 is released
-URL=${THINKSMART_INSTALL_URL:-https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/$REF/image/tools/install.py}
+TOOLS=https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/$REF/image/tools
+URL=${THINKSMART_INSTALL_URL:-$TOOLS/install.py}
 
 PY=                                 # edl needs 3.10, and what is called python3 can be older (on macOS it is 3.9)
 for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python; do
@@ -36,6 +37,8 @@ if ! curl -fsSL "$URL" -o "$dir/install.py"; then
     echo "Could not download the installer from $URL: check the connection and run this again."
     exit 1
 fi
+# how install.py is run again, for the lines it tells the person to use
+export THINKSMART_COMMAND="curl -fsSL $TOOLS/install.sh | sh -s --"
 if (exec </dev/tty) 2>/dev/null; then
     "$PY" "$dir/install.py" "$@" </dev/tty
 else

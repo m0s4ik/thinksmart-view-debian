@@ -198,6 +198,7 @@ class Whole(unittest.TestCase):
             self.args += ["--" + what, os.path.join(self.dir, what)]
 
     copy = property(lambda self: os.path.join(self.folder, "emmc.bin"))
+    whose = property(lambda self: os.path.join(self.folder, "emmc.bin.device"))
 
     def put(self, name, data):
         with open(os.path.join(self.dir, name), "wb") as f:
@@ -211,6 +212,12 @@ class Whole(unittest.TestCase):
         struct.pack_into("<I", data, self.PERSIST * S + 1024 + 44, mounted)                 # persist is an ext4
         struct.pack_into("<H", data, self.PERSIST * S + 1024 + 56, 0xEF53)
         return self.put(name, data)
+
+    def android_starts(self, device):
+        """What every start of Android changes: the times in the superblock of persist."""
+        with open(device, "r+b") as f:
+            f.seek(self.PERSIST * S + 1024 + 44)
+            f.write(struct.pack("<I", 7))
 
     def installed(self, was):
         """What the device has to hold after the install: what it had, and these."""
@@ -260,11 +267,162 @@ class Whole(unittest.TestCase):
         was = read(a)
         said = self.goes(a)
         self.assertIn("the whole device is copied", said)
+        self.assertIn("Your backup, of " + time.strftime("%d %B").lstrip("0"), said)
         self.assertIn(f"--restore {self.folder}", said)              # the way back, as a line that can be used
+        self.assertRegex(read(self.whose), rb"^[0-9a-f]{64}\n$")     # a digest: the number itself is kept nowhere
         self.assertEqual(read(self.copy), was)
         self.assertEqual(read(a), self.installed(was))
         self.goes(a, "--restore", self.folder)
         self.assertEqual(read(a), was)
+
+    def test_a_second_device_gets_a_folder_of_its_own(self):
+        a, b = self.device("a"), self.device("b")
+        was_a, was_b = read(a), read(b)
+        self.goes(a)
+        for args in ((), ("--yes",)):
+            said = self.stops(b, *args, answers=(), THINKSMART_COMMAND="curl ... | sh -s --")
+            self.assertIn("is of another ThinkSmart View", said)
+            line = next(x for x in said.splitlines() if "curl ... | sh -s -- " in x)
+            self.assertTrue(line.endswith(f" --backup-dir {self.folder}-2"), line)
+            self.assertEqual(line.count("--backup-dir"), 1)
+        self.assertEqual(read(self.copy), was_a)
+        self.goes(b, "--backup-dir", self.folder + "-2")
+        self.assertEqual(read(self.folder + "-2/emmc.bin"), was_b)
+        self.assertEqual(read(b), self.installed(was_b))             # with its own persist
+        self.assertIn("is of another ThinkSmart View", self.stops(b, "--restore", self.folder, answers=()))
+
+    def test_an_unfinished_copy_goes_on_only_with_its_device(self):
+        a, b = self.device("a"), self.device("b")
+        was = read(a)
+        self.stops(a, answers=("yes", "q"), FAKE_FAIL="rs 8192 ")
+        self.assertIn("is of another ThinkSmart View", self.stops(b, answers=()))
+        self.android_starts(a)                                       # it was used in the meantime: still the same one
+        self.assertIn("going on from the parts that are there", self.goes(a, edl_mode=False))
+        self.assertEqual(self.parts_read(), [8192, 12288])
+        self.assertEqual(read(self.copy), was)
+
+    def test_a_copy_of_another_system_than_the_device_has(self):
+        """It is of this device, but what the device has now would be lost."""
+        a = self.device("a")
+        was = read(a)
+        self.stops(a, answers=("yes", "q"), FAKE_FAIL="rs 8192 ")
+        self.goes(a, "--skip-backup")
+        kept = read(self.copy + ".tmp")
+        self.assertIn("is of another system", self.stops(a, answers=()))         # half of Android, and Debian now
+        self.assertEqual(read(self.copy + ".tmp"), kept)
+        self.folder += "-debian"
+        self.goes(a)
+        self.put("a", was)
+        self.assertIn("is of another system", self.stops(a, answers=()))         # all of Debian, and Android now
+        self.goes(a, "--restore", self.folder)                                   # going back to it is another matter
+
+    def test_the_connection_drops(self):
+        """It goes on when the device is in EDL mode again. When another one is there instead, it stops."""
+        a, b = self.device("a"), self.device("b")
+        was_a, was_b = read(a), read(b)
+
+        def ask(question):
+            asked.append(question)
+            self.assertLess(len(asked), 9, "the same question for ever")
+            if "Enter when that is done" not in question:
+                return "yes"
+            os.environ.update(FAKE_EMMC=then, FAKE_FAIL="0")
+            if fresh:                                                # otherwise edl does not say the number by itself
+                os.remove(then + ".loader")
+            return ""
+
+        self.goes(b, "--dry-run", answers=())                        # b has the loader already
+        for at in ("rs 8192 ", "ws 0 "):
+            for then, fresh in ((b, False), (b, True), (a, True)):
+                asked = []
+                with self.subTest(at=at, then=then, fresh=fresh), contextlib.redirect_stdout(io.StringIO()) as out:
+                    with mock.patch.dict(os.environ, FAKE_EMMC=a, FAKE_FAIL=at):
+                        code = inst.main([*self.args, "--backup-dir", self.folder], ask=ask)
+                    self.assertEqual(code, 0 if then == a else 1, out.getvalue())
+                    self.assertEqual("another ThinkSmart View than the one" in out.getvalue(), then == b)
+                    self.assertEqual(read(b), was_b)
+            self.assertEqual(read(a), self.installed(was_a))
+            self.put("a", was_a)
+
+    def test_another_device_at_the_last_question(self):
+        """Its copy is there, so what comes after the yes is a write."""
+        a, b = self.device("a"), self.device("b")
+        self.copied(a)
+        was = read(b)
+        with mock.patch.dict(os.environ, FAKE_EMMC=a), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = inst.main([*self.args, "--backup-dir", self.folder],
+                             ask=lambda question: os.environ.update(FAKE_EMMC=b) or "yes")
+        self.assertEqual(code, 1)
+        self.assertIn("another ThinkSmart View than the one", out.getvalue())
+        self.assertEqual(read(b), was)
+
+    def test_a_copy_that_does_not_say_whose_it_is(self):
+        """Made before the number was kept: persist tells while it can, otherwise the person."""
+        a = self.device("a")
+        was = read(a)
+        self.copied(a)
+        os.remove(self.whose)
+        self.goes(a, "--yes", answers=())                            # the same persist: nothing to ask
+        self.assertEqual(read(a), self.installed(was))
+        self.assertTrue(os.path.exists(self.whose))
+
+        os.remove(self.whose)                                        # on an installed device nothing tells
+        self.assertIn("Nothing tells whether", self.stops(a, "--yes", answers=()))
+        self.assertIn("Nothing tells whether", self.stops(a, "--restore", self.folder, "--yes", answers=()))
+        self.assertIn(f"--backup-dir {self.folder}-2", self.stops(a, answers=("no",)))
+        self.goes(a, "--dry-run", answers=())
+        self.assertFalse(os.path.exists(self.whose))
+        self.goes(a, answers=("yes", "yes"))
+        self.assertTrue(os.path.exists(self.whose))                  # and it is not asked again
+        self.goes(a, "--restore", self.folder)
+        self.assertEqual(read(a), was)
+
+        os.remove(self.whose)
+        self.android_starts(a)                                       # another persist says nothing: still a question
+        self.assertIn("Nothing tells whether", self.stops(a, answers=("no",)))
+        self.folder += "-new"
+        b = self.device("b", mounted=0)                              # as it left the factory: they may all be the same
+        self.copied(b)
+        os.remove(self.whose)
+        self.assertIn("Nothing tells whether", self.stops(b, answers=("no",)))
+
+    def test_an_edl_that_does_not_say_the_number(self):
+        a = self.device("a")
+        os.makedirs(self.folder)
+        self.put("backup/emmc.bin.device", b"of a copy that was moved away")
+        self.goes(a, FAKE_MUTE="1")
+        self.assertFalse(os.path.exists(self.whose))                 # nobody knows whose this one is
+        self.assertEqual(len([c for c in self.commands if c.startswith("send ")]), 1)
+        self.assertIn("Nothing tells whether", self.stops(a, "--yes", answers=(), FAKE_MUTE="1"))
+
+    def test_the_copy_that_is_there_stays_and_that_is_said(self):
+        a = self.device("a")
+        was = read(a)
+        self.goes(a)
+        with open(a, "r+b") as f:                                    # as an earlier version left it when interrupted
+            f.seek((self.TOTAL - 14) * S)
+            f.write(was[-14 * S:])
+        said = self.goes(a, edl_mode=False)                          # the number has to be asked: edl was used already
+        self.assertEqual(read(a), self.installed(was))
+        for true in ("no new copy", "What it has now is not copied", time.strftime("%B %Y")):
+            self.assertIn(true, said)
+        for untrue in ("the whole device is copied", "is copied to this computer first", "Backup complete"):
+            self.assertNotIn(untrue, said)
+        self.assertEqual(read(self.copy), was)
+        self.assertEqual(read(os.path.join(self.folder, "gpt-before.bin")), was[:34 * S])
+        self.assertEqual(self.parts_read(), [])
+        self.assertEqual([c for c in self.commands if c.startswith("ws 0 ")], [])
+
+    def test_a_copy_that_went_bad(self):
+        a = self.device("a")
+        self.copied(a)
+        with open(self.copy, "r+b") as f:
+            f.seek(9000 * S)
+            f.write(b"rot")
+        self.assertIn("does not match its checksum", self.stops(a, answers=()))
+        self.assertIn("does not match its checksum", self.stops(a, "--restore", self.folder, answers=()))
+        os.remove(self.copy + ".sha256")
+        self.assertIn("no complete backup", self.stops(a, "--restore", self.folder, answers=()))
 
     def test_a_copy_cut_short_is_never_covered(self):
         a = self.device("a")
@@ -273,8 +431,12 @@ class Whole(unittest.TestCase):
         os.truncate(self.copy, 9000 * S)
         said = self.goes(a)
         self.assertIn("kept as emmc.bin.1", said)
+        self.assertNotIn("going on from the parts", said)
         self.assertEqual(read(self.copy + ".1"), was[:9000 * S])
         self.assertEqual(read(a), self.installed(was))
+        os.truncate(self.copy, 9000 * S)                             # and now the device has nothing of it any more
+        self.assertIn("is of another system", self.stops(a, answers=()))
+        self.assertEqual(os.path.getsize(self.copy), 9000 * S)
 
     def test_a_part_is_deleted_only_when_it_is_on_the_disk(self):
         """Otherwise a power cut right after the copy takes it, and the device has been written by then."""
@@ -705,6 +867,12 @@ class InstallSh(unittest.TestCase):
         self.program("python3.12", f'exec {sys.executable} "$@"\n')
         r = self.go("--help", PATH=path)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_line_that_runs_it_again(self):
+        probe = os.path.join(self.tmp, "probe.py")
+        with open(probe, "w") as f:
+            f.write("import os\nprint(os.environ['THINKSMART_COMMAND'])\n")
+        self.assertRegex(self.go(script=probe).stdout, r"^curl -fsSL https://\S+/tools/install\.sh \| sh -s --\n$")
 
 
 if __name__ == "__main__":

@@ -77,6 +77,17 @@ finished. `--splash PICTURE.splash` writes your own boot picture,
 the restart the device opens its
 setup ([wifi-setup.md](wifi-setup.md)).
 
+**A backup folder is for one device.** It is `thinksmart-backup` in the folder where the line is run, or the one named
+with `--backup-dir`. The first copy in it stays, because it is the one that brings Lenovo's firmware back: a later
+install of the same device says of which day it is and makes no other, so what the device has by then is not copied.
+With a second device the script stops before it writes anything, and prints the line to use, with a folder of its own.
+`--restore` stops too: a copy goes back only to the device it was made from.
+
+The script tells devices apart by the serial number of their eMMC, and keeps a digest of it next to the copy
+(`emmc.bin.device`). A copy without one (from v0.6-rc1) is recognised by the contents of `persist`, on a device that
+still has Lenovo's Android and has not started it since. When nothing tells, the script asks whether the copy is of
+this device; with `--yes` it stops there.
+
 A copy that was interrupted goes on from the parts that are there. If Android was started in between, the copy holds its
 data as of two moments: begin again with an empty folder for one that holds together. The beginning and the end of every
 part are read twice and compared.
