@@ -16,6 +16,8 @@ block is bounded: the stream is opened non-blocking and waits use snd_pcm_wait()
   5  with --capture-device: read 0.5 s, drop, prepare, read 0.5 s  both reads complete in time
   6  start without data, with no underrun limit, as dmix does:     the position moves on by 1 s every second (what is
      nobody writes                                                  played is silence)
+  7  write 0.5 s and 100 frames more, drain                        no result, only a "note": the driver never plays the
+                                                                    100 frames of an incomplete period
 
 Tell the people around the device before running it: it plays sound (unless --quiet). It does not change the volume.
 Standard library only (ctypes on libasound.so.2). "--device null" runs it without a sound card, as a dry run: the
@@ -283,6 +285,20 @@ def free_run_step(pcm):
            f"nobody writes, as with dmix: the position moved by {moved} frames in 1 s (expected about {pcm.rate})")
 
 
+def incomplete_period_step(pcm, args):
+    # the driver hands only whole periods to the DSP, with or without the patches: README.md says what a program does
+    pcm.sw_params()
+    pcm.prepare()
+    frames = pcm.rate // 2 // pcm.period * pcm.period + 100
+    pcm.write(tone(pcm.rate, 1.0, 587, args.quiet)[:frames * CHANNELS], 1.5)
+    lib.snd_pcm_drain(pcm.p)
+    time.sleep(1.0)
+    left = pcm.buffer - pcm.avail() if pcm.state() == "DRAINING" else 0
+    pcm.drop()
+    print(f"  note  step 7: {frames} frames, not a whole number of periods, and drain: "
+          + (f"after 1 s it has not ended, {left} frames will never be played" if left else "played to the end"))
+
+
 def capture_step(args):
     pcm = Pcm(args.capture_device, STREAM_CAPTURE, args.rate)
     try:
@@ -317,6 +333,7 @@ def main():
     try:
         playback_steps(pcm, args)
         free_run_step(pcm)
+        incomplete_period_step(pcm, args)
     except AlsaError as e:
         report("-", False, str(e))
     finally:

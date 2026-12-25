@@ -24,6 +24,11 @@
   timeout. A fix is in [driver/q6asm](../driver/q6asm/README.md): the two modules rebuilt with three patches,
   optional, v0.5, tested on a device. Without them: keep the pcm open and fed (silence when there is nothing to
   play), or close and reopen it instead of dropping and preparing.
+- **The end of a sound is missing, or a short sound is not heard at all**: the driver plays only whole periods, with the
+  rebuilt q6asm modules too, and the drain of such a sound ends with an error after its timeout. A program that plays
+  completes its last period with silence, and adds 30 ms more if it closes the pcm right after the drain. `aplay` does
+  the first by itself; `ffmpeg -f alsa`, `mpg123` and `mpv` do not. From a shell: `ffmpeg -i FILE -f wav - | aplay`
+  ([details](../driver/q6asm/README.md#what-it-does-not-fix)).
 
 ## Wi-Fi
 
