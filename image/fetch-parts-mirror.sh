@@ -25,7 +25,7 @@ umask 022
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$(mkdir -p "${1:-$REPO/image/parts}" && cd "${1:-$REPO/image/parts}" && pwd)
-W=${WORK_DIR:-/var/tmp/thinksmart-parts-mirror}
+W=$(realpath -m "${WORK_DIR:-/var/tmp/thinksmart-parts-mirror}")    # the name /proc/mounts has for it (see mounted)
 CACHE=${MIRROR_CACHE:-$W/cache}
 KVER=7.1.3-msm8953
 PMOS=${PMOS_MIRROR:-https://mirror.nura.eco/postmarketos}
@@ -79,13 +79,18 @@ fetch() {  # fetch SHA256 FILE BASE-URL: into $CACHE, checked
 }
 untar_apk() { tar -xzf "$1" -C "$2" --warning=no-unknown-keyword --exclude='.SIGN.*' --exclude=.PKGINFO \
     --exclude=.pre-* --exclude=.post-* --exclude=.trigger 2>/dev/null; }
-unmount_all() {
-    for d in $(awk '{print $2}' /proc/mounts | grep -E "^$R(/|$)" | sort -r); do umount -l "$d" 2>/dev/null || true; done
+mounted() {  # what is mounted in $R, the deepest first. Names, not patterns: a "+" is only a "+"
+    local d
+    while read -r _ d _; do
+        printf -v d %b "$d"             # a space is \040 there
+        case "$d" in "$R"|"$R"/*) echo "$d" ;; esac
+    done < /proc/mounts | sort -r
 }
+unmount_all() { mounted | while read -r d; do umount -l "$d" 2>/dev/null || true; done; }
 # the root holds a bind mount of the host's /dev: never delete it while anything is still mounted under it
 remove_root() {
     unmount_all
-    if grep -q " $R/" /proc/mounts; then echo "still mounted under $R, not removing it" >&2; exit 1; fi
+    if [ -n "$(mounted)" ]; then echo "still mounted in $R, not removing it:" >&2; mounted >&2; exit 1; fi
     rm -rf --one-file-system "$R"
 }
 trap unmount_all EXIT

@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+"""Pieces of the scripts that build the image, taken from the files as they are and run on their own: no root, no
+network, no device."""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+IMAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def read(name):
+    with open(os.path.join(IMAGE, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def piece(script, pattern):
+    """The only piece of the script that the pattern finds."""
+    found = re.findall(pattern, read(script), re.M | re.S)
+    if len(found) != 1:
+        raise AssertionError(f"{script}: {len(found)} pieces like {pattern}")
+    return found[0] + "\n"
+
+
+def function(script, name):
+    return piece(script, rf"^{name}\(\) \{{(?:[^\n]*\}}|.*?\n\}})$")
+
+
+@unittest.skipUnless(sys.platform == "linux", "realpath -m, /proc/mounts")
+class Mounts(unittest.TestCase):
+    """The chroot holds this machine's /dev. Whatever the name of WORK_DIR, it is unmounted before the chroot is
+    deleted, and if it cannot be, nothing is deleted."""
+
+    # umount as root would do it: the line leaves the list, unless something holds it
+    UMOUNT = r"""umount() {
+    echo "$2" >> "$D/unmounted"
+    [ ! -e "$D/busy" ] || return 0
+    p=${2// /\\040}
+    grep -vF " $p " "$D/mounts" > "$D/left" || true
+    cat "$D/left" > "$D/mounts"
+}
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = os.path.realpath(tmp.name)
+
+    def mounts(self, *paths):
+        lines = "".join("udev {} devtmpfs rw 0 0\n".format(p.replace(" ", "\\040")) for p in paths)
+        with open(os.path.join(self.d, "mounts"), "w", encoding="utf-8") as f:
+            f.write("proc /proc proc rw 0 0\n" + lines)
+
+    def lines(self, name):
+        with open(os.path.join(self.d, name), encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    def run_with(self, script, work, last):
+        """Runs `last` after the names and the functions of the script about its mounts."""
+        names = re.findall(r"^[WRM]=[^\n]*$", read(script), re.M)
+        funcs = [function(script, f) for f in ("mounted", "unmount_all")]
+        if "remove_root" in last:
+            funcs.append(function(script, "remove_root"))
+        code = "\n".join(["set -eu", "LOOP1=; LOOP2=", *names, *funcs, self.UMOUNT, last])
+        return subprocess.run(["bash", "-c", code.replace("/proc/mounts", '"$D/mounts"')], cwd=self.d, text=True,
+                              env=dict(os.environ, D=self.d, WORK_DIR=work), capture_output=True)
+
+    def work_dirs(self):
+        """(WORK_DIR as somebody writes it, the name the kernel has for it)"""
+        d = self.d
+        os.makedirs(os.path.join(d, "disk", "build"))
+        os.symlink(os.path.join(d, "disk"), os.path.join(d, "link"))
+        return [(f"{d}/plain", f"{d}/plain"), (f"{d}/link/build", f"{d}/disk/build"),
+                (f"{d}/build+v0.6", f"{d}/build+v0.6"), (f"{d}/slash/", f"{d}/slash"), ("relative", f"{d}/relative"),
+                (f"{d}/two words", f"{d}/two words")]
+
+    def test_everything_in_the_chroot_is_unmounted_and_nothing_else(self):
+        for work, real in self.work_dirs():
+            for script, root in (("build.sh", "chroot"), ("fetch-parts-mirror.sh", "apkroot")):
+                with self.subTest(script=script, work=work):
+                    self.mounts(f"{real}/{root}/dev", f"{real}/{root}/dev/pts", f"{real}x/{root}/dev",
+                                f"{real}/{root}2/dev", "/dev")
+                    with open(os.path.join(self.d, "unmounted"), "w", encoding="utf-8"):
+                        pass
+                    r = self.run_with(script, work, "unmount_all")
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual(self.lines("unmounted"), [f"{real}/{root}/dev/pts", f"{real}/{root}/dev"])
+
+    def test_nothing_is_deleted_through_a_mount_that_stays(self):
+        for script, root, delete in (("build.sh", "chroot", piece("build.sh", r'^unmount_all\nrm -rf [^\n]*"\$R"$')),
+                                     ("fetch-parts-mirror.sh", "apkroot", "remove_root")):
+            for busy in (True, False):
+                with self.subTest(script=script, busy=busy):
+                    dev = os.path.join(self.d, "work", root, "dev")
+                    os.makedirs(dev, exist_ok=True)
+                    with open(os.path.join(dev, "null"), "w", encoding="utf-8"):
+                        pass
+                    self.mounts(dev)
+                    if busy:
+                        with open(os.path.join(self.d, "busy"), "w", encoding="utf-8"):
+                            pass
+                    else:
+                        os.unlink(os.path.join(self.d, "busy"))
+                    r = self.run_with(script, os.path.join(self.d, "work"), delete)
+                    self.assertEqual((r.returncode != 0, os.path.exists(f"{dev}/null")), (busy, busy), r.stderr)
+                    if busy:
+                        self.assertIn(dev, r.stderr)        # what to unmount by hand
+
+
+if __name__ == "__main__":
+    unittest.main()

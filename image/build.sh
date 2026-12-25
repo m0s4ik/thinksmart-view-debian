@@ -58,7 +58,8 @@ APPS_TICKED=${APPS_TICKED:-}
 DEBIAN_MIRROR=${DEBIAN_MIRROR:-http://deb.debian.org/debian}
 cd "$REPO"
 P=$(cd "${PARTS_DIR:-image/parts}" && pwd)
-W=${WORK_DIR:-/var/tmp/thinksmart-build}
+# without symbolic links, "." or a final slash: the name /proc/mounts has for it (see mounted)
+W=$(realpath -m "${WORK_DIR:-/var/tmp/thinksmart-build}")
 C=$W/cache
 R=$W/chroot
 M=$W/mnt
@@ -121,12 +122,20 @@ CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
 
 step() { echo; echo "=== $(date +%T) $*"; }
 
-unmount_all() {
-    for d in $(awk '{print $2}' /proc/mounts | grep -E "^($R|$M)(/|$)" | sort -r); do
-        umount -l "$d" 2>/dev/null || true
-    done
+mounted() {  # what is mounted in the chroot and on $M, the deepest first. Names, not patterns: a "+" is only a "+"
+    local d
+    while read -r _ d _; do
+        printf -v d %b "$d"             # a space is \040 there
+        case "$d" in "$R"|"$R"/*|"$M"|"$M"/*) echo "$d" ;; esac
+    done < /proc/mounts | sort -r
+}
+unmount_all() {  # fails when something stays mounted. One of them is this machine's /dev: never delete or copy it
+    local d l
+    mounted | while read -r d; do umount -l "$d" 2>/dev/null || true; done
     for l in "$LOOP1" "$LOOP2"; do [ -n "$l" ] && losetup -d "$l" 2>/dev/null || true; done
     LOOP1=; LOOP2=
+    d=$(mounted)
+    [ -z "$d" ] || { printf 'still mounted, unmount it by hand:\n%s\n' "$d" >&2; return 1; }
 }
 loop_attach() {  # loop_attach IMG START SIZE [losetup options]: one partition (in sectors) on its own loop device
     # No losetup -P: in a container (LXC, docker) /dev is not devtmpfs, so neither the loop node nor the partition
@@ -139,8 +148,8 @@ loop_attach() {  # loop_attach IMG START SIZE [losetup options]: one partition (
 }
 on_exit() {
     s=$?
-    unmount_all
-    [ $s = 0 ] || echo "ERROR: build interrupted (code $s); chroot and mounts cleaned up" >&2
+    if unmount_all; then m="nothing is left mounted"; else m="see above what is still mounted"; fi
+    [ $s = 0 ] || echo "ERROR: build interrupted (code $s); $m" >&2
     exit $s
 }
 trap on_exit EXIT
@@ -281,7 +290,7 @@ fi
 # --- debootstrap ----------------------------------------------------------------------------------------------------
 step "new chroot (debootstrap trixie arm64 minbase)"
 unmount_all
-rm -rf "$R"
+rm -rf --one-file-system "$R"
 debootstrap --arch=arm64 --variant=minbase --cache-dir="$C/apt" trixie "$R" "$DEBIAN_MIRROR"
 
 mount -t proc proc "$R/proc"
