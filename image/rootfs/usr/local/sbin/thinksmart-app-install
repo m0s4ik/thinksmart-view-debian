@@ -16,7 +16,7 @@ An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
      "sums": "SHA256SUMS",                 the release's file with the bundle's SHA-256
      "run": ["./install.sh", "--yes"],     run as root inside the unpacked directory
      "icon": "name.jpg",                   optional, a PNG or JPEG next to this file (64 KB at most), for the setup page
-     "installed": "/opt/name/VERSION"}     a path that exists once the application is there
+     "installed": "/opt/name/VERSION"}     a file that is there, and not empty, once the application is
 
 The bundle is taken over HTTPS, checked against the SHA-256 of the same release, unpacked where only root writes and its
 installer run as root: an application listed here is trusted like the image itself. Only root writes apps.d; the setup
@@ -115,7 +115,11 @@ def load_apps(directory=None):
 
 
 def is_installed(app):
-    return bool(app["installed"]) and os.path.exists(app["installed"])
+    """A power cut in the middle of an installation can leave its files there, but empty."""
+    try:
+        return os.path.getsize(app["installed"]) > 0
+    except OSError:
+        return False
 
 
 def fetch(url, dest=None, limit=MAX_SUMS, timeout=60, progress=None):

@@ -1475,8 +1475,14 @@ class Applications(unittest.TestCase):
                 with open(os.path.join(d, name), "w") as f:
                     f.write(body)
             apps = ts.read_apps(d)
+            for name, body in (("empty", ""), ("whole", "version=1\n")):       # empty: after a power cut
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(body)
+                with open(os.path.join(d, name + ".json"), "w") as f:
+                    json.dump({"name": name, "installed": os.path.join(d, name)}, f)
+            installed = {a["id"]: a["installed"] for a in ts.read_apps(d)}
         self.assertEqual([a["id"] for a in apps], ["home-companion"])
-        self.assertFalse(apps[0]["installed"])
+        self.assertEqual(installed, {"home-companion": False, "empty": False, "whole": True})
         self.assertTrue(apps[0]["url"].startswith("https://"))
 
 

@@ -225,6 +225,14 @@ def valid_timezone(tz, zones):
     return tz
 
 
+def has_content(path):
+    """A power cut in the middle of an installation can leave its files there, but empty."""
+    try:
+        return os.path.getsize(path) > 0
+    except (OSError, ValueError):
+        return False
+
+
 def read_apps(directory=None):
     """The applications the page offers: [{id, name, description, url, icon, installed}] from apps.d (the installer,
     thinksmart-app-install, reads the same files in full and checks them again)."""
@@ -244,7 +252,7 @@ def read_apps(directory=None):
                          "url": url if isinstance(url, str) and url.startswith("https://") else "",
                          "icon": icon if isinstance(icon, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", icon)
                          else "",
-                         "installed": bool(installed) and isinstance(installed, str) and os.path.exists(installed)})
+                         "installed": isinstance(installed, str) and has_content(installed)})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     return apps

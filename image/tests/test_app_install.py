@@ -84,6 +84,15 @@ class AppsDir(Base):
             with self.assertRaises(ai.Failed):
                 ai.load_app(os.path.join(self.apps_dir, k + ".json"))
 
+    def test_installed_is_a_file_that_is_not_empty(self):
+        app = ai.load_app(self.write("example", dict(APP, installed=os.path.join(self.tmp.name, "VERSION"))))
+        self.assertFalse(ai.is_installed(app))
+        for text, want in ("", False), ("version=1.0\n", True):
+            with open(app["installed"], "w") as f:
+                f.write(text)
+            self.assertIs(ai.is_installed(app), want)
+        self.assertFalse(ai.is_installed(dict(app, installed="")))
+
 
 class Release(Base):
     def release(self, names):

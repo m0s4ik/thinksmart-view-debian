@@ -309,7 +309,8 @@ from the same release as the bundle: it catches a broken download, not a taken-o
 listed in `apps.d` is trusted like the image itself**; only root writes that directory, and the page can only choose
 among its ids. Remove a file to stop offering it; add one to offer your own. `APPS_TICKED` in
 `/etc/default/thinksmart-setup` (and in `config.env` when building) names the ones whose box starts ticked, for an image
-made for one application. `thinksmart-app-install list` shows them.
+made for one application. `thinksmart-app-install list` shows them. The application counts as installed when the file `installed`
+is there and is not empty.
 
 The same image can be installed with a box ticked: `image/tools/install.py --app home-companion` (the installer over
 EDL, [flashing.md](flashing.md#in-one-command)) writes the ids into `/etc/thinksmart-setup/ticked` of the image file
