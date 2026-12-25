@@ -88,11 +88,14 @@ library, `ctypes` on `libasound.so.2`) plays short tones at −20 dBFS (`--quiet
 | 1 | write 1 s, drop, prepare, write 1 s at another pitch, drain | the second second is accepted in ~1 s; two beeps heard | 0002 |
 | 2 | write 0.3 s, sleep 1 s, check the state, recover with prepare, write 0.5 s | `XRUN` after the sleep; playback continues after recovery | 0001 + 0002 |
 | 3 | write 0.5 s, drain | drain returns in under ~1.5 s | 0001 |
-| 4 | `--cycles` times: write 1…7 periods (the stop falls mid-lap), drop, prepare, write one full buffer, wait one period | avail the same wherever the previous run stopped and below the whole ring, no immediate xrun | 0003 |
+| 4 | `--cycles` times: write 1…7 periods (the stop falls mid-lap), drop, prepare, write one full buffer, wait one period | avail the same wherever the previous run stopped and below the whole ring, no immediate xrun | 0002 |
 | 5 | only with `--capture-device`: read 0.5 s, drop, prepare, read 0.5 s | both reads complete in time | 0001 + 0002 on capture |
+| 6 | start without data and with no underrun limit, as dmix does; nobody writes (it plays silence) | the position moves on by 1 s in 1 s | 0003 |
 
-On the stock modules step 2 never reaches `XRUN`: that is the expected "before" result. Step 4 sounds like a burst of
-clicks by design (fragments of 10-70 ms cut without a fade): judge it by the numbers, not by ear. `--device null` runs the script without a sound card, as a dry run that says nothing about the driver.
+On the stock modules step 2 never reaches `XRUN` and in step 6 the position stays at 0: those are the expected "before"
+results. Step 4 sounds like a burst of clicks by design (fragments of 10-70 ms cut without a fade): judge it by the
+numbers, not by ear. `--device null` runs the script without a sound card, as a dry run that says nothing about the
+driver.
 
 In this order:
 
@@ -116,7 +119,8 @@ In this order:
 
 ## Results on the device (2026-11-13)
 
-`restart-test.py --capture-device plughw:0,1`, with `home-companion` stopped:
+`restart-test.py --capture-device plughw:0,1`, with `home-companion` stopped (step 6 is newer and has not run on a
+device yet):
 
 | Step | Stock modules (v0.4) | Rebuilt modules |
 |---|---|---|

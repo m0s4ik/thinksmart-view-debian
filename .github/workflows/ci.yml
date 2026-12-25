@@ -131,6 +131,7 @@ jobs:
           /sbin/modinfo -F alias driver/q6asm/q6asm.ko | grep -q 'qcom,q6asm$'
           grep -q 'prtd->queue_ptr = 0;' driver/q6asm/q6asm-dai.c
           grep -q '% runtime->periods' driver/q6asm/q6asm-dai.c
+          grep -q 'WRITE_ONCE(prtd->free_run, true);' driver/q6asm/q6asm-dai.c
           grep -q 'atomic_set(&ac->port\[dir\].hw_ptr, 0);' driver/q6asm/q6asm.c
       - uses: actions/upload-artifact@v7
         with:

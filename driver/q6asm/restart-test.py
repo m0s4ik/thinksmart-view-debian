@@ -14,6 +14,8 @@ block is bounded: the stream is opened non-blocking and waits use snd_pcm_wait()
   4  --cycles times: write 1..7 periods, drop, prepare, write one  avail the same wherever the previous run stopped,
      full buffer, wait one period                                   below the whole ring, no xrun (no stale position)
   5  with --capture-device: read 0.5 s, drop, prepare, read 0.5 s  both reads complete in time
+  6  start without data, with no underrun limit, as dmix does:     the position moves on by 1 s every second (what is
+     nobody writes                                                  played is silence)
 
 Tell the people around the device before running it: it plays sound (unless --quiet). It does not change the volume.
 Standard library only (ctypes on libasound.so.2). "--device null" runs it without a sound card, as a dry run: the
@@ -87,6 +89,9 @@ class Pcm:
         finally:
             lib.snd_pcm_hw_params_free(hw)
         self.buffer = self.period * self.periods
+        self.sw_params()
+
+    def sw_params(self, free_run=False):
         sw = ctypes.c_void_p()
         check(lib.snd_pcm_sw_params_malloc(ctypes.byref(sw)), "sw_params_malloc")
         try:
@@ -94,6 +99,12 @@ class Pcm:
             check(lib.snd_pcm_sw_params_set_avail_min(self.p, sw, ctypes.c_ulong(self.period)), "avail_min")
             # playback starts as soon as one period is written
             check(lib.snd_pcm_sw_params_set_start_threshold(self.p, sw, ctypes.c_ulong(self.period)), "start")
+            # with free_run, as dmix does: no underrun stops it, and the kernel fills the ring with silence
+            boundary = ctypes.c_ulong()
+            check(lib.snd_pcm_sw_params_get_boundary(sw, ctypes.byref(boundary)), "boundary")
+            stop, silence = (boundary.value, boundary.value) if free_run else (self.buffer, 0)
+            check(lib.snd_pcm_sw_params_set_stop_threshold(self.p, sw, ctypes.c_ulong(stop)), "stop threshold")
+            check(lib.snd_pcm_sw_params_set_silence_size(self.p, sw, ctypes.c_ulong(silence)), "silence size")
             check(lib.snd_pcm_sw_params(self.p, sw), "sw_params")
         finally:
             lib.snd_pcm_sw_params_free(sw)
@@ -257,6 +268,21 @@ def playback_steps(pcm, args):
            + ("; " + "; ".join(bad[:3]) if bad else ""))
 
 
+def free_run_step(pcm):
+    # the ring goes round by itself (0003). Without the patch nothing reaches the DSP and the position stays at 0
+    pcm.drop()
+    pcm.sw_params(free_run=True)
+    pcm.prepare()
+    check(lib.snd_pcm_start(pcm.p), "start without data")
+    time.sleep(0.5)
+    before = pcm.avail()
+    time.sleep(1.0)
+    moved = pcm.avail() - before
+    pcm.drop()
+    report(6, abs(moved - pcm.rate) < pcm.rate / 10,
+           f"nobody writes, as with dmix: the position moved by {moved} frames in 1 s (expected about {pcm.rate})")
+
+
 def capture_step(args):
     pcm = Pcm(args.capture_device, STREAM_CAPTURE, args.rate)
     try:
@@ -290,6 +316,7 @@ def main():
           f"{', silence' if args.quiet else ', tones at -20 dBFS'}", flush=True)
     try:
         playback_steps(pcm, args)
+        free_run_step(pcm)
     except AlsaError as e:
         report("-", False, str(e))
     finally:
