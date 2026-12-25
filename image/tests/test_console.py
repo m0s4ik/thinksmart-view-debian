@@ -102,8 +102,8 @@ class Status(unittest.TestCase):
 class Back(unittest.TestCase):
     """What thinksmart-console-back does when the kernel says that a terminal is in text mode again."""
 
-    def events(self, *terminals, setup_runs=False):
-        """-> what it does, for the terminals the kernel names one after the other."""
+    def events(self, *terminals, setup_runs=False, front=1, graphics=0):
+        """-> what it does, for the terminals the kernel names one after the other; front: the one at its start."""
         did, coming = [], list(terminals)
 
         def ioctl(tty, op, arg):
@@ -115,6 +115,10 @@ class Back(unittest.TestCase):
                 if vt == "suspended":
                     raise InterruptedError
                 struct.pack_into("3I", arg, 0, back.VT_EVENT_UNBLANK, vt, vt)
+            elif op == back.VT_GETSTATE:
+                struct.pack_into("3H", arg, 0, front, 0, 0)
+            elif op == back.KDGETMODE:
+                struct.pack_into("I", arg, 0, graphics)
             else:
                 did.append((op, arg))
         with tempfile.NamedTemporaryFile() as state, mock.patch.object(back.fcntl, "ioctl", ioctl), \
@@ -132,6 +136,12 @@ class Back(unittest.TestCase):
     def test_an_application_installed_from_the_page_stopped_on_the_terminal_of_the_setup(self):
         self.assertEqual(self.events(8), [(back.VT_ACTIVATE, 1)])
         self.assertEqual(self.events(8, setup_runs=True), [])         # the setup draws there by itself
+
+    def test_the_application_stopped_before_it_started(self):
+        self.assertEqual(self.events(front=8), [(back.VT_ACTIVATE, 1)])
+        self.assertEqual(self.events(front=8, setup_runs=True), [])
+        self.assertEqual(self.events(front=8, graphics=1), [])        # an application has the screen
+        self.assertEqual(self.events(front=7), [])
 
     def test_the_other_terminals_are_left_alone(self):
         self.assertEqual(self.events(2, 7, 63), [])

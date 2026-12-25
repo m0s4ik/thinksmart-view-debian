@@ -14,12 +14,18 @@ import signal
 import struct
 import sys
 
-VT_ACTIVATE, VT_WAITEVENT, VT_EVENT_UNBLANK = 0x5606, 0x560E, 4
+VT_GETSTATE, VT_ACTIVATE, VT_WAITEVENT, KDGETMODE, VT_EVENT_UNBLANK = 0x5603, 0x5606, 0x560E, 0x4B3B, 4
 SETUP_RUNS = "/run/thinksmart-setup/state.json"
 
 
 def main(fbterm, setup_vt):
     with open("/dev/tty0", "rb", buffering=0) as tty:
+        # an application may have stopped while this was not running: its unit can keep the status away (Conflicts=)
+        front, graphics = bytearray(6), bytearray(4)
+        fcntl.ioctl(tty, VT_GETSTATE, front)
+        fcntl.ioctl(tty, KDGETMODE, graphics)
+        if struct.unpack("3H", front)[0] == setup_vt and not any(graphics) and not os.path.exists(SETUP_RUNS):
+            fcntl.ioctl(tty, VT_ACTIVATE, 1)
         while True:
             # struct vt_event { unsigned int event, oldev, newev, pad[4]; }: newev is the terminal
             event = bytearray(struct.pack("7I", VT_EVENT_UNBLANK, 0, 0, 0, 0, 0, 0))

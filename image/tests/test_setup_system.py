@@ -280,6 +280,15 @@ class Logins(unittest.TestCase):
                 self.s.add_ssh_key(self.pub, "alex")
                 self.assertEqual(self.ssh("alex", command="touch ~/mine && sudo -n id -un"), "root")
 
+    def test_an_account_that_was_there_keeps_its_sudo(self):
+        """A guest without sudo gets the new password or key, and nothing else."""
+        subprocess.run(["useradd", "--create-home", "--shell", "/bin/bash", "alex"], check=True)
+        subprocess.run(["chpasswd"], input="alex:before-this\n", text=True, check=True)
+        self.s.add_account("alex", "")
+        self.s.add_ssh_key(self.pub, "alex")
+        self.assertEqual(self.ssh("alex", command="id -un"), "alex")
+        self.assertFalse(os.path.exists("/etc/sudoers.d/010_alex-nopasswd"))
+
     def test_who_can_log_in(self):
         os.makedirs("/root/.ssh", mode=0o700, exist_ok=True)
         for text, nobody in (("", True), (f"# {self.pub}\n", True), (self.pub + "\n", False)):

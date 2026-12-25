@@ -829,15 +829,18 @@ class NmSystem:
             rc, _, err = self.run("useradd", "--create-home", "--shell", "/bin/bash", "--groups", ",".join(groups), name)
             if rc:
                 raise SystemError_("User: " + (err.strip().splitlines() or ["useradd failed"])[-1])
-        # These also for an account that is there already: when the power goes right after useradd it has neither, or a
-        # home that is still root's, and the setup opens again to make that login.
-        self.run("mkhomedir_helper", name, "0077")
-        entry = pwd.getpwnam(name)
-        if entry.pw_dir == f"/home/{name}" and os.path.isdir(entry.pw_dir):
-            os.chown(entry.pw_dir, entry.pw_uid, entry.pw_gid)
-        fd = os.open(f"/etc/sudoers.d/010_{name}-nopasswd", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o440)
-        with os.fdopen(fd, "w") as f:
-            f.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
+        # These also for an account that was left half made: when the power goes right after useradd it has neither, or a
+        # home that is still root's, and the setup opens again to make that login. Any other account keeps its sudo.
+        sudo = f"/etc/sudoers.d/010_{name}-nopasswd"
+        if entry is None or not (with_password([name]) or self._has_key(entry.pw_dir)) \
+                or (os.path.exists(sudo) and not os.path.getsize(sudo)):
+            self.run("mkhomedir_helper", name, "0077")
+            entry = pwd.getpwnam(name)
+            if entry.pw_dir == f"/home/{name}" and os.path.isdir(entry.pw_dir):
+                os.chown(entry.pw_dir, entry.pw_uid, entry.pw_gid)
+            fd = os.open(sudo, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o440)
+            with os.fdopen(fd, "w") as f:
+                f.write(f"{name} ALL=(ALL) NOPASSWD: ALL\n")
         if password:
             rc, _, err = self.run("chpasswd", input_=f"{name}:{password}\n")       # never on a command line
             if rc:
