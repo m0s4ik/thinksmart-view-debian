@@ -7,6 +7,7 @@ system, the commands given to iw, nmcli and nft, the web server end to end on lo
 """
 
 import base64
+import email
 import http.client
 import importlib.machinery
 import importlib.util
@@ -25,6 +26,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.response
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -134,6 +136,7 @@ class FakeSystem:
 
     def join(self, iface, req, mac=""):
         assert self.ap and self.fw, "the access point must stay up while a network is tried"
+        assert self.unfinished or not self.no_way_in, "a network saved without the note that nobody can log in"
         self.calls.append(("join", req["ssid"], req["psk"], mac))
         self._trip("join")
         ok, reason = self.join_results.pop(0)
@@ -143,6 +146,7 @@ class FakeSystem:
         return ok, reason
 
     def mark_unfinished(self, on):
+        assert on or not self.no_way_in, "the note that nobody can log in goes only when somebody can"
         self.unfinished = on
 
     def needs_login(self):
@@ -707,6 +711,22 @@ class Wizard(unittest.TestCase):
         self.assertFalse(system.ap or system.fw)
         self.assertNotIn("reconnect", [c[0] for c in system.calls])
 
+    def test_it_is_on_the_disk_before_the_person_reads_it(self):
+        """New files stay in memory for up to half a minute, and "ready" is when the device is unplugged and put in its
+        place. What a power cut finds on the disk is what was there at the last sync."""
+        ctl, system, clock, states, do = opened(join_results=[(True, "")], no_way_in=True, apps=[ALFRED])
+        do("wifi", ssid="Home", psk="12345678")
+        do("login", username="alex", how="key", ssh_key=ssh_key())
+        on_disk = []
+        with mock.patch.object(ts.os, "sync", lambda: on_disk.append((list(system.calls), system.unfinished,
+                                                                      states[-1]["state"]))):
+            do("finish", apps=["home-companion"], hostname="kitchen", timezone="Europe/Rome")
+        self.assertEqual(states[-1]["state"], "ready")
+        login, last = on_disk[0], on_disk[-1]
+        self.assertEqual([c[0] for c in login[0][-2:]], ["account", "ssh"])
+        self.assertTrue(login[1])                                    # the note that there is no login goes after it
+        self.assertEqual((last[0], last[2]), (system.calls, "finishing"))
+
     def test_wrong_password_keeps_the_page_and_the_step(self):
         ctl, system, clock, states, do = opened(
             join_results=[(False, "Network Home was not found. Check the name."), (True, "")], profiles=SAVED,
@@ -1176,6 +1196,39 @@ class Commands(unittest.TestCase):
         self.assertGreater(lines.index("ExecStopPost=" + delete),
                            lines.index("ExecStopPost=/usr/local/sbin/thinksmart-setup cleanup"))
 
+    def test_no_setup_network_without_its_firewall(self):
+        s = self.system([("nft -f -", (1, "", "Error: syntax error, unexpected string"))])
+        with self.assertRaisesRegex(ts.SystemError_, "syntax error"):
+            s.firewall(True)
+
+    def test_the_name_of_the_device(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ts, "HOSTS", os.path.join(d, "hosts")):
+            for before in ("127.0.0.1\tlocalhost\n127.0.1.1\told\n::1\tlocalhost\n", "127.0.0.1\tlocalhost\n"):
+                with open(ts.HOSTS, "w") as f:
+                    f.write(before)
+                s = self.system()
+                s.set_hostname("kitchen")
+                with open(ts.HOSTS) as f:
+                    self.assertEqual(f.read(), before.replace("\told", "\tkitchen") if "old" in before else
+                                     before + "127.0.1.1\tkitchen\n")
+                self.assertEqual(s.ran, ["hostnamectl set-hostname kitchen",
+                                         "systemctl try-restart avahi-daemon.service"])      # kitchen.local answers now
+            s = self.system([("hostnamectl", (1, "", "Could not set hostname: Access denied"))])
+            with self.assertRaisesRegex(ts.SystemError_, "Access denied"):
+                s.set_hostname("kitchen")
+
+    def test_the_state_file(self):
+        """An application that is not root shows the setup itself from it."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ts, "RUN_DIR", os.path.join(d, "run")):
+            path = os.path.join(ts.RUN_DIR, "state.json")
+            self.addCleanup(os.umask, os.umask(0o077))
+            ts.write_state({"state": "waiting"})
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+            with open(path) as f:
+                self.assertEqual(json.load(f), {"state": "waiting"})
+            ts.write_state(None)
+            self.assertEqual(os.listdir(ts.RUN_DIR), [])
+
     def test_cleanup_leaves_nothing(self):
         s = self.system()
         s.ap_there = True
@@ -1260,7 +1313,19 @@ class Commands(unittest.TestCase):
             s.github_keys("octocat")
 
     def test_no_redirects_are_followed(self):
-        self.assertIsNone(ts.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org/"))
+        asked = []
+
+        def https_open(handler, req):
+            asked.append(req.full_url)
+            headers = email.message_from_string("Location: https://example.org/keys\n\n")
+            r = urllib.response.addinfourl(io.BytesIO(ssh_key().encode()), headers, req.full_url,
+                                           302 if "github.com" in req.full_url else 200)
+            r.msg = ""
+            return r
+        with mock.patch.object(ts.urllib.request.HTTPSHandler, "https_open", https_open), \
+                mock.patch.object(ts, "GITHUB_TIME_S", 0.1), self.assertRaisesRegex(ts.TryAgain, "302"):
+            self.system().github_keys("octocat")
+        self.assertEqual(set(asked), {"https://github.com/octocat.keys"})
 
     def test_installer(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1283,6 +1348,27 @@ class Commands(unittest.TestCase):
                     json.dump(st, f)
                 r = self.system([("systemctl is-active", "active")]).install_status()
                 self.assertEqual((r["failure"], r["version"], r["percent"], r["running"]), want + (not st["done"],))
+            # an installer that ends while systemd is being asked about it has ended well, not stopped
+            with open(ts.APPS_STATUS, "w") as f:
+                json.dump({"done": False, "app": "a", "step": "installing"}, f)
+
+            def ends(*cmd, **kw):
+                with open(ts.APPS_STATUS, "w") as f:
+                    json.dump({"done": True, "failures": [], "installed": [["a", "v1"]]}, f)
+                return 3, "inactive\n", ""
+            s.run = ends
+            r = s.install_status()
+            self.assertEqual((r["failure"], r["version"], r["running"]), ("", "v1", False))
+            # systemd says "failed" of the run before until the new one begins, which waits for the network
+            unit = ["failed\n"]
+
+            def systemctl(*cmd, **kw):
+                if cmd[1] == "reset-failed":
+                    unit[0] = "inactive\n"
+                return 0, unit[0] if cmd[1] == "is-active" else "", ""
+            s.run = systemctl
+            s.install_app("home-companion")
+            self.assertEqual((s.install_status()["failure"], s.install_status()["running"]), ("", True))
 
     def test_an_installer_that_ends_while_the_page_asks(self):
         d = tempfile.TemporaryDirectory()
@@ -1451,7 +1537,7 @@ class Web(unittest.TestCase):
         self.assertEqual(set(state("127.0.0.2")), {"state", "authenticated", "ssid"})
         self.assertEqual(self.req("POST", "/api/wifi", {"ssid": "Mine"}, cookie=cookie, client="127.0.0.2")[0], 403)
         status, headers, _ = self.req("POST", "/api/code", {"code": self.ctl.code}, client="127.0.0.2")
-        self.assertEqual(status, 200)                                # the phone, when it comes back with another address
+        self.assertEqual(status, 200)                                # the phone, when it is back with another address
         cookie = headers["Set-Cookie"].split(";")[0]
         self.assertTrue(state("127.0.0.2")["authenticated"])
 
@@ -1472,7 +1558,8 @@ class Web(unittest.TestCase):
 
     def test_a_request_has_a_time_limit(self):
         """A byte now and then keeps every read short: 32 such connections kept everybody else out for ever."""
-        with mock.patch.object(ts, "REQUEST_S", 0.5), socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+        with mock.patch.object(ts, "REQUEST_S", 0.5), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
             with self.assertRaises(ConnectionError):
                 for _ in range(50):
                     s.sendall(b"a")
@@ -1541,40 +1628,47 @@ def has_qr_tools():
 
 
 @unittest.skipUnless(shutil.which("node"), "no node")
-class TimeZoneOfTheBrowser(unittest.TestCase):
-    """The page's own function that fills in the fields of the last step, run by node; the page around it is made up."""
+class LastStepOfThePage(unittest.TestCase):
+    """Two functions of the page, run by node; the page around them is made up."""
 
     PAGE_AROUND = """
-const [src, browser, tzTyped, zones] = JSON.parse(require("fs").readFileSync(0, "utf8"));
-const S = {checklist: [], apps: [{id: "app", installed: false}], hostname: "thinksmart", timezone: "Etc/UTC"};
-const parts = {}, part = () => ({value: "", textContent: "", open: false, children: [], append() {}});
-const $ = id => parts[id] ??= part(), document = {createElement: part, querySelector: part};
-const call = async () => zones, say = (id, text) => {$(id).textContent = text}, meta = () => "", appsLabel = () => {};
+const [src, S, browser, tzTyped, zones] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const part = () => ({value: "", textContent: "", open: false, children: [], childNodes: [], querySelectorAll: () => [],
+                     append(...x) {for (const e of x) this.textContent += e.textContent ?? e}});
+const parts = {}, $ = id => parts[id] ??= part(), document = {createElement: part, querySelector: part};
+const call = async () => zones, say = (id, text) => {$(id).textContent = text};
+const meta = () => "", appsLabel = () => {}, idle = () => {};
 const Intl = {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: browser})})};
-let appsKey = "appfalse";                  // its card is there already
+let appsKey = "appfalse", runKey = "";     // the application's card is there already
 if (tzTyped) $("tz").value = "Asia/Tokyo";
-eval("(" + src + ")")(true).then(() =>
-    console.log(JSON.stringify([$("tz").value, $("apps-e").textContent, $("det").open])));
+Promise.resolve(eval("(" + src + ")")(true)).then(() => console.log(JSON.stringify(
+    {zone: $("tz").value, said: $("apps-e").textContent, open: $("det").open, end: $("run-n").textContent})));
 """
+    STATE = {"checklist": [], "apps": [{"id": "app", "installed": False}], "login": {"username": "alex"},
+             "hostname": "kitchen", "timezone": "Etc/UTC", "address": "198.51.100.7"}
 
-    def fields(self, browser, typed=False, zones=("Asia/Kolkata", "Asia/Tokyo", "Etc/UTC", "Europe/Rome")):
+    def run_in_node(self, function, state="active", browser="", typed=False):
         with open(PAGE, encoding="utf-8") as f:
-            src = re.search(r"^async function drawApps\(first\)\{.*?\n(?=\$\(\"tz\"\))", f.read(), re.S | re.M).group()
-        out = subprocess.run(["node", "-e", self.PAGE_AROUND], input=json.dumps([src, browser, typed, zones]),
-                             capture_output=True, text=True, check=True, timeout=30).stdout
+            src = re.search(r"^(async )?function " + function + r"\(.*?\n(?=\$\()", f.read(), re.S | re.M).group()
+        zones = ["Asia/Kolkata", "Asia/Tokyo", "Etc/UTC", "Europe/Rome"]
+        out = subprocess.run(["node", "-e", self.PAGE_AROUND], capture_output=True, text=True, check=True, timeout=30,
+                             input=json.dumps([src, dict(self.STATE, state=state), browser, typed, zones])).stdout
         return json.loads(out)
 
-    def test_a_zone_the_device_knows(self):
-        self.assertEqual(self.fields("Europe/Rome"), ["Europe/Rome", "", False])
+    def test_the_time_zone_of_the_browser(self):
+        r = self.run_in_node("drawApps", browser="Europe/Rome")
+        self.assertEqual((r["zone"], r["said"], r["open"]), ("Europe/Rome", "", False))
+        # Chrome says Asia/Calcutta: the clock stayed on UTC, and the field was in a closed box
+        r = self.run_in_node("drawApps", browser="Asia/Calcutta")
+        self.assertEqual((r["zone"], r["open"]), ("Etc/UTC", True))
+        self.assertIn("Asia/Calcutta", r["said"])
+        r = self.run_in_node("drawApps", browser="Asia/Calcutta", typed=True)
+        self.assertEqual((r["zone"], r["said"], r["open"]), ("Asia/Tokyo", "", False))
 
-    def test_a_zone_it_does_not_know_is_said(self):
-        """Chrome says Asia/Calcutta: the clock stayed on UTC, and the field was in a closed box."""
-        zone, said, details_open = self.fields("Asia/Calcutta")
-        self.assertEqual((zone, details_open), ("Etc/UTC", True))
-        self.assertIn("Asia/Calcutta", said)
-
-    def test_what_the_person_typed_stays(self):
-        self.assertEqual(self.fields("Asia/Calcutta", typed=True), ["Asia/Tokyo", "", False])
+    def test_how_to_log_in(self):
+        end = self.run_in_node("drawRun", state="ready")["end"]
+        self.assertIn("$ ssh alex@kitchen.local", end)
+        self.assertIn("address 198.51.100.7", end)
 
 
 class SharedScreen(unittest.TestCase):
@@ -1689,7 +1783,7 @@ class ScreenTest(unittest.TestCase):
                 "wifi-trying": "[|] wifi        trying Home", "wifi-error": "[!] wifi        Home",
                 "login": "[ ] login       waiting on the page", "apps": "[\u2713] login       alex, 2 keys",
                 "finish-login": "[|] login       creating alex", "finish-apps": "38%", "failed": "HTTP 503",
-                "ready": "$ ssh alex@kitchen-display"}
+                "ready": "$ ssh alex@kitchen-display.local"}         # the router still knows it by the name it had
         self.assertEqual(set(states), set(want) | {"waiting"})
         for name, needle in want.items():
             for cols, rows in ((160, 50), (100, 80)):

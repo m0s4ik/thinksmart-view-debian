@@ -225,8 +225,7 @@ log in.
 **Getting it on the network**: `thinksmart-setup` ([docs/wifi-setup.md](../docs/wifi-setup.md)) opens a setup
 access point when NetworkManager has no Wi-Fi profile, so that a phone or a computer can give it the network, a login
 (user name with password or SSH keys) and optionally a host name. The generic image leaves exactly that state: no profile, an empty `/root/.ssh` (0700),
-no `/etc/hostname` unless one was configured. The steps of the setup are covered by unit tests; a generic
-image has been booted and set up on one device.
+no `/etc/hostname` unless one was configured. A generic image has been booted and set up on one device.
 
 Shared partition UUIDs: every device written with the same generic image has the same `pmOS_boot`/`pmOS_root` UUIDs.
 That is harmless here: each device has one such disk, and the initramfs only looks at the device's own eMMC. Making

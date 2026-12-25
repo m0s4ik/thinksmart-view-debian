@@ -142,3 +142,5 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`, the
   camera driver's a C compiler).
 - Code, comments and docs in English; new files start with the SPDX header of their neighbours.
+- After a change to `thinksmart-setup` or the firewall, also `test_setup_system.py` for real: it makes users and loads
+  the firewall, so it runs in a container that is thrown away (the command is in `.github/workflows/ci.yml`).

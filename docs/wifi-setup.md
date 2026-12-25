@@ -10,10 +10,10 @@ after 10 minutes without any network, unless `OFFLINE_MINUTES` is 0 ([below](#st
 radio runs the setup access point and stays a client **at the same time**. With an access point on `ap0` (2.4 GHz):
 searching on `wlan0` works; joining a 5 GHz network takes about 3 s and the access point stays (channel 6 with channel
 44; the driver allows two channels); a wrong password fails after about 30 s and the access point stays; a phone got
-an address from it and answered pings while `wlan0` was connected. **Everything else on this page, the program with its
-steps, its page and its screens, is covered by unit tests with a made-up system only (`image/tests/`)** and has not run
-on a device yet. (An earlier version, one form on one page, was tried on a device with an iPhone: the QR code, the
-page opening by itself, the code.)
+an address from it and answered pings while `wlan0` was connected. The whole setup has been done from an iPhone on that
+device. At every push the tests in `image/tests/` run the steps, the page and the screens with a made-up system and a
+made-up NetworkManager, and, in a container, what the setup does to a system for real: the login with `sudo` and ssh,
+the firewall, the DNS and the web server. **The radio is in none of them.**
 
 The idea and the open network with a code on the screen come from
 [casdr/thinksmart-view-kiosk](https://github.com/casdr/thinksmart-view-kiosk) (MIT), which has the same setup for its

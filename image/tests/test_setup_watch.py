@@ -47,7 +47,8 @@ class Watch(unittest.TestCase):
         env = dict(os.environ, PATH=self.d + ":" + os.environ["PATH"], SETUP_DEFAULTS=os.path.join(self.d, "defaults"),
                    SETUP_NEEDED=os.path.join(self.d, "is-needed"))
         for _ in range(times):
-            subprocess.run(["sh", os.path.join(self.d, "watch")], env=env, check=True, capture_output=True)
+            r = subprocess.run(["sh", os.path.join(self.d, "watch")], env=env, check=True, capture_output=True)
+            self.assertEqual(r.stderr, b"")                           # it would be a line a minute in the journal
         try:
             with open(os.path.join(self.d, "started")) as f:
                 return f.read().strip()

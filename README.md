@@ -102,8 +102,8 @@ On the `v0.6` branch, tested on one device: as an upgrade in place, and as a gen
   while the page stays open; a login as on a Raspberry Pi (user name with a password, the SSH keys of a GitHub account,
   looked up while you type, or a pasted key); a tick box to install
   [home-companion](https://github.com/m0s4ik/home-companion) (or your own application), host name and time zone; then
-  the progress, on the page and on the screen. The two Wi-Fi roles at once were measured by hand on one device; **the
-  new steps themselves are covered by unit tests only so far**. Also on demand
+  the progress, on the page and on the screen. Done from an iPhone on one device, where the two Wi-Fi roles at once
+  were measured as well. Also on demand
   (`systemctl start thinksmart-setup`), by itself after 10 minutes without any network when the saved one stays
   away (new router, new password), and readable by applications from a state file
   ([docs/wifi-setup.md](docs/wifi-setup.md)).

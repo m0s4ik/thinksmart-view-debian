@@ -62,6 +62,7 @@ SSID_PREFIX = "thinksmart-setup-"
 RUN_DIR = os.environ.get("THINKSMART_SETUP_RUN", "/run/thinksmart-setup")
 SHARE = os.environ.get("THINKSMART_SETUP_SHARE", "/usr/local/share/thinksmart-setup")
 DEFAULTS = "/etc/default/thinksmart-setup"
+HOSTS = "/etc/hosts"
 NM_RUN = "/run/NetworkManager/system-connections"
 NFT_TABLE = "inet filter"
 NFT_OWN = "inet thinksmart_setup"   # our own table, there only while the access point is
@@ -931,14 +932,14 @@ class NmSystem:
         if rc:
             raise SystemError_("Host name: " + err.strip())
         try:
-            with open("/etc/hosts") as f:
+            with open(HOSTS) as f:
                 lines = f.read().splitlines()
             lines = [f"127.0.1.1\t{name}" if line.startswith("127.0.1.1") else line for line in lines]
             if not any(line.startswith("127.0.1.1") for line in lines):
                 lines.append(f"127.0.1.1\t{name}")
-            with open("/etc/hosts.new", "w") as f:
+            with open(HOSTS + ".new", "w") as f:
                 f.write("\n".join(lines) + "\n")
-            os.replace("/etc/hosts.new", "/etc/hosts")
+            os.replace(HOSTS + ".new", HOSTS)
         except OSError as e:
             raise SystemError_(f"/etc/hosts: {e}") from None
         self.run("systemctl", "try-restart", "avahi-daemon.service")   # <hostname>.local follows
