@@ -58,7 +58,10 @@ MA=aarch64-linux-gnu
 mkdir -p "$W" "$OUT"
 OUT=$(cd "$OUT" && pwd); DEB=$OUT/mesa-freedreno_${DEBVER}_arm64.deb
 cd "$W"
-[ -s "mesa-$VER.tar.xz" ] || curl -fsSLO "https://archive.mesa3d.org/mesa-$VER.tar.xz"
+if [ ! -s "mesa-$VER.tar.xz" ]; then             # through .part: a download cut short is not taken for the whole one
+    curl -fsSL -o "mesa-$VER.tar.xz.part" "https://archive.mesa3d.org/mesa-$VER.tar.xz"
+    mv "mesa-$VER.tar.xz.part" "mesa-$VER.tar.xz"
+fi
 echo "$SUM  mesa-$VER.tar.xz" | sha256sum -c -
 rm -rf "mesa-$VER"
 tar xf "mesa-$VER.tar.xz"

@@ -86,6 +86,8 @@ On the `v0.6` branch, tested on one device: as an upgrade in place, and as a gen
   (tried with Mesa's simulated GPU, not on a device yet). Mesa's main branch still needs both.
 - The front camera starts again after an I²C or power error, instead of staying off until a restart (tried with a
   simulated sensor only); its device tree patch states its licence (BSD-3-Clause).
+- The speaker driver tries an I²C write that failed again and says so in the log, and the system no longer sleeps in the
+  middle of a load (tried on a simulated chip only).
 - **Kernel parts without a device**: `image/fetch-parts-mirror.sh` takes kernel, modules, DTBs, firmware and UCM
   from the postmarketOS package mirror (pinned, byte for byte the files of the tested device) and generates the
   initramfs, which is a newer postmarketOS version (3.12): booted on one device

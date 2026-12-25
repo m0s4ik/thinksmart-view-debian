@@ -55,7 +55,7 @@ initramfs. Where the time of a boot before the change went, from the kernel's ti
 | In order | Time |
 |---|---|
 | kernel, up to `/init` of the initramfs | 0.88 s |
-| initramfs, before its udev (eudev) starts; this ends exactly when `random: crng init done` is logged (most likely udevd waiting for random numbers while there is no hardware RNG and no seed from lk2nd: inferred, not traced; the kernel logs nothing from 1.28 s to 3.04 s. lk2nd 23.x passes a seed: [flashing.md](flashing.md#upgrading-lk2nd-prepared-not-tried-on-a-device), not tried yet) | ~2.06 s |
+| initramfs, before its udev (eudev) starts; this ends exactly when `random: crng init done` is logged (most likely udevd waiting for random numbers while there is no hardware RNG and no seed from lk2nd: inferred, not traced; the kernel logs nothing from 1.28 s to 3.04 s. lk2nd 23.x passes a seed: [flashing.md](flashing.md#upgrading-lk2nd), not tried yet) | ~2.06 s |
 | **waiting for `/dev/fb0`**, from 3.35 s to 13.66 s (gone since v0.4) | 10.3 s |
 | `check_keys` (a `sleep 1`) | ~1.0 s |
 | sub-partitions mapped (`kpartx`) and found (`blkid`) | ~1.0 s |

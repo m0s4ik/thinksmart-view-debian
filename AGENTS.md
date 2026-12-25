@@ -120,7 +120,7 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   device needs a reboot to load them: ask first.
 - Writing lk2nd to `boot` (over EDL or with `dd` from Debian) is a bootloader change: if it does not boot, only EDL
   brings the device back. Take the copy of `boot` first and ask before writing and before rebooting
-  ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd-prepared-not-tried-on-a-device)).
+  ([docs/flashing.md](docs/flashing.md#upgrading-lk2nd)).
 - The Wi-Fi setup opens an **open** access point on its own interface, `ap0`, next to the Wi-Fi connection on `wlan0`,
   which stays (measured on one device: an access point on channel 6 with the client on channel 44). Still do not start it
   (`systemctl start thinksmart-setup`) on a device reached over Wi-Fi without the person's "yes": it takes the screen
@@ -140,7 +140,7 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
   put your own host names, SSIDs and serial numbers in the git-ignored `.private-patterns`).
 - `shellcheck -S warning` on the scripts you touched (CI runs it on all of them).
 - `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`, the
-  camera driver's a C compiler).
+  drivers' a C compiler).
 - Code, comments and docs in English; new files start with the SPDX header of their neighbours.
 - After a change to `thinksmart-setup` or the firewall, also `test_setup_system.py` for real: it makes users and loads
   the firewall, so it runs in a container that is thrown away (the command is in `.github/workflows/ci.yml`).

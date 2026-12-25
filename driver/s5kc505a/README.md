@@ -217,7 +217,7 @@ installs the same packages):
 
 ```sh
 # trixie-backports in /etc/apt/sources.list.d/ first (image/README.md#front-camera-optional); no Debian Mesa
-apt install --no-install-recommends libcamera0.7/trixie-backports libcamera-ipa/trixie-backports \
+apt install --no-install-recommends libcamera0.8/trixie-backports libcamera-ipa/trixie-backports \
 	gstreamer1.0-libcamera/trixie-backports gstreamer1.0-tools
 timeout -s INT 6 gst-launch-1.0 -e libcamerasrc ! video/x-raw,width=1280,height=960,format=RGBA ! \
 	filesink location=/run/frames.rgba      # 4,915,200-byte RGBA frames one after the other: take the last one

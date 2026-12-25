@@ -40,7 +40,7 @@ jobs:
         run: .github/scripts/check-private.sh
 
   setup-tests:
-    name: Wi-Fi setup and boot picture (unit tests, no device)
+    name: Unit tests (setup, installer, applications, drivers; no device)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
