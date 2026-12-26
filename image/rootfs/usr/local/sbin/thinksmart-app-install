@@ -66,11 +66,7 @@ MAX_LIST = 8 << 20
 RUN_TIMEOUT_S = 3600
 TRIES = 6
 INFO_KEEP_S = 3600
-# how much of the whole each step is (the bar of the setup): the download moves inside its part; the installer gives no
-# percentage, so its part is filled by the time that goes by, slower and slower, and never to the end
-P_LOOKUP, P_DOWNLOAD, P_CHECK, P_INSTALL, P_LAST = 2, 5, 62, 66, 98
-INSTALL_S = 90                      # how long an installer usually takes: by then two thirds of its part are filled
-FOLLOW_S = 2
+FOLLOW_S = 2                        # an installer that runs is looked at this often
 
 
 class Failed(Exception):
@@ -336,7 +332,8 @@ def saying(logfile, begin=rb"==> *", limit=48):
 
 
 class Follow:
-    """While an installer runs, its status moves: a bar that stands still for minutes looks like one that is stuck."""
+    """While an installer runs, its status says what it is doing and for how long it has been running. No percentage:
+    nobody knows it, and a bar that is filled by the time alone comes to a stop near its end, and looks stuck."""
 
     def __init__(self, what, logfile, status, every=FOLLOW_S):
         self.what, self.logfile, self.status, self.every = what, logfile, status, every
@@ -346,11 +343,9 @@ class Follow:
     def go(self):
         start = time.monotonic()
         while not self.end.wait(self.every):
-            gone = (time.monotonic() - start) / INSTALL_S
             doing = saying(self.logfile)
             try:
-                self.status(f"{self.what}: {doing}" if doing else f"{self.what}, a few minutes",
-                            P_INSTALL + int((P_LAST - P_INSTALL) * gone / (gone + 0.5)))
+                self.status(f"{self.what}: {doing}" if doing else self.what, None, int(time.monotonic() - start))
             except OSError:                           # a full disk, for instance: the installer will say it
                 pass
 
@@ -362,16 +357,17 @@ class Follow:
         self.thread.join()
 
 
-def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep, run=subprocess.run):
+def install(app, status=lambda step, percent=None, seconds=None: None, get=fetch, sleep=time.sleep, run=subprocess.run):
     """Downloads, checks and installs one application (app["prerelease"]: a newer pre-release too). Failed with the
-    reason."""
+    reason. status(step, percent, seconds): what is being done; how much of the download is there, and only of that; for
+    how long the installer has been running."""
     def ask(url, **kw):
         return retrying(get, url, sleep=sleep, **kw)
     work = os.path.join(WORK, app["id"])
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, mode=0o700)
     try:
-        status("looking for the latest release", P_LOOKUP)
+        status("looking for the latest release")
         if app.get("prerelease"):
             stable = latest_stable(app, ask)
             release = newer_prerelease(app, stable, ask) or stable
@@ -382,28 +378,29 @@ def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep,
         version, name, url, sums_url = pick_release(app, release)
         what = f"downloading {version or name}"
         size = bundle_size(release, name)
-        status(what, P_DOWNLOAD)
-        shown = [P_DOWNLOAD]
+        shown = [0 if size else None]
+        status(what, shown[0])
 
         def progress(done):
-            percent = P_DOWNLOAD + min(done, size) * (P_CHECK - P_DOWNLOAD) // size if size else P_DOWNLOAD
-            if percent > shown[0]:
+            percent = min(done, size) * 100 // size if size else None
+            if percent != shown[0]:                   # less than before, when it begins again after an error
                 shown[0] = percent
                 status(what, percent)
         bundle = os.path.join(work, name)
         retrying(get, url, bundle, sleep=sleep, limit=MAX_BUNDLE, timeout=120, progress=progress)
-        status("checking sha256", P_CHECK)
+        status("checking sha256")
         want = expected_sha256(retrying(get, sums_url, sleep=sleep), name)
         have = sha256_of(bundle)
         if have != want:
             raise Failed(f"{name}: SHA-256 {have}, the release says {want}")
         log(f"thinksmart-app-install: {name} sha256 {have}: as in {app['sums']}")
+        status(f"unpacking {version or name}")
         top = unpack(bundle, os.path.join(work, "tree"))
         os.unlink(bundle)
         if not os.path.isfile(os.path.join(top, app["run"][0])):
             raise Failed(f"the bundle has no {app['run'][0]}")
-        doing = f"installing {version or name}"
-        status(f"{doing}, a few minutes", P_INSTALL)
+        doing = f"installing {version or name}, a few minutes"
+        status(doing)
         logfile = os.path.join(LOG_DIR, f"thinksmart-app-install-{app['id']}.log")
         with open(logfile, "wb") as out, Follow(doing, logfile, status):
             try:
@@ -453,10 +450,13 @@ def install_all(wanted, apps=None, do=install):
             app = dict(app, prerelease=True)
         last = [""]
 
-        def status(step, percent=None, name=app["name"], last=last):
+        def status(step, percent=None, seconds=None, name=app["name"], last=last):
             if step != last[0]:
                 last[0] = step
                 log(f"thinksmart-app-install: {name}: {step}")
+            if seconds is not None:                   # what moves while an installer is busy with one thing: before
+                what, colon, doing = step.partition(": ")               # that, which a small screen may cut
+                step = f"{what} ({seconds // 60}:{seconds % 60:02d}){colon}{doing}"
             write_status(done=False, app=name, step=step, percent=percent, failures=failures, installed=installed)
         try:
             installed.append((app["name"], do(app, status) or ""))

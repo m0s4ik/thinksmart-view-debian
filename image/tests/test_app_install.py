@@ -418,15 +418,16 @@ class Install(Base):
         os.environ["MARK"] = mark
         self.addCleanup(os.environ.pop, "MARK")
         steps, waits = [], []
-        version = ai.install(self.app(), lambda *a: steps.append(a), get=self.world(fail_first=2), sleep=waits.append)
+        version = ai.install(self.app(), lambda step, percent=None, seconds=None: steps.append((step, percent)),
+                             get=self.world(fail_first=2), sleep=waits.append)
         self.assertEqual(version, "v1.0")
         with open(mark) as f:
             self.assertEqual(f.read(), "installed --yes\n")
-        self.assertEqual([s for s, _ in steps], ["looking for the latest release"] + ["downloading v1.0"] * 3 +
-                         ["checking sha256", "installing v1.0, a few minutes"])
-        percents = [p for _, p in steps]
-        self.assertEqual(percents, sorted(percents))
-        self.assertLess(percents[1], percents[2])                     # the download moves the bar
+        half = steps[2][1]
+        self.assertIn(half, (49, 50))                                 # a bundle of so many bytes, even or odd
+        self.assertEqual(steps, [("looking for the latest release", None), ("downloading v1.0", 0),
+                                 ("downloading v1.0", half), ("downloading v1.0", 100), ("checking sha256", None),
+                                 ("unpacking v1.0", None), ("installing v1.0, a few minutes", None)])
         self.assertEqual(waits, [5, 10])
         self.assertFalse(os.path.exists(ai.WORK + "/example"))
 
@@ -439,7 +440,7 @@ class Install(Base):
                 raise ai.Failed("HTTP 404, " + url)
             return github(latest, releases, asked)(url)
         with self.assertRaises(ai.Failed) as e:
-            ai.install(dict(self.app(), prerelease=prerelease), lambda step, percent: said.append(step), get=get,
+            ai.install(dict(self.app(), prerelease=prerelease), lambda step, *_: said.append(step), get=get,
                        sleep=lambda s: None)
         return said[1].removeprefix("downloading ") if len(said) > 1 else str(e.exception)
 
@@ -495,23 +496,45 @@ class Install(Base):
         self.assertEqual(str(e.exception), "its installer ended with 1: it needs a GPU - see "
                          + os.path.join(self.tmp.name, "thinksmart-app-install-example.log"))
 
-    def test_the_bar_moves_while_the_installer_runs(self):
-        """It stood at 66% for minutes, and looked like an installation that had stopped."""
+    def test_a_download_that_begins_again(self):
+        """Its bar begins again too. And there is none when GitHub does not tell the size."""
         steps = []
-        script = (b"#!/bin/sh\necho '==> packages'\necho noise\nsleep 0.6\nprintf '==> voice \\033[1m models\\n'\n"
-                  b"echo '    it: a file'\nsleep 0.6\n")
-        with mock.patch.object(ai, "FOLLOW_S", 0.1), mock.patch.object(ai, "INSTALL_S", 1), \
-                mock.patch.object(ai.Follow.__init__, "__defaults__", (0.1,)):
-            ai.install(self.app(), lambda *a: steps.append(a), get=self.world(script=script))
-        steps = [x for x in steps if x[0].startswith("installing")]
-        said = [s for s, _ in steps]
-        self.assertEqual(said[0], "installing v1.0, a few minutes")
-        self.assertIn("installing v1.0: packages", said)
-        self.assertTrue(said[-1].startswith("installing v1.0: voice") and "\033" not in said[-1], said[-1])
-        percents = [p for _, p in steps]
-        self.assertEqual(percents, sorted(percents))
-        self.assertGreater(percents[-1], percents[0] + 5)
-        self.assertLess(percents[-1], ai.P_LAST)
+        quiet = b"#!/bin/sh\n"
+        world, broken = self.world(script=quiet), [True]
+
+        def get(url, dest=None, progress=None, **kw):
+            if dest and broken.pop():
+                broken.append(False)
+                progress(1)
+                progress(10 ** 9)
+                raise ai.Failed("cut short")
+            return world(url, dest, progress=progress, **kw)
+        ai.install(self.app(), lambda *a: steps.append(a), get=get, sleep=lambda s: None)
+        self.assertEqual([s[1] // 60 for s in steps if s[0] == "downloading v1.0"], [0, 1, 0, 1])
+        steps.clear()
+        with mock.patch.object(ai, "bundle_size", lambda *a: 0):
+            ai.install(self.app(), lambda *a: steps.append(a), get=self.world(script=quiet))
+        self.assertEqual([s[1] for s in steps if s[0] == "downloading v1.0"], [None])
+
+    def test_what_the_installer_is_doing_and_for_how_long(self):
+        """The bar went from 87 to 93% in two minutes and a half, and looked like one that had stopped."""
+        shown, lines = [], []
+        script = (b"#!/bin/sh\nsleep 0.4\necho '==> packages'\necho noise\nsleep 1.2\n"
+                  b"printf '==> voice \\033[1m models\\n'\necho '    it: a file'\nsleep 0.6\n")
+        with mock.patch.object(ai.Follow.__init__, "__defaults__", (0.1,)), \
+                mock.patch.object(ai, "write_status", lambda **kw: shown.append((kw["step"], kw["percent"]))), \
+                mock.patch.object(ai, "log", lines.append):
+            ai.install_all(["example"], [self.app()], lambda *a: ai.install(*a, get=self.world(script=script)))
+        shown = [x for x in shown if x[0].startswith("installing")]
+        self.assertEqual({p for _, p in shown}, {None})
+        said = [s.removeprefix("installing v1.0, a few minutes") for s, _ in shown]
+        self.assertEqual(said[:2], ["", " (0:00)"])
+        self.assertIn(" (0:00): packages", said)
+        self.assertIn(" (0:01): packages", said)                      # it moves, while the installer says nothing new
+        self.assertRegex(said[-1], r"^ \(0:0[12]\): voice \S* ?models$")
+        lines = [x for x in lines if "installing" in x]
+        self.assertEqual(len(lines), 3)                               # in the journal each thing once, without the time
+        self.assertTrue(lines[1].endswith(": packages"), lines)
         self.assertEqual(threading.active_count(), 1)
 
     def test_on_the_disk_before_it_says_installed(self):

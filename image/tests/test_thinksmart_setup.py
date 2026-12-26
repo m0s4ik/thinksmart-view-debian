@@ -1928,7 +1928,8 @@ class ScreenTest(unittest.TestCase):
                 "wifi": "[ ] wifi        waiting on the page", "wifi-connected": "connected to Home",
                 "wifi-trying": "[|] wifi        trying Home", "wifi-error": "[!] wifi        Home",
                 "login": "[ ] login       waiting on the page", "apps": "[\u2713] login       alex, 2 keys",
-                "finish-login": "[|] login       creating alex", "finish-apps": "38%", "failed": "HTTP 503",
+                "finish-login": "[|] login       creating alex", "finish-apps": "38%",
+                "finish-installing": "(0:42)", "failed": "HTTP 503",
                 "ready": "$ ssh alex@kitchen-display.local"}         # the router still knows it by the name it had
         self.assertEqual(set(states), set(want) | {"waiting"})
         for name, needle in want.items():

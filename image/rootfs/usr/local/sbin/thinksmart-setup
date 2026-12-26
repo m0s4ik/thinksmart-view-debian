@@ -2747,6 +2747,8 @@ def example_states():
                                        item("time zone", "pending", zone["text"]), item("apps", "pending", app)], {}),
         "finish-apps": ("finishing", [wifi, login, name, zone, item(
             "apps", "active", app, detail="downloading v0.6.0", percent=38)], {}),
+        "finish-installing": ("finishing", [wifi, login, name, zone, item(
+            "apps", "active", app, detail="installing v0.6.0, a few minutes (0:42): files in /opt/home-companion")], {}),
         "failed": ("failed", [wifi, login, name, zone, item(
             "apps", "error", app, error="https://api.github.com/repos/m0s4ik/home-companion/releases/latest: HTTP 503")],
             {"closes_at": 1800000000}),

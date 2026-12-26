@@ -275,7 +275,7 @@ before the steps):
 | `version` | `2` |
 | `state` | `starting` (waiting for the Wi-Fi device, opening the setup network), `waiting` (nobody has entered the code yet: show `ssid`, `wifi_qr`, `url`, `code`), `active` (the steps: show `checklist`), `finishing` (the last step is running), `failed` (a part of it failed: the page offers to retry), `ready` (done; the service ends a minute later), `error` (the setup network did not start: `error` says why, tried again every 30 s) |
 | `step` | `code`, `wifi`, `login`, `apps` or `finish` |
-| `checklist` | the lines to show from `active` on, in order: `label`, `state` (`pending`, `waiting` for the person, `active`, `done`, `error`, `skipped`), `text`, `detail`, `error`, `percent` (a number or `null`) |
+| `checklist` | the lines to show from `active` on, in order: `label`, `state` (`pending`, `waiting` for the person, `active`, `done`, `error`, `skipped`), `text`, `detail`, `error`, `percent` (of a download: a number, or `null` for everything else and when the size is not known) |
 | `away` | `true` while nobody is on the setup network in the middle of the steps (`active`, `failed`): show the way in again. The Wi-Fi driver counts who is there; with one that cannot (the Echo Show's lists nobody, without an error) it is who asks for the page or answers to ARP, and it takes up to a minute to notice that a phone has gone |
 | `ssid` | name of the setup network (empty when it is not up) |
 | `address`, `url` | `10.42.0.1` and `http://10.42.0.1/` while it is up |
@@ -295,13 +295,15 @@ against programs on the device. Passwords and keys are never in it, nor in the j
 The third step lists the applications the image knows, each with a tick box. The one of home-companion starts
 ticked when the system is being installed; untick it for the system alone, which does not need any. On a device that has
 a saved network and a login when the setup opens (another router, for instance) no box starts ticked. A ticked one is
-installed in the last step, with its progress on the page and on the screen, and it takes the screen when it is ready
-(home-companion then asks for the language and Home Assistant there; the page goes on to the end). If it fails, the
-reason is shown (the last line of its installer that begins with `ERROR:`, if there is one) with "retry", "finish
-without it" and "change it", which goes back to this step. Later, `sudo thinksmart-app-install install <id>` installs the
-latest stable release, also over a [release candidate](#release-candidates), which can be newer: add `--prerelease` to
-stay with those. When the power goes in the middle of an installation, it does not go on by itself at the next start:
-that command, or the setup [started again](#starting-it-on-demand), does it from the beginning.
+installed in the last step, with its progress on the page and on the screen (a bar for the download; then what its
+installer is doing, the last line it printed that begins with `==> `, and for how long it has been running), and it
+takes the screen when it is ready (home-companion then asks for the language and Home Assistant there; the page goes on
+to the end). If it fails, the reason is shown (the last line of its installer that begins with `ERROR:`, if there is
+one) with "retry", "finish without it" and "change it", which goes back to this step. Later, `sudo
+thinksmart-app-install install <id>` installs the latest stable release, also over a [release
+candidate](#release-candidates), which can be newer: add `--prerelease` to stay with those. When the power goes in the
+middle of an installation, it does not go on by itself at the next start: that command, or the setup [started
+again](#starting-it-on-demand), does it from the beginning.
 
 An application is a file `/etc/thinksmart-setup/apps.d/<id>.json`; the image has one, `home-companion.json`:
 
