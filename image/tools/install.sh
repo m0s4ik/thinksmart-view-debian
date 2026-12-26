@@ -10,7 +10,7 @@
 # The answers are read from the terminal, not from the pipe this script comes through.
 set -eu
 
-REF=${THINKSMART_REF:-v0.6}        # the branch install.py is taken from: `main` once v0.6 is released
+REF=${THINKSMART_REF:-main}        # the branch or tag install.py is taken from
 TOOLS=https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/$REF/image/tools
 URL=${THINKSMART_INSTALL_URL:-$TOOLS/install.py}
 

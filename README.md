@@ -51,7 +51,7 @@ You need a ThinkSmart View CD-18781Y with its power supply, a **USB-A to USB-C c
 macOS, Python 3.10 or later and about 11 GB free. One line does the rest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/image/tools/install.sh | sh -s -- --release v0.6-rc2
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh
 ```
 
 1. **Download**: a ready-made image with nobody's data inside, checked against the release's checksums.
@@ -61,17 +61,20 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/
 5. **Set up from your phone**: the device opens its own Wi-Fi network and shows a QR code; there you choose the Wi-Fi and
    a login. The box of **[home-companion](https://github.com/m0s4ik/home-companion)**, that is Alfred, starts ticked:
    untick it for the system alone. It is the latest stable release; under "advanced" you can ask for a release candidate,
-   a version still being tested ([docs/wifi-setup.md](docs/wifi-setup.md)).
+   a version still being tested ([docs/wifi-setup.md](docs/wifi-setup.md)). Until home-companion 0.6.0 is out, what is
+   new in Alfred is only there.
 
 To see it first, put `--demo` at the end of the line (a made-up device: no cable, nothing touched) or `--dry-run`
-(your device, nothing written). `--restore thinksmart-backup` puts back what was there. Everything it does, and every
-step by hand: [docs/flashing.md](docs/flashing.md#in-one-command).
+(your device, nothing written). `--restore thinksmart-backup` puts back what was there. The line takes the latest
+release; `--release v0.6` stays with this one. Everything it does, and every step by hand:
+[docs/flashing.md](docs/flashing.md#in-one-command).
 
 > [!NOTE]
-> v0.6 is a release candidate. The script was run on one real device, on 25 December 2026, with v0.6-rc2, from Lenovo's
-> Android: the backup took 7 minutes, the writing about 5, and the first start 9.4 s; the setup from a phone and the
-> application went through. Everything else about it is tested on a file that stands for the eMMC. The Himax panel variant is the one we have; two units with the
-> FT8201 panel are reported working.
+> The script was run on one real device, on 25 December 2026, with v0.6-rc2, from Lenovo's Android: the backup took 7
+> minutes, the writing about 5, and the first start 9.4 s; the setup from a phone and the application went through.
+> What came after rc2 (the box already ticked, the release candidates under "advanced", what the installer of an
+> application is doing, who is on the setup network) is tested without a device, and so are `--restore` and an install
+> over an earlier one. The Himax panel variant is the one we have; two units with the FT8201 panel are reported working.
 
 <p align="center"><img src="docs/images/thinksmart-view-status.png" width="720" alt="A ThinkSmart View with no application running: the network, the address, who can log in and the ssh commands"></p>
 <p align="center"><sub>What the screen shows while no application uses it: the network, the address and how to log in.</sub></p>
@@ -161,7 +164,7 @@ For other settings or your own application inside, or with your Wi-Fi and ssh ke
 (or a VM) with root and about 20 GB free, after putting the parts in `image/parts/`:
 
 ```bash
-git clone -b v0.6 https://github.com/m0s4ik/thinksmart-view-debian.git
+git clone https://github.com/m0s4ik/thinksmart-view-debian.git
 cd thinksmart-view-debian
 cp image/config.env.example image/config.env && chmod 600 image/config.env   # Wi-Fi, ssh key, time zone, firewall
 sudo ./image/build.sh image/config.env                                         # ~10 min, ends with VERIFY OK

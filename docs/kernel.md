@@ -77,7 +77,8 @@ What to keep in mind:
   kernel command line itself, opens the sub-partitions with a loop device instead of kpartx and checks
   `/usr/lib/os-release` of the root. What this image depends on is still there
   (`pmos_boot_uuid`/`pmos_root_uuid`, the root grown and checked, `deviceinfo_no_framebuffer`, `switch_root` to
-  systemd), and one generic image with it has booted on one device (v0.6, 10-11 s). The old 3.7.2 initramfs is not on
+  systemd), and one generic image with it has booted on one device (v0.6 in development, 10-11 s; 9.4 s
+  at the first start of v0.6-rc2, with lk2nd 23.1). The old 3.7.2 initramfs is not on
   any mirror and no published image carries it. `/etc/thinksmart-version` names the initramfs version of every image.
 - **Only today's packages.** The mirror keeps the current package of each branch only (7.1.3-r0 and -r1 are gone).
   When the kernel package is updated there, the download stops matching the pinned sum and the script stops: the

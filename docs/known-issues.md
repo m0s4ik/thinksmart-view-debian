@@ -53,11 +53,12 @@
 
 ## Boot
 
-- **Boot time**: about 11 s (`systemd-analyze`) since v0.6, about 14 s in v0.4 and v0.5. Up to v0.3 the postmarketOS initramfs lost 10 s waiting for
+- **Boot time**: about 9 s (`systemd-analyze`) since v0.6 with lk2nd 23.1, which the installation script writes, about
+  11 s with the older lk2nd; about 14 s in v0.4 and v0.5. Up to v0.3 the postmarketOS initramfs lost 10 s waiting for
   `/dev/fb0`, which cannot appear there (no modules in it); since v0.4 `deviceinfo_no_framebuffer=true` on the
   kernel command line skips the wait, with no change to the initramfs ([boot.md](boot.md#kernel-command-line)). The
   largest pieces left are in files the image takes as they are: ~2 s before the initramfs's udev starts (it ends at
-  `random: crng init done`), `check_keys` (~1 s, a `sleep 1`) and the sub-partition mapping (~1 s): all in the initramfs, not planned yet.
+  `random: crng init done`; gone with lk2nd 23.1), `check_keys` (~1 s, a `sleep 1`) and the sub-partition mapping (~1 s): all in the initramfs, not planned yet.
   The 2.5 s of `msm-firmware-loader.service` are 0.3 s since v0.6. Timeline in [boot.md](boot.md#boot-time).
 - **Open: a slow boot now and then** (85 s once in v0.4, 62 s once in seven boots on 2026-12-09). The second one
   has the same signature as the first, described below: normal up to ~1 s of kernel time, then everything bound by
