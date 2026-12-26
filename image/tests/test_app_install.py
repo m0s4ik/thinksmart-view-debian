@@ -64,6 +64,37 @@ def made_up_release(script, base="https://example.org", sums=None):
             "/dl/SHA256SUMS": good if sums is None else sums}
 
 
+LATEST = "/repos/someone/example/releases/latest"
+LIST = "/repos/someone/example/releases?per_page=30"
+
+
+def a_release(tag, day, prerelease=False, draft=False, size=1000, assets=None):
+    """One release of someone/example as GitHub's API tells it, published on that day of December."""
+    name = f"example-{tag.lstrip('v')}-arm64.tar.gz"
+    return {"tag_name": tag, "prerelease": prerelease, "draft": draft,
+            "published_at": None if draft else f"2026-12-{day:02}T10:00:00Z", "assets": [
+                {"name": n, "browser_download_url": f"https://example.org/dl/{tag}/{n}", "size": size}
+                for n in (assets if assets is not None else [name, "SHA256SUMS"])]}
+
+
+STABLE = a_release("v1.0", 10)
+RC = a_release("v1.1-rc2", 20, prerelease=True, size=2000)
+OLDER_RCS = [a_release("v1.1-rc1", 15, prerelease=True), a_release("v1.0-rc1", 5, prerelease=True)]
+
+
+def github(latest, releases, asked=None):
+    """get(url) of a GitHub with these answers; an exception among them is raised."""
+    def get(url, dest=None, **kw):
+        path = url.removeprefix("https://api.github.com")
+        if asked is not None:
+            asked.append(path)
+        answer = {LATEST: latest, LIST: releases}[path]
+        if isinstance(answer, Exception):
+            raise answer
+        return json.dumps(answer).encode()
+    return get
+
+
 class Web(http.server.BaseHTTPRequestHandler):
     """The other end of a real download. server.answers: {path: [(status, body, how), ...]}, one for each request, the
     last one from then on. how: "whole", "cut" (closed half way) or "pieces" (the same, without a length before)."""
@@ -193,20 +224,67 @@ class Release(Base):
         release["assets"][0]["size"] = 1234
         asked = []
 
-        def get(url, timeout=0):
+        def get(url, timeout=0, limit=0):
             asked.append(url)
             if "broken" in url:
                 raise ai.Failed("HTTP 503")
-            return json.dumps(release).encode()
-        want = {"example": {"version": "v1.0", "size": 1234}}
+            return json.dumps(release if url.endswith("/latest") else [release]).encode()
+        want = {"example": {"version": "v1.0", "size": 1234, "prerelease": None}}
         self.assertEqual(ai.release_info([app, broken], get, lambda: 1000), want)       # the broken one is left out
         self.assertEqual(ai.release_info([app], get, lambda: 1000 + ai.INFO_KEEP_S - 1), want)
-        self.assertEqual(len(asked), 2)                                                 # answered from the file
+        self.assertEqual(len(asked), 3)                                                 # answered from the file
         ai.release_info([app], get, lambda: 1000 + ai.INFO_KEEP_S)
-        self.assertEqual(len(asked), 3)
+        self.assertEqual(len(asked), 5)
         with open(ai.INFO, "w") as f:
             f.write("junk")
         self.assertEqual(ai.release_info([app], get, lambda: 1000), want)
+
+    def test_info_says_what_the_wish_for_pre_releases_would_install(self):
+        app = ai.load_app(self.write("example", APP))
+        stable, rc = {"version": "v1.0", "size": 1000}, {"version": "v1.1-rc2", "size": 2000}
+        for latest, releases, want in (
+                (STABLE, [RC, *OLDER_RCS, STABLE], dict(stable, prerelease=rc)),
+                (STABLE, [STABLE, *OLDER_RCS[1:]], dict(stable, prerelease=None)),
+                (ai.Failed("HTTP 404"), [RC], {"version": "", "size": 0, "prerelease": rc}),
+                (ai.Failed("HTTP 404"), [], None),                          # nothing to install at all
+                (ai.Failed("HTTP 503"), [RC], None)):                       # as before: it is left out
+            with self.subTest(want=want), contextlib.suppress(FileNotFoundError):
+                self.assertEqual(ai.release_info([app], github(latest, releases)), {"example": want} if want else {})
+                os.unlink(ai.INFO)
+
+    def test_half_an_answer_is_told_but_not_kept(self):
+        app = ai.load_app(self.write("example", APP))
+        for broken in ai.Failed("HTTP 503"), {"message": "API rate limit exceeded"}:
+            self.assertEqual(ai.release_info([app], github(STABLE, broken)), {"example": {"version": "v1.0", "size": 1000}})
+            self.assertFalse(os.path.exists(ai.INFO))
+        self.assertEqual(ai.release_info([app], github(STABLE, [RC]))["example"]["prerelease"]["version"], "v1.1-rc2")
+        asked = []
+        self.assertEqual(ai.release_info([app], github(STABLE, [], asked))["example"]["prerelease"]["version"], "v1.1-rc2")
+        self.assertEqual(asked, [])                                                     # kept, the pre-release too
+
+    def test_which_pre_release(self):
+        """home-companion also publishes releases without a bundle (pictures), neither latest nor pre-release."""
+        app = ai.load_app(self.write("example", APP))
+        draft = a_release("v2.0-rc1", 25, prerelease=True, draft=True)
+        promised = dict(draft, published_at="2026-12-25T10:00:00Z")             # a draft, whatever its date says
+        no_bundle = a_release("v2.0-rc1", 25, prerelease=True, assets=["SHA256SUMS"])
+        two = a_release("v2.0-rc1", 25, prerelease=True, assets=["example-a-arm64.tar.gz", "example-b-arm64.tar.gz",
+                                                                 "SHA256SUMS"])
+        for name, stable, releases, want in (
+                ("newer", STABLE, [RC, *OLDER_RCS, STABLE], "v1.1-rc2"),
+                ("in any order", STABLE, [*OLDER_RCS, STABLE, RC], "v1.1-rc2"),
+                ("its stable release came out", a_release("v1.1", 21), [a_release("v1.1", 21), RC, STABLE], None),
+                ("the same moment", STABLE, [a_release("v1.1-rc1", 10, prerelease=True)], None),
+                ("none", STABLE, [STABLE], None), ("empty", STABLE, [], None),
+                ("drafts", STABLE, [draft, promised, STABLE], None),
+                ("drafts and one that is out", STABLE, [draft, promised, RC, STABLE], "v1.1-rc2"),
+                ("a stable one is not a pre-release", STABLE, [a_release("v0.9.1", 28), STABLE], None),
+                ("no bundle yet", STABLE, [no_bundle, STABLE], None), ("two bundles", STABLE, [two, STABLE], None),
+                ("no date", STABLE, [dict(RC, published_at=None), "junk", STABLE], None),
+                ("never a stable one", None, [RC], "v1.1-rc2")):
+            with self.subTest(name):
+                got = ai.newer_prerelease(app, stable, github(None, releases))
+                self.assertEqual(got and got["tag_name"], want)
 
     def test_sums(self):
         h = "a" * 64
@@ -334,6 +412,46 @@ class Install(Base):
         self.assertEqual(waits, [5, 10])
         self.assertFalse(os.path.exists(ai.WORK + "/example"))
 
+    def chosen(self, latest, releases, prerelease, asked=None):
+        """The version that install() takes from such a GitHub, stopped where the download would begin."""
+        said = []
+
+        def get(url, dest=None, **kw):
+            if dest is not None:
+                raise ai.Failed("HTTP 404, " + url)
+            return github(latest, releases, asked)(url)
+        with self.assertRaises(ai.Failed) as e:
+            ai.install(dict(self.app(), prerelease=prerelease), lambda step, percent: said.append(step), get=get,
+                       sleep=lambda s: None)
+        return said[1].removeprefix("downloading ") if len(said) > 1 else str(e.exception)
+
+    def test_pre_releases_only_when_asked_for(self):
+        asked = []
+        self.assertEqual(self.chosen(STABLE, [RC, STABLE], False, asked), "v1.0")
+        self.assertEqual(asked, [LATEST])                                       # the list is not even looked at
+        self.assertEqual(self.chosen(STABLE, [RC, STABLE], True), "v1.1-rc2")
+        self.assertEqual(self.chosen(STABLE, [STABLE, *OLDER_RCS[1:]], True), "v1.0")
+        self.assertEqual(self.chosen(ai.Failed("HTTP 404"), [RC], True), "v1.1-rc2")
+        self.assertIn("HTTP 404", self.chosen(ai.Failed("HTTP 404"), [RC], False))
+        self.assertIn("no release", self.chosen(ai.Failed("HTTP 404"), [], True))
+
+    def test_github_that_does_not_answer_is_a_failure_with_the_wish_too(self):
+        """Not the stable release in silence: the person asked for something else, and can retry."""
+        asked = []
+        self.assertIn("HTTP 503", self.chosen(ai.Failed("HTTP 503"), [RC], True, asked))
+        self.assertEqual(asked, [LATEST] * ai.TRIES)
+        asked.clear()
+        self.assertIn("HTTP 503", self.chosen(STABLE, ai.Failed("HTTP 503"), True, asked))
+        self.assertEqual(asked, [LATEST] + [LIST] * ai.TRIES)
+        self.assertIn("no list of releases", self.chosen(STABLE, {"message": "?"}, True))
+
+    def test_the_wish_in_the_request(self):
+        got = []
+        failures = ai.install_all(["example prerelease", "example", "example latest", "gone prerelease"], [self.app()],
+                                  lambda app, status: got.append(app.get("prerelease", False)))
+        self.assertEqual(got, [True, False])
+        self.assertEqual(failures, [("example", "unknown request: latest"), ("gone", "not an application of this image")])
+
     def test_wrong_checksum_runs_nothing(self):
         ran = []
         with self.assertRaises(ai.Failed) as e:
@@ -448,7 +566,17 @@ class Run(Base):
             self.assertEqual(ai.main(["", "run"]), 1)
             self.assertFalse(os.path.exists(ai.REQUEST))          # a failure does not come back at every start
             self.assertEqual(ai.main(["", "install", "by-hand"]), 1)
-        self.assertEqual(asked, [["example", "other"], ["example"], ["by-hand"]])
+            self.ask("example prerelease")
+            ai.main(["", "run"])
+            ai.main(["", "install", "by-hand", "--prerelease"])
+            ai.main(["", "install", "--prerelease", "by-hand"])
+            self.assertEqual(asked[3:], [["example prerelease"]] + [["by-hand prerelease"]] * 2)
+            with contextlib.redirect_stderr(io.StringIO()):
+                for wrong in (["install"], ["install", "--prerelease"], ["install", "a", "b"], ["install", "a", "--x"],
+                              ["install", "a prerelease"]):
+                    self.assertEqual(ai.main(["", *wrong]), 2, wrong)
+        self.assertEqual(asked[:3], [["example", "other"], ["example"], ["by-hand"]])
+        self.assertEqual(len(asked), 6)
 
     def test_whole_run_over_https(self):
         mark = os.path.join(self.tmp.name, "mark")
@@ -469,6 +597,17 @@ class Run(Base):
             ai.main(["", "list"])
         self.assertEqual(out.getvalue(), "example\tinstalled\tExample: An example\n")
         self.assertEqual(len(server.asked), 3)
+        # the same bundle as a pre-release, newer than a stable release that has none
+        rc = dict(json.loads(answers[LATEST][0][1]), prerelease=True, draft=False, published_at=RC["published_at"])
+        answers[LATEST] = [(200, json.dumps(STABLE).encode(), "whole")]
+        answers[LIST] = [(200, json.dumps([rc, STABLE]).encode(), "whole")]
+        self.patch(mock.patch.object(ai, "API_LIST", url + "/repos/{repo}/releases?per_page=30"))
+        server.asked.clear()
+        self.ask("example prerelease")
+        self.assertEqual(ai.main(["", "run"]), 0)
+        self.assertEqual(server.asked[:2], [LATEST, LIST])
+        with open(mark) as f:
+            self.assertEqual(f.read(), "--yes\n--yes\n")
         answers.clear()                                           # and when GitHub has no such release
         self.ask("example")
         self.assertEqual(ai.main(["", "run"]), 1)

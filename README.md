@@ -57,8 +57,8 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/
 3. **Backup**: the whole eMMC, on your computer.
 4. **Install**: it asks before writing, and reads back what it has written.
 5. **Set up from your phone**: the device opens its own Wi-Fi network and shows a QR code; there you choose the Wi-Fi, a
-   login and, if you want, an application such as [home-companion](https://github.com/m0s4ik/home-companion)
-   ([docs/wifi-setup.md](docs/wifi-setup.md)).
+   login and, if you want, an application such as [home-companion](https://github.com/m0s4ik/home-companion): its latest
+   release, or a release candidate with the box under "advanced" ([docs/wifi-setup.md](docs/wifi-setup.md)).
 
 To see it first, put `--demo` at the end of the line (a made-up device: no cable, nothing touched) or `--dry-run`
 (your device, nothing written). `--restore thinksmart-backup` puts back what was there. Everything it does, and every

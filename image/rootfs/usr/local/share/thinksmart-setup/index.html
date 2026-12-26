@@ -54,10 +54,14 @@ button.busy{background:none;color:var(--fg);border-color:#4a525b}button.busy::be
 .app img{width:64px;height:64px;display:block;border:1px solid #3a424b}
 .app b{display:block;color:var(--hi);font-size:16px}.app .top span{display:block;color:var(--mu);font-size:12px}
 .app .ds{margin:0;padding:0 .9rem .9rem;font-size:13.5px}
-.app label{display:flex;gap:.6rem;padding:.75rem .9rem;border-top:1px solid #3a424b;cursor:pointer;color:var(--mu)}
-.app input{position:absolute;opacity:0}
-.app label::before{content:"[ ]";color:var(--mu)}
-.app label:has(input:checked){color:var(--hi)}.app label:has(input:checked)::before{content:"[x]";color:var(--ac)}
+.app label{padding:.75rem .9rem;border-top:1px solid #3a424b}
+.tick{display:flex;gap:.6rem;cursor:pointer;color:var(--mu)}
+.tick input{position:absolute;opacity:0}
+.tick::before{content:"[ ]";flex:none;color:var(--mu)}
+.tick:has(input:checked){color:var(--hi)}.tick:has(input:checked)::before{content:"[x]";color:var(--ac)}
+.tick:has(input:focus-visible){outline:1px solid var(--ac);outline-offset:2px}
+#adv{margin-top:.6rem;border-top:0;padding-top:0}#adv summary,#adv .tick{padding:.5rem 0}
+#pre-n{margin:0;font-size:13.5px;white-space:pre-line;overflow-wrap:anywhere}
 details{margin-top:1.2rem;border-top:1px solid var(--ln);padding-top:.8rem}
 summary{color:var(--mu);cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
 summary::before{content:"\25B8  "}details[open] summary::before{content:"\25BE  "}
@@ -122,6 +126,10 @@ pre{margin:.2rem 0;font:inherit;white-space:pre-wrap}
  <p><span class="ok" id="login-ok"></span> <button class="link" id="login-back">change</button></p>
  <h1 id="apps-h">add an application?</h1>
  <div id="apps"></div>
+ <details id="adv" hidden><summary>advanced</summary>
+  <label class="tick"><input type="checkbox" id="pre" aria-describedby="pre-n">also offer release candidates (versions still being tested)</label>
+  <p class="m" id="pre-n" role="status"></p>
+ </details>
  <p class="er" id="apps-e" role="alert" hidden></p>
  <button id="apps-go">install and finish</button>
  <details id="det"><summary>details</summary>
@@ -254,17 +262,26 @@ $("login-go").onclick=async()=>{const b=$("login-go"),h=how();if(b.disabled)retu
 $("login-skip").onclick=async()=>{const r=await post("login",{skip:true});if(!r.ok){say("login-e",r.error);return}await refresh()};
 // apps
 let appsKey="",tzTyped=false;
-function meta(a){return a.installed?"installed":[(a.version||"").replace(/^v/,""),a.size?Math.max(1,Math.round(a.size/1e6))+" MB":""].filter(x=>x).join(" · ")}
+// what would be installed: the stable release, or with the tick under "advanced" a newer release candidate
+const offered=a=>$("pre").checked&&a.prerelease||a, number=r=>(r.version||"").replace(/^v/,"");
+function meta(a){if(a.installed)return"installed";const r=offered(a);return[number(r),r.size?Math.max(1,Math.round(r.size/1e6))+" MB":""].filter(x=>x).join(" · ")}
+function drawOffer(){const free=S.apps.filter(a=>!a.installed);$("adv").hidden=!free.length;
+ for(const a of S.apps)document.querySelector('[data-app="'+a.id+'"] .top span').textContent=meta(a);
+ const t=!$("pre").checked?"":free.map(a=>a.name+": "+(a.prerelease?number(a.prerelease)+", a release candidate":
+  a.prerelease===null?"no release candidate newer than "+number(a):
+  "the newest release candidate, if it is newer than the stable release")).join("\n");
+ if($("pre-n").textContent!==t)$("pre-n").textContent=t}
+$("pre").onchange=drawOffer;
 async function drawApps(first){
  const l=S.checklist.find(x=>x.label==="login");$("login-ok").textContent=l?"✓ "+(S.login.username?l.text:"logins as before"):"";
  const key=S.apps.map(a=>a.id+a.installed).join();
  if(key!==appsKey){appsKey=key;const box=$("apps");box.textContent="";
   for(const a of S.apps){const d=document.createElement("div");d.className="app";d.dataset.app=a.id;
-   d.innerHTML='<div class="top"><img alt=""><div><b></b><span></span></div></div><p class="ds"></p><label><input type="checkbox">install <span></span></label>';
+   d.innerHTML='<div class="top"><img alt=""><div><b></b><span></span></div></div><p class="ds"></p><label class="tick"><input type="checkbox">install <span></span></label>';
    if(a.icon)d.querySelector("img").src="/icons/"+a.id;else{d.querySelector("img").remove();d.querySelector(".top").style.gridTemplateColumns="1fr"}
    d.querySelector("b").textContent=a.name;d.querySelector(".ds").textContent=a.description;d.querySelector("label span").textContent=a.name;
    const c=d.querySelector("input");c.checked=!!a.ticked;c.dataset.id=a.id;c.onchange=appsLabel;if(a.installed)d.querySelector("label").remove();box.append(d)}}
- for(const a of S.apps)document.querySelector('[data-app="'+a.id+'"] .top span').textContent=meta(a);
+ drawOffer();
  if(!S.apps.length){$("apps-h").textContent="name and time zone";$("det").open=true}
  appsLabel();
  if(!first)return;
@@ -281,7 +298,7 @@ $("tz").oninput=()=>{tzTyped=true};
 function appsLabel(){const any=[...document.querySelectorAll("#apps input")].some(c=>c.checked);
  if(!$("apps-go").classList.contains("busy"))$("apps-go").textContent=any?"install and finish":S.apps.length?"finish, only the system":"finish"}
 $("apps-go").onclick=async()=>{const b=$("apps-go");if(b.disabled)return;say("apps-e","");delete b.dataset.t;busy(b,"starting");
- const r=await post("finish",{hostname:$("host").value.trim(),timezone:$("tz").value.trim(),apps:[...document.querySelectorAll("#apps input")].filter(c=>c.checked).map(c=>c.dataset.id)});
+ const r=await post("finish",{hostname:$("host").value.trim(),timezone:$("tz").value.trim(),apps:[...document.querySelectorAll("#apps input")].filter(c=>c.checked).map(c=>c.dataset.id),prerelease:$("pre").checked});
  idle(b);if(!r.ok){say("apps-e",r.error);$("det").open=true;return}await refresh()};
 // run: the same lines as the device's screen
 let runKey="";

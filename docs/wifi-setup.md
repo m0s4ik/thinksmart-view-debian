@@ -29,8 +29,9 @@ Firefox kiosk; the code here is our own.
 2. **Login.** First the user name, then how that user logs in: a password, the SSH keys of a GitHub account (the
    device looks the name up while it is typed: "2 keys found", "there is no GitHub user ...") or a pasted SSH key.
    Mandatory on a device that nobody can log in to (a generic image), otherwise it can be left as it is.
-3. **Applications.** A card for each application the image knows, with a tick box; under "details" the host name and
-   the time zone (the browser's; if the device does not know it, the page says so and opens the box).
+3. **Applications.** A card for each application the image knows, with a tick box: its latest stable release, or, with
+   the box under "advanced", a [release candidate](#release-candidates). Under "details" the host name and the time zone
+   (the browser's; if the device does not know it, the page says so and opens the box).
 4. **Finish.** Now the login, the name, the time zone and the applications are done in this order, with the same lines
    on the page and on the screen. If one fails, the reason is shown, with "retry", "change it" and, except for a login
    the device needs, "finish without it"; what is already done stays done. At the end: the `ssh` line and the address.
@@ -314,11 +315,11 @@ An application is a file `/etc/thinksmart-setup/apps.d/<id>.json`; the image has
 ```
 
 `icon` (optional) is a file next to it, a PNG or JPEG of 64 KB at most, shown on the card (128×128 is enough); anything
-else is not served. The card also shows the version and size of the latest release when GitHub answers
+else is not served. The card also shows the version and size of what would be installed when GitHub answers
 (`thinksmart-app-install info`, kept for an hour).
 
 `thinksmart-app-install` (root, started by the setup as `thinksmart-app-install.service`, outside the setup's
-sandbox) takes the **latest release** of `repo` from GitHub over HTTPS, checks the one file named like `asset`
+sandbox) takes the **latest stable release** of `repo` from GitHub over HTTPS, checks the one file named like `asset`
 against its SHA-256 in the release's `sums` file, unpacks it under `/var/lib/thinksmart-setup/install`, where only root
 writes (it must hold one directory), and runs `run` there as root, one application at a time. What it unpacked is
 removed at the end; the installer's output goes to `/var/log/thinksmart-app-install-<id>.log`. The application counts
@@ -333,6 +334,28 @@ The same image can be installed with a box ticked: `image/tools/install.py --app
 EDL, [flashing.md](flashing.md#in-one-command)) writes the ids into `/etc/thinksmart-setup/ticked` of the image file
 before sending it. That file is 256 bytes: a marker line, by which the installer finds it inside the image, then one id
 per line and line feeds to the end. Do not edit it by hand and do not change its size; without `--app` it stays empty.
+
+### Release candidates
+
+Under the applications there is "advanced", closed, with one box, not ticked: "also offer release candidates (versions
+still being tested)". With it the setup takes the newest pre-release of `repo` if it was published after the latest
+stable release, and the stable release otherwise. The card then shows the version that will be installed, and a line
+under the box says whether there is a candidate. The box is for all the applications of the page. Drafts are never
+taken, and a pre-release must have the same files as any release (one bundle, its checksum): one without them counts as
+if it were not there. If GitHub does not answer, the installation fails as it does without the box, with "retry";
+it does not take the stable release instead without saying so.
+
+By hand: `sudo thinksmart-app-install install <id> --prerelease`. The setup asks for the same with a line
+`<id> prerelease` in `/var/lib/thinksmart-setup/apps.request` (one application in each line; `<id>` alone is the stable
+release). `thinksmart-app-install info` says both:
+
+```json
+{"home-companion": {"version": "v1.0.0", "size": 132000000,
+                    "prerelease": {"version": "v1.1.0-rc1", "size": 136000000}}}
+```
+
+`prerelease` is `null` when there is none newer than the stable release, and is not there when GitHub did not say.
+`version` is `""` and `size` 0 for a repository that has only pre-releases.
 
 ### Adding an application
 
@@ -407,7 +430,7 @@ while the setup runs:
   is only on the device's screen, but a copy of the page does not need it to ask for a password.
 - What a person with the code can do is limited to what the page offers: join a network, make a user with sudo
   (password or keys), have the device look up a GitHub name, set the host name and the time zone, have an application of
-  `apps.d` installed. The login password crosses the open setup network in clear like the Wi-Fi password does; keys
+  `apps.d` installed, a release candidate too. The login password crosses the open setup network in clear like the Wi-Fi password does; keys
   (pasted or from GitHub) are public and do not matter. That is root access by design: whoever stands at the device and
   reads its screen owns it.
 

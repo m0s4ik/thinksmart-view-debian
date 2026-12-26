@@ -4,14 +4,20 @@
 """Installs the applications chosen in the Wi-Fi setup (docs/wifi-setup.md, "Applications").
 
     thinksmart-app-install run            # those of /var/lib/thinksmart-setup/apps.request (thinksmart-app-install.service)
-    thinksmart-app-install install ID     # one, by hand
+    thinksmart-app-install install ID     # one, by hand; with --prerelease: the pre-release, if there is a newer one
     thinksmart-app-install list           # the applications this image knows
-    thinksmart-app-install info           # JSON {id: {"version", "size"}}: the latest release of each (bytes; kept 1 h)
+    thinksmart-app-install info           # JSON {id: {"version", "size", "prerelease"}} of each (bytes; kept 1 h)
+
+What is installed is the latest stable release. Asked for pre-releases (release candidates), it is the newest of those if
+it was published after the latest stable release, and that one otherwise; drafts never. The request has one application
+in each line: its id, then " prerelease" if those are wanted. In `info`, "version" and "size" are of the stable release
+("" and 0 when there is none); "prerelease" is {"version", "size"} of what that wish would install instead, null when
+there is nothing newer, and not there at all when GitHub did not say.
 
 An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
 
     {"name": "...", "description": "...", "url": "https://...",
-     "repo": "owner/name",                 the GitHub repository whose latest release is installed
+     "repo": "owner/name",                 the GitHub repository whose release is installed
      "asset": "name-*-arm64.tar.gz",       the release's bundle (a tar archive, one directory inside)
      "sums": "SHA256SUMS",                 the release's file with the bundle's SHA-256
      "run": ["./install.sh", "--yes"],     run as root inside the unpacked directory
@@ -49,12 +55,14 @@ STATUS = os.environ.get("THINKSMART_APPS_STATUS", "/run/thinksmart-app-install/s
 WORK = os.environ.get("THINKSMART_APPS_WORK", "/var/lib/thinksmart-setup/install")
 LOCK = os.environ.get("THINKSMART_APPS_LOCK", "/run/thinksmart-app-install.lock")
 LOG_DIR = os.environ.get("THINKSMART_APPS_LOG", "/var/log")
-API = "https://api.github.com/repos/{repo}/releases/latest"
+API = "https://api.github.com/repos/{repo}/releases/latest"           # never a pre-release, never a draft
+API_LIST = "https://api.github.com/repos/{repo}/releases?per_page=30"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,199}")
 MAX_BUNDLE = 1 << 30
 MAX_SUMS = 1 << 20
+MAX_LIST = 8 << 20
 RUN_TIMEOUT_S = 3600
 TRIES = 6
 INFO_KEEP_S = 3600
@@ -185,9 +193,9 @@ def pick_release(app, release):
             found[name] = url
     bundles = sorted(n for n in found if fnmatch.fnmatchcase(n, app["asset"]))
     if len(bundles) != 1:
-        raise Failed(f"{app['repo']}: the latest release has {len(bundles)} files named {app['asset']}")
+        raise Failed(f"{app['repo']}: the release has {len(bundles)} files named {app['asset']}")
     if app["sums"] not in found:
-        raise Failed(f"{app['repo']}: the latest release has no {app['sums']}")
+        raise Failed(f"{app['repo']}: the release has no {app['sums']}")
     return str(release.get("tag_name", "")), bundles[0], found[bundles[0]], found[app["sums"]]
 
 
@@ -199,9 +207,48 @@ def bundle_size(release, name):
     return 0
 
 
+def latest_stable(app, ask):
+    """The latest stable release (the API's JSON, parsed), None when the repository has none. ask(url) -> bytes."""
+    try:
+        return json.loads(ask(API.format(repo=app["repo"])))
+    except Failed as e:
+        if "HTTP 404" in str(e):
+            return None
+        raise
+
+
+def newer_prerelease(app, stable, ask):
+    """The newest pre-release, if it was published after `stable` (or there is no stable one) and can be installed: it
+    has its bundle and checksums. None otherwise. By the date of publication: names of versions have no order that
+    holds for every repository."""
+    releases = json.loads(ask(API_LIST.format(repo=app["repo"]), limit=MAX_LIST))
+    if not isinstance(releases, list):
+        raise Failed(f"{app['repo']}: no list of releases")
+
+    def published(release):
+        at = release.get("published_at")
+        return at if isinstance(at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at) else ""
+    found = max((r for r in releases if isinstance(r, dict) and r.get("prerelease") is True
+                 and r.get("draft") is False and published(r)), key=published, default=None)
+    if found is None or (stable is not None and not "" < published(stable) < published(found)):
+        return None
+    try:
+        pick_release(app, found)
+    except Failed as e:
+        log(f"thinksmart-app-install: pre-release {found.get('tag_name')} left out: {e}")
+        return None
+    return found
+
+
 def release_info(apps, get=fetch, now=time.time):
-    """{id: {"version", "size"}} of the latest releases, for the setup page; one that cannot be read is left out.
-    Kept in INFO for an hour: GitHub answers a limited number of questions per address."""
+    """{id: {"version", "size", "prerelease"}} for the setup page (see the top); one whose stable release cannot be read
+    is left out. Kept in INFO for an hour: GitHub answers a limited number of questions per address."""
+    def ask(url, **kw):
+        return get(url, timeout=15, **kw)
+
+    def described(app, release):
+        version, name, _, _ = pick_release(app, release)
+        return {"version": version, "size": bundle_size(release, name)}
     try:
         with open(INFO, encoding="utf-8") as f:
             kept = json.load(f)
@@ -213,14 +260,19 @@ def release_info(apps, get=fetch, now=time.time):
     missing = [a for a in apps if a["id"] not in info]
     for app in missing:
         try:
-            release = json.loads(get(API.format(repo=app["repo"]), timeout=15))
-            version, name, _, _ = pick_release(app, release)
-            info[app["id"]] = {"version": version, "size": bundle_size(release, name)}
+            stable = latest_stable(app, ask)
+            if stable is not None:
+                info[app["id"]] = described(app, stable)
+            newer = newer_prerelease(app, stable, ask)
+            if stable is not None or newer:
+                info.setdefault(app["id"], {"version": "", "size": 0})["prerelease"] = \
+                    described(app, newer) if newer else None
         except (Failed, ValueError) as e:
             log(f"thinksmart-app-install: {e}")
-    if missing and info:
+    keep = {k: v for k, v in info.items() if "prerelease" in v}       # half an answer is asked for again
+    if missing and keep:
         try:
-            write_json(INFO, {"at": now() if not kept else kept["at"], "apps": info})
+            write_json(INFO, {"at": now() if not kept else kept["at"], "apps": keep})
         except OSError as e:
             log(f"thinksmart-app-install: {INFO}: {e}")
     return info
@@ -295,13 +347,22 @@ class Follow:
 
 
 def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep, run=subprocess.run):
-    """Downloads, checks and installs one application. Failed with the reason."""
+    """Downloads, checks and installs one application (app["prerelease"]: a newer pre-release too). Failed with the
+    reason."""
+    def ask(url, **kw):
+        return retrying(get, url, sleep=sleep, **kw)
     work = os.path.join(WORK, app["id"])
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, mode=0o700)
     try:
         status("looking for the latest release", P_LOOKUP)
-        release = json.loads(retrying(get, API.format(repo=app["repo"]), sleep=sleep))
+        if app.get("prerelease"):
+            stable = latest_stable(app, ask)
+            release = newer_prerelease(app, stable, ask) or stable
+            if release is stable:
+                log(f"thinksmart-app-install: {app['repo']}: no pre-release newer than the stable release")
+        else:
+            release = json.loads(ask(API.format(repo=app["repo"])))
         version, name, url, sums_url = pick_release(app, release)
         what = f"downloading {version or name}"
         size = bundle_size(release, name)
@@ -359,16 +420,20 @@ def write_status(**kw):
     write_json(STATUS, kw)
 
 
-def install_all(ids, apps=None, do=install):
-    """Each id in turn; the status file follows (app, step, percent; at the end failures and installed, as [name,
+def install_all(wanted, apps=None, do=install):
+    """Each line of a request in turn ("ID" or "ID prerelease"); the status file follows (app, step, percent; at the end failures and installed, as [name,
     reason] and [name, version]). Returns the failures as [(name, reason)]."""
     known = {a["id"]: a for a in (load_apps() if apps is None else apps)}
     failures, installed = [], []
-    for app_id in ids:
+    for line in wanted:
+        app_id, *options = line.split()
         app = known.get(app_id)
-        if app is None:
-            failures.append((app_id, "not an application of this image"))
+        if app is None or options not in ([], ["prerelease"]):
+            failures.append((app_id, "not an application of this image" if app is None else
+                             f"unknown request: {' '.join(options)}"))
             continue
+        if options:
+            app = dict(app, prerelease=True)
         last = [""]
 
         def status(step, percent=None, name=app["name"], last=last):
@@ -394,7 +459,11 @@ def main(argv):
     if cmd == "info":
         print(json.dumps(release_info(load_apps())))
         return 0
-    if cmd not in ("run", "install") or (cmd == "install" and len(argv) != 3):
+    args = argv[2:]
+    prerelease = cmd == "install" and "--prerelease" in args
+    if prerelease:
+        args.remove("--prerelease")
+    if cmd not in ("run", "install") or (cmd == "install" and (len(args) != 1 or not ID_RE.fullmatch(args[0]))):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -408,15 +477,15 @@ def main(argv):
             print("another installation is running", file=sys.stderr)
             return 1
         if cmd == "install":
-            ids = [argv[2]]
+            wanted = [args[0] + (" prerelease" if prerelease else "")]
         else:
             try:
                 with open(REQUEST, encoding="utf-8") as f:
-                    ids = [line.strip() for line in f if line.strip()]
+                    wanted = [line.strip() for line in f if line.strip()]
                 os.unlink(REQUEST)              # asked once: a failure is not tried again at every boot
             except OSError:
-                ids = []
-        return 1 if install_all(ids) else 0
+                wanted = []
+        return 1 if install_all(wanted) else 0
 
 
 if __name__ == "__main__":

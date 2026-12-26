@@ -198,8 +198,8 @@ class FakeSystem:
     def apps_info(self):
         return {"home-companion": {"version": "v0.6.0", "size": 132000000}}
 
-    def install_app(self, app_id):
-        self.calls.append(("install", app_id))
+    def install_app(self, app_id, prerelease=False):
+        self.calls.append(("install", app_id) + (("prerelease",) if prerelease else ()))
         self._trip("install")
 
     def install_status(self):
@@ -328,7 +328,10 @@ class Validation(unittest.TestCase):
 
     def test_finish_form(self):
         self.assertEqual(ts.validate_finish({"apps": ["b"], "hostname": "Kitchen", "timezone": "Europe/Rome"}, ZONES,
-                                            ["a", "b"]), {"apps": ["b"], "hostname": "kitchen", "timezone": "Europe/Rome"})
+                                            ["a", "b"]), {"apps": ["b"], "prerelease": False, "hostname": "kitchen",
+                                                          "timezone": "Europe/Rome"})
+        for value, want in ((True, True), (False, False), ("yes", False), (1, False), (None, False)):
+            self.assertIs(ts.validate_finish({"prerelease": value}, ZONES)["prerelease"], want)
         for bad in ({"apps": ["c"]}, {"apps": "a"}, {"apps": [1]}, {"hostname": "a_b"}, {"timezone": "Mars/Base"}):
             with self.assertRaises(ts.Invalid):
                 ts.validate_finish(bad, ZONES, ["a", "b"])
@@ -991,6 +994,19 @@ class Wizard(unittest.TestCase):
             self.assertEqual(do.status()["step"], "apps")
             self.assertIn("Host name", do("finish", hostname="a_b")[1])
 
+    def test_a_release_candidate_when_asked_for(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        rc = {"version": "v0.7.0-rc3", "size": 136000000}
+        system.apps_info = lambda: {"home-companion": {"version": "v0.6.0", "size": 132000000, "prerelease": rc}}
+        do("login", skip=True)
+        ctl._app_info()
+        self.assertEqual((do.status()["apps"][0]["version"], do.status()["apps"][0]["prerelease"]), ("v0.6.0", rc))
+        system.install_states = [{"failure": "HTTP 503"}, {"version": "v0.7.0-rc3"}]
+        do("finish", apps=["home-companion"], prerelease=True)
+        do("retry")                                                   # what was asked stays asked
+        self.assertEqual([c for c in system.calls if c[0] == "install"], [("install", "home-companion", "prerelease")] * 2)
+        self.assertEqual(do.status()["checklist"][-1]["text"], "home-companion 0.7.0-rc3")
+
     def test_a_page_opened_again_goes_on_where_it_was(self):
         ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
         do("login", **GOOD_LOGIN)
@@ -1355,6 +1371,9 @@ class Commands(unittest.TestCase):
             s.install_app("home-companion")
             with open(ts.APPS_REQUEST) as f:
                 self.assertEqual(f.read(), "home-companion\n")
+            self.system([("systemctl is-active", "inactive")]).install_app("home-companion", prerelease=True)
+            with open(ts.APPS_REQUEST) as f:
+                self.assertEqual(f.read(), "home-companion prerelease\n")
             self.assertEqual(s.ran.count("sleep 0.5"), 2)             # a start during the previous one's end is lost
             self.assertTrue(s.ran[-1].startswith("systemctl start --no-block"))
             self.assertTrue(s.install_status()["running"])            # asked, not taken yet
@@ -1388,6 +1407,18 @@ class Commands(unittest.TestCase):
             s.run = systemctl
             s.install_app("home-companion")
             self.assertEqual((s.install_status()["failure"], s.install_status()["running"]), ("", True))
+
+    def test_what_there_is_to_install(self):
+        rc = {"version": "v2-rc1", "size": 9}
+        for said, want in (({"a": {"version": "v1", "size": 7, "prerelease": dict(rc, more="x")}},
+                            {"a": {"version": "v1", "size": 7, "prerelease": rc}}),
+                           ({"a": {"version": "v1", "size": 7, "prerelease": None}},
+                            {"a": {"version": "v1", "size": 7, "prerelease": None}}),
+                           ({"a": {"version": "v1", "size": 7}}, {"a": {"version": "v1", "size": 7}}),
+                           ({"a": {"version": "v1", "size": 7, "prerelease": "v2"}}, {}), ([], {})):
+            s = self.system()
+            s.run = lambda *cmd, said=said, **kw: (0, json.dumps(said), "")
+            self.assertEqual(s.apps_info(), want)
 
     def test_an_installer_that_ends_while_the_page_asks(self):
         d = tempfile.TemporaryDirectory()
@@ -1656,7 +1687,7 @@ const part = () => ({value: "", textContent: "", open: false, children: [], chil
                      append(...x) {for (const e of x) this.textContent += e.textContent ?? e}});
 const parts = {}, $ = id => parts[id] ??= part(), document = {createElement: part, querySelector: part};
 const call = async () => zones, say = (id, text) => {$(id).textContent = text};
-const meta = () => "", appsLabel = () => {}, idle = () => {};
+const drawOffer = () => {}, appsLabel = () => {}, idle = () => {};
 const Intl = {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: browser})})};
 let appsKey = "appfalse", runKey = "";     // the application's card is there already
 if (tzTyped) $("tz").value = "Asia/Tokyo";
@@ -1683,6 +1714,32 @@ Promise.resolve(eval("(" + src + ")")(true)).then(() => console.log(JSON.stringi
         self.assertIn("Asia/Calcutta", r["said"])
         r = self.run_in_node("drawApps", browser="Asia/Calcutta", typed=True)
         self.assertEqual((r["zone"], r["said"], r["open"]), ("Asia/Tokyo", "", False))
+
+    def test_what_the_page_offers(self):
+        """The version on the card and the line under the box, without and with the wish for release candidates."""
+        with open(PAGE, encoding="utf-8") as f:
+            src = re.search(r"^const offered=.*?(?=^\$\()", f.read(), re.S | re.M).group()
+        rc = {"version": "v0.7.0-rc3", "size": 136000000}
+        app = {"id": "a", "name": "Alfred", "installed": False, "version": "v0.6.0", "size": 132000000}
+        around = """
+const [src, S, on] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const part = () => ({textContent: "", hidden: true}), parts = {}, $ = id => parts[id] ??= part();
+const card = part(), document = {querySelector: () => card};
+$("pre").checked = on;
+eval(src + ";drawOffer()");
+console.log(JSON.stringify([card.textContent, $("pre-n").textContent, $("adv").hidden]));
+"""
+        for a, on, want in (
+                (dict(app, prerelease=rc), False, ["0.6.0 · 132 MB", "", False]),
+                (dict(app, prerelease=rc), True, ["0.7.0-rc3 · 136 MB", "Alfred: 0.7.0-rc3, a release candidate", False]),
+                (dict(app, prerelease=None), True, ["0.6.0 · 132 MB", "Alfred: no release candidate newer than 0.6.0", False]),
+                (app, True, ["0.6.0 · 132 MB",
+                             "Alfred: the newest release candidate, if it is newer than the stable release", False]),
+                (dict(app, installed=True, prerelease=rc), False, ["installed", "", True])):
+            with self.subTest(a=a, on=on):
+                out = subprocess.run(["node", "-e", around], capture_output=True, text=True, check=True, timeout=30,
+                                     input=json.dumps([src, {"apps": [a]}, on])).stdout
+                self.assertEqual(json.loads(out), want)
 
     def test_how_to_log_in(self):
         end = self.run_in_node("drawRun", state="ready")["end"]

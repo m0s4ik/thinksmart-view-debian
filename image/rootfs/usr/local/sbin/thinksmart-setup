@@ -323,11 +323,12 @@ def validate_login(data):
 
 
 def validate_finish(data, zones, apps=()):
-    """The last step -> {apps, hostname, timezone}. apps: the ids that may be asked for."""
+    """The last step -> {apps, prerelease, hostname, timezone}. apps: the ids that may be asked for."""
     chosen = data.get("apps", [])
     if not isinstance(chosen, list) or not all(isinstance(a, str) for a in chosen) or set(chosen) - set(apps):
         raise Invalid("apps", "Bad request.")
-    return {"apps": [a for a in apps if a in chosen], "hostname": valid_hostname(form_text(data, "hostname")),
+    return {"apps": [a for a in apps if a in chosen], "prerelease": data.get("prerelease") is True,
+            "hostname": valid_hostname(form_text(data, "hostname")),
             "timezone": valid_timezone(form_text(data, "timezone"), zones)}
 
 
@@ -537,19 +538,24 @@ class NmSystem:
         return [dict(a, ticked=a["id"] in ticked and not a["installed"]) for a in read_apps()]
 
     def apps_info(self):
-        """{id: {version, size}} of the latest releases, as far as GitHub answers."""
+        """{id: {version, size, prerelease}} of the latest releases, as far as GitHub answers. prerelease: {version,
+        size} of a newer release candidate, None when there is none; not there when GitHub did not say."""
+        def release(v):
+            return {"version": str(v["version"])[:40], "size": int(v["size"])}
         rc, out, _ = self.run(APP_INSTALL, "info", timeout=60)
         try:
             info = json.loads(out) if rc == 0 else {}
-            return {k: {"version": str(v["version"])[:40], "size": int(v["size"])} for k, v in info.items()}
+            return {k: dict(release(v), **({"prerelease": v["prerelease"] and release(v["prerelease"])}
+                                           if "prerelease" in v else {})) for k, v in info.items()}
         except (ValueError, KeyError, TypeError, AttributeError):
             return {}
 
     def _unit_state(self):
         return self.run("systemctl", "is-active", APPS_UNIT)[1].strip()
 
-    def install_app(self, app_id):
-        """Hands an application to thinksmart-app-install.service (root, outside this unit's limits)."""
+    def install_app(self, app_id, prerelease=False):
+        """Hands an application to thinksmart-app-install.service (root, outside this unit's limits); prerelease: a
+        release candidate, if there is one newer than the stable release."""
         # `systemctl start` does nothing while the previous one is still on its way out
         for _ in range(20):
             if self._unit_state() not in ("active", "activating", "deactivating"):
@@ -562,7 +568,7 @@ class NmSystem:
             pass
         tmp = APPS_REQUEST + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write(app_id + "\n")
+            f.write(app_id + (" prerelease" if prerelease else "") + "\n")
         os.replace(tmp, APPS_REQUEST)
         self.run("systemctl", "reset-failed", APPS_UNIT)     # is-active must tell about this run, not the last one
         rc, _, err = self.run("systemctl", "start", "--no-block", APPS_UNIT)
@@ -1995,7 +2001,7 @@ class Controller:
             task("time zone", req["timezone"], lambda say: self.sys.set_timezone(req["timezone"]))
         for app in self._apps():
             if app["id"] in req["apps"]:
-                task("apps", app["name"], lambda say, a=app: self._install(a, say))
+                task("apps", app["name"], lambda say, a=app: self._install(a, say, req["prerelease"]))
         return tasks
 
     def _make_login(self, say):
@@ -2021,8 +2027,8 @@ class Controller:
         return self.login["username"] + (", password" if self.login["how"] == "password" else
                                          f", {n} key" + ("" if n == 1 else "s"))
 
-    def _install(self, app, say):
-        self.sys.install_app(app["id"])
+    def _install(self, app, say, prerelease=False):
+        self.sys.install_app(app["id"], prerelease)
         start = self.clock()
         while True:
             st = self.sys.install_status()
