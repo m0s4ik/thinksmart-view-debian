@@ -488,6 +488,51 @@ class Doors(unittest.TestCase):
 
 
 @for_real
+class Presence(unittest.TestCase):
+    """Who is on the setup network, for a Wi-Fi driver that cannot say (there is no iw here): the kernel's neighbours."""
+
+    PHONE, MAC = ts.AP_ADDR + "0", bytes.fromhex("020000000001")
+
+    def test_a_silent_phone_is_there_until_it_does_not_answer(self):
+        ip("link", "add", "ap0", "type", "veth", "peer", "name", "phone")
+        self.addCleanup(ip, "link", "del", "ap0")
+        ip("addr", "add", ts.AP_ADDR + "/24", "dev", "ap0")
+        for name in ("ap0", "phone"):
+            ip("link", "set", name, "up")
+        wire = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806))
+        self.addCleanup(wire.close)
+        wire.bind(("phone", 0))
+        wire.settimeout(0.1)
+
+        def arp(op, to):
+            return to + self.MAC + struct.pack(">HHHBBH", 0x0806, 1, 0x0800, 6, 4, op) + self.MAC + \
+                socket.inet_aton(self.PHONE) + to + socket.inet_aton(ts.AP_ADDR)
+
+        def seen(seconds, answers):
+            """What ap_clients says, asked every second, for so long or until it is nobody. The phone sends nothing by
+            itself."""
+            said, end, at = [], time.monotonic() + seconds, 0
+            while time.monotonic() < end and said[-3:] != [0, 0, 0]:
+                if time.monotonic() >= at:
+                    said.append(system.ap_clients())
+                    at = time.monotonic() + 1
+                try:
+                    asked = wire.recv(100)
+                except TimeoutError:
+                    continue
+                if answers and asked[20:22] == b"\0\1" and asked[38:42] == socket.inet_aton(self.PHONE):
+                    wire.send(arp(2, asked[6:12]))
+            return said
+        system = ts.NmSystem()
+        self.assertEqual(system.ap_clients(), 0)
+        wire.send(arp(1, b"\xff" * 6))                                # it joins, and asks for the device
+        time.sleep(0.2)
+        self.assertEqual(set(seen(12, True)), {1})
+        said = seen(70, False)                                        # it has gone
+        self.assertEqual((said[0], said[-1], sorted(said, reverse=True)), (1, 0, said))
+
+
+@for_real
 class Names(unittest.TestCase):
     """The setup network's DNS: dnsmasq with the image's file, as NetworkManager starts it, and a router behind it."""
 

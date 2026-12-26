@@ -85,6 +85,7 @@ GITHUB_TIME_S = 40                  # one check, tries included
 CLOCK_WAIT_S = 20                   # for the time from the network, before the first TLS connection
 CLIENTS_CHECK_S = 3                 # is anybody on the access point? (the phone may have left it by itself)
 AWAY_CHECKS = 2                     # that many empty answers in a row: show how to get in again
+ASKED_S = 6                         # the page asks for the state every 3 s at most: whoever does is there
 AP_CHECK_S = 10                     # while waiting: is the access point still there?
 NFT_CHAIN = "setup"                 # empty chain of /etc/nftables.conf, filled only while the access point is up
 MAX_TRIES = 5                       # wrong codes before a new one
@@ -523,6 +524,7 @@ class NmSystem:
     """Everything that touches the system. Fake it in tests."""
 
     clock_waited = False
+    counts = False                      # the Wi-Fi driver has counted a device on the access point
 
     def run(self, *cmd, timeout=30, input_=None):
         try:
@@ -761,9 +763,36 @@ class NmSystem:
             raise SystemError_("firewall: " + err.strip())
 
     def ap_clients(self):
-        """How many devices are on the access point now (None: could not ask)."""
+        """How many devices are on the access point now (None: could not ask). The Wi-Fi driver knows, if it has ever
+        counted one: some (the Echo Show's) cannot, and then iw says that there is nobody, and not that it failed."""
         rc, out, _ = self.run("iw", "dev", AP_IF, "station", "dump")
-        return None if rc else sum(1 for line in out.splitlines() if line.startswith("Station "))
+        n = sum(1 for line in out.splitlines() if line.startswith("Station "))
+        self.counts = self.counts or n > 0
+        if self.counts:
+            return None if rc else n
+        return self._ap_neighbours()
+
+    def _ap_neighbours(self):
+        """The same from the kernel's neighbour table. It still holds who has gone, and who is there but silent, a phone
+        in a pocket, looks the same: so those are sent something. The kernel then asks for them (ARP), which a phone
+        answers also while it sleeps, and those that do not answer are FAILED within ten seconds."""
+        rc, out, _ = self.run("ip", "-4", "neigh", "show", "dev", AP_IF)
+        if rc:
+            return None
+        states = {line.split()[0]: line.split()[-1] for line in out.splitlines() if line.strip()}
+        for address, state in states.items():
+            if state != "REACHABLE":
+                self._knock(address)
+        return sum(state in ("REACHABLE", "STALE", "DELAY", "PROBE") for state in states.values())
+
+    @staticmethod
+    def _knock(address):
+        """An empty datagram to a port where nobody listens (discard)."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"", (address, 9))
+        except OSError:
+            pass
 
     def ap_alive(self):
         """The access point is still up and its firewall rules are still there (a reload of nftables removes them)."""
@@ -1716,6 +1745,7 @@ class Controller:
         self.checked_at = 0
         self.clients_at = 0
         self.away = 0
+        self.asked_at = -ASKED_S        # when the page last asked for the state
         self.matrix = None
         self.tick = 0
 
@@ -1728,6 +1758,7 @@ class Controller:
     def status(self, token):
         """What the page shows. No password, no key: only that they are there."""
         with self.lock:
+            self.asked_at = self.clock()
             authed = token in self.sessions
             s = {"state": self._state(), "authenticated": authed, "ssid": self.ssid}
             if not authed:
@@ -2252,6 +2283,8 @@ class Controller:
             self.clients_at = now
             n = self.sys.ap_clients()
             with self.lock:
+                if now - self.asked_at < ASKED_S:     # the best proof that somebody is there, whatever was counted
+                    n = None
                 was = self.away >= AWAY_CHECKS
                 self.away = self.away + 1 if n == 0 else 0
                 if was != (self.away >= AWAY_CHECKS) and self.phase in ("active", "failed"):

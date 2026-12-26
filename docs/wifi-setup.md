@@ -276,6 +276,7 @@ before the steps):
 | `state` | `starting` (waiting for the Wi-Fi device, opening the setup network), `waiting` (nobody has entered the code yet: show `ssid`, `wifi_qr`, `url`, `code`), `active` (the steps: show `checklist`), `finishing` (the last step is running), `failed` (a part of it failed: the page offers to retry), `ready` (done; the service ends a minute later), `error` (the setup network did not start: `error` says why, tried again every 30 s) |
 | `step` | `code`, `wifi`, `login`, `apps` or `finish` |
 | `checklist` | the lines to show from `active` on, in order: `label`, `state` (`pending`, `waiting` for the person, `active`, `done`, `error`, `skipped`), `text`, `detail`, `error`, `percent` (a number or `null`) |
+| `away` | `true` while nobody is on the setup network in the middle of the steps (`active`, `failed`): show the way in again. The Wi-Fi driver counts who is there; with one that cannot (the Echo Show's lists nobody, without an error) it is who asks for the page or answers to ARP, and it takes up to a minute to notice that a phone has gone |
 | `ssid` | name of the setup network (empty when it is not up) |
 | `address`, `url` | `10.42.0.1` and `http://10.42.0.1/` while it is up |
 | `wifi_qr` | the text to put in a QR code to join the setup network |

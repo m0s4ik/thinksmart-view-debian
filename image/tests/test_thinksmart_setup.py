@@ -1086,6 +1086,24 @@ class Wizard(unittest.TestCase):
         self.assertFalse(ctl.state()["away"])
         self.assertIn("page opened", ts.render(ctl.state(), 160, 50).plain())
 
+    def test_whoever_asks_for_the_page_is_there(self):
+        """Seen on an Echo Show: "Nobody is on the setup network", with the page open and working on the phone."""
+        ctl, system, clock, states, do = opened()
+        system.clients = 0
+        for _ in range(10):
+            clock.t += 3
+            do.status()                                   # the page asks every 3 s
+            ctl.step()
+            self.assertFalse(ctl.state()["away"])
+        for _ in range(4):                                # and then it does not any more
+            clock.t += 3
+            ctl.step()
+        self.assertTrue(ctl.state()["away"])
+        do.status()
+        clock.t += 3
+        ctl.step()
+        self.assertFalse(ctl.state()["away"])
+
     def test_state_file_fields(self):
         ctl, system, clock, states, do = opened()
         self.assertEqual(set(states[-1]), {"version", "state", "step", "ssid", "address", "url", "wifi_qr", "code", "error",
@@ -1346,6 +1364,29 @@ class Commands(unittest.TestCase):
         self.addCleanup(setattr, ts.time, "monotonic", ts.time.monotonic)
         ts.time.monotonic = lambda: now.__setitem__(0, now[0] + 5) or now[0]
         return s, urls
+
+    def test_who_is_on_the_access_point(self):
+        station = f"Station {OLD_MAC} (on ap0)\n\tinactive time:\t10 ms\n"
+        table = (f"198.51.100.10 lladdr {OLD_MAC} REACHABLE \n198.51.100.11 lladdr {OLD_MAC} STALE \n"
+                 f"198.51.100.12 FAILED \n198.51.100.13 INCOMPLETE \n198.51.100.14 lladdr {OLD_MAC} router PROBE \n")
+
+        def system(stations, neighbours):
+            s = self.system([("iw dev ap0 station dump", stations), ("ip -4 neigh show dev ap0", neighbours)])
+            knocked = []
+            s._knock = knocked.append
+            return s, knocked
+        # a driver that can count: what it says is so, also when it says nobody
+        s, knocked = system([station * 2, "", (1, "", "")], table)
+        self.assertEqual([s.ap_clients() for _ in range(3)], [2, 0, None])
+        self.assertFalse(any(c.startswith("ip ") for c in s.ran) or knocked)
+        # one that cannot (no error, and no station), or that fails: who answers, and the silent ones are asked
+        for answer in "", (161, "", ""):
+            s, knocked = system(answer, table)
+            self.assertEqual(s.ap_clients(), 3)
+            self.assertEqual(knocked, ["198.51.100.11", "198.51.100.12", "198.51.100.13", "198.51.100.14"])
+        self.assertEqual(system("", "")[0].ap_clients(), 0)
+        self.assertEqual(system("", "198.51.100.10 FAILED \n")[0].ap_clients(), 0)
+        self.assertIsNone(system("", (1, "", ""))[0].ap_clients())
 
     def test_github_answers(self):
         def http(code):
