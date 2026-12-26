@@ -291,9 +291,9 @@ against programs on the device. Passwords and keys are never in it, nor in the j
 
 ## Applications
 
-The third step lists the applications the image knows, each with a tick box, none ticked: the system does not need
-any. A ticked one is installed in the last step, with its progress on the page and on the screen, and it takes the
-screen when it is ready (home-companion then asks for the language and Home Assistant there; the page goes on to the
+The third step lists the applications the image knows, each with a tick box. The one of home-companion starts
+ticked; untick it for the system alone, which does not need any. A ticked one is installed in the last step, with its
+progress on the page and on the screen, and it takes the screen when it is ready (home-companion then asks for the language and Home Assistant there; the page goes on to the
 end). If it fails, the reason is shown with "retry" and "finish without it"; later, `sudo thinksmart-app-install install
 <id>` does the same. When the power goes in the middle of an installation, it does not go on by itself at the next
 start: that command, or the setup [started again](#starting-it-on-demand), does it from the beginning.
@@ -327,13 +327,14 @@ as installed when the file `installed` is there and is not empty. The checksum c
 bundle: it catches a broken download, not a taken-over repository. **An application listed in `apps.d` is trusted like
 the image itself**; only root writes that directory, and the page can only choose among its ids. Remove a file to stop
 offering it; add one to offer your own. `APPS_TICKED` in `/etc/default/thinksmart-setup` (and in `config.env` when
-building) names the ones whose box starts ticked, for an image made for one application.
+building; `none` there for an image with no box ticked) names the ones whose box starts ticked.
 `thinksmart-app-install list` shows them.
 
 The same image can be installed with a box ticked: `image/tools/install.py --app home-companion` (the installer over
 EDL, [flashing.md](flashing.md#in-one-command)) writes the ids into `/etc/thinksmart-setup/ticked` of the image file
 before sending it. That file is 256 bytes: a marker line, by which the installer finds it inside the image, then one id
-per line and line feeds to the end. Do not edit it by hand and do not change its size; without `--app` it stays empty.
+per line and line feeds to the end. Do not edit it by hand and do not change its size; without `--app` it stays empty,
+and only `APPS_TICKED` counts.
 
 ### Release candidates
 
@@ -366,7 +367,7 @@ as root on every device that ticks it, an application is accepted only if
 - its source is public under a free licence, and it is meant for this device;
 - it publishes GitHub releases with one arm64 bundle and a checksum file, as in the example above;
 - its installer can run unattended, says what it changes, and leaves the system's own files alone;
-- it is never ticked by default: `APPS_TICKED` stays empty in the image of this repository.
+- it is not ticked by default: in the image of this repository `APPS_TICKED` names home-companion only.
 
 The maintainers read the installer before merging and again when it changes much; a card can be removed.
 

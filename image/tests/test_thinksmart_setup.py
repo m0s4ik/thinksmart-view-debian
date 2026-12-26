@@ -1966,6 +1966,9 @@ class Applications(unittest.TestCase):
                 with open(cfg, "w") as f:
                     f.write('APPS_TICKED="home-companion other"\n')
                 self.assertTrue(ts.NmSystem().apps()[0]["ticked"])
+                shutil.copy(os.path.join(ROOT, "image/rootfs/etc/default/thinksmart-setup"), cfg)     # the image's own
+                self.assertEqual(ts.load_defaults()["APPS_TICKED"], "home-companion")
+                self.assertTrue(ts.NmSystem().apps()[0]["ticked"])
             finally:
                 ts.APPS_DIR, ts.load_defaults.__defaults__ = old
 

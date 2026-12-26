@@ -20,4 +20,4 @@ FALLBACK_MINUTES=15
 OFFLINE_MINUTES=10
 # applications of /etc/thinksmart-setup/apps.d whose box on the page starts ticked (ids, space separated); the person
 # can still untick them. Empty: none
-APPS_TICKED=""
+APPS_TICKED="home-companion"

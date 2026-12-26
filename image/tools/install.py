@@ -26,7 +26,7 @@ of its own, before anything is written to it.
 
 --app ID (may be repeated) has that application's box ticked in the setup, e.g. --app home-companion: the image
 is the same, the script writes the choice into it before sending it (the list a device offers is
-/etc/thinksmart-setup/apps.d of the image). Without --app no box is ticked.
+/etc/thinksmart-setup/apps.d of the image). The image has some ticked by itself (home-companion, from v0.6).
 
 What is downloaded is checked against the release's SHA256SUMS before anything is written, and kept in the backup
 folder: a second run does not download it again.

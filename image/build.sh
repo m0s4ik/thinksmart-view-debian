@@ -588,7 +588,9 @@ step "services"
 # thinksmart-setup-boot: starts the Wi-Fi setup when no Wi-Fi network is saved (docs/wifi-setup.md); with one it only
 # reads the keyfiles. thinksmart-setup.service itself has no [Install]: started by it or on demand
 # thinksmart-setup-watch.timer: starts it when a saved network has been away for OFFLINE_MINUTES
-if [ -n "$APPS_TICKED" ]; then
+if [ "$APPS_TICKED" = none ]; then
+    sed -i 's|^APPS_TICKED=.*|APPS_TICKED=""|' "$R/etc/default/thinksmart-setup"
+elif [ -n "$APPS_TICKED" ]; then
     for a in $APPS_TICKED; do
         [ -s "$R/etc/thinksmart-setup/apps.d/$a.json" ] || { echo "APPS_TICKED: no application $a in apps.d" >&2; exit 1; }
     done
