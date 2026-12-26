@@ -44,11 +44,6 @@ button.busy{background:none;color:var(--fg);border-color:#4a525b}button.busy::be
 .nets .b{color:var(--mu);flex:none}
 .opt{margin-top:.4rem}
 .opt label{display:flex;gap:.6rem;padding:.5rem 0;color:var(--mu);cursor:pointer}
-.opt input{position:absolute;opacity:0}
-.opt label::before{content:"( )";flex:none;color:var(--mu)}
-.opt label:has(input:checked){color:var(--hi)}
-.opt label:has(input:checked)::before{content:"(\2022)";color:var(--ac)}
-.opt label:has(input:focus-visible){outline:1px solid var(--ac);outline-offset:2px}
 .app{border:1px solid #3a424b}
 .app .top{display:grid;grid-template-columns:64px 1fr;gap:.9rem;align-items:center;padding:.9rem}
 .app img{width:64px;height:64px;display:block;border:1px solid #3a424b}
@@ -56,10 +51,14 @@ button.busy{background:none;color:var(--fg);border-color:#4a525b}button.busy::be
 .app .ds{margin:0;padding:0 .9rem .9rem;font-size:13.5px}
 .app label{padding:.75rem .9rem;border-top:1px solid #3a424b}
 .tick{display:flex;gap:.6rem;cursor:pointer;color:var(--mu)}
-.tick input{position:absolute;opacity:0}
-.tick::before{content:"[ ]";flex:none;color:var(--mu)}
-.tick:has(input:checked){color:var(--hi)}.tick:has(input:checked)::before{content:"[x]";color:var(--ac)}
-.tick:has(input:focus-visible){outline:1px solid var(--ac);outline-offset:2px}
+/* the browser's own boxes, unless it can draw ours: without :has() (before 2022) they would always look empty */
+@supports selector(:has(a)){
+.opt input,.tick input{position:absolute;opacity:0}
+.opt label::before{content:"( )";flex:none;color:var(--mu)}.tick::before{content:"[ ]";flex:none;color:var(--mu)}
+.opt label:has(input:checked),.tick:has(input:checked){color:var(--hi)}
+.opt label:has(input:checked)::before{content:"(\2022)";color:var(--ac)}
+.tick:has(input:checked)::before{content:"[x]";color:var(--ac)}
+.opt label:has(input:focus-visible),.tick:has(input:focus-visible){outline:1px solid var(--ac);outline-offset:2px}}
 #adv{margin-top:.6rem;border-top:0;padding-top:0}#adv summary,#adv .tick{padding:.5rem 0}
 #pre-n{margin:0;font-size:13.5px;white-space:pre-line;overflow-wrap:anywhere}
 details{margin-top:1.2rem;border-top:1px solid var(--ln);padding-top:.8rem}
@@ -127,7 +126,7 @@ pre{margin:.2rem 0;font:inherit;white-space:pre-wrap}
  <h1 id="apps-h">add an application?</h1>
  <div id="apps"></div>
  <details id="adv" hidden><summary>advanced</summary>
-  <label class="tick"><input type="checkbox" id="pre" aria-describedby="pre-n">also offer release candidates (versions still being tested)</label>
+  <label class="tick"><input type="checkbox" id="pre" autocomplete="off" aria-describedby="pre-n">also offer release candidates (versions still being tested)</label>
   <p class="m" id="pre-n" role="status"></p>
  </details>
  <p class="er" id="apps-e" role="alert" hidden></p>
@@ -262,8 +261,9 @@ $("login-go").onclick=async()=>{const b=$("login-go"),h=how();if(b.disabled)retu
 $("login-skip").onclick=async()=>{const r=await post("login",{skip:true});if(!r.ok){say("login-e",r.error);return}await refresh()};
 // apps
 let appsKey="",tzTyped=false;
-// what would be installed: the stable release, or with the tick under "advanced" a newer release candidate
-const offered=a=>$("pre").checked&&a.prerelease||a, number=r=>(r.version||"").replace(/^v/,"");
+// what would be installed: the stable release, or with the tick under "advanced" a newer release candidate; nothing is
+// said of it while GitHub has not told whether there is one
+const offered=a=>!$("pre").checked||a.prerelease===null?a:a.prerelease||{}, number=r=>(r.version||"").replace(/^v/,"");
 function meta(a){if(a.installed)return"installed";const r=offered(a);return[number(r),r.size?Math.max(1,Math.round(r.size/1e6))+" MB":""].filter(x=>x).join(" · ")}
 function drawOffer(){const free=S.apps.filter(a=>!a.installed);$("adv").hidden=!free.length;
  for(const a of S.apps)document.querySelector('[data-app="'+a.id+'"] .top span').textContent=meta(a);

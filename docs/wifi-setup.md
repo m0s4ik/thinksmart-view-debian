@@ -292,11 +292,15 @@ against programs on the device. Passwords and keys are never in it, nor in the j
 ## Applications
 
 The third step lists the applications the image knows, each with a tick box. The one of home-companion starts
-ticked; untick it for the system alone, which does not need any. A ticked one is installed in the last step, with its
-progress on the page and on the screen, and it takes the screen when it is ready (home-companion then asks for the language and Home Assistant there; the page goes on to the
-end). If it fails, the reason is shown with "retry" and "finish without it"; later, `sudo thinksmart-app-install install
-<id>` does the same. When the power goes in the middle of an installation, it does not go on by itself at the next
-start: that command, or the setup [started again](#starting-it-on-demand), does it from the beginning.
+ticked when the system is being installed; untick it for the system alone, which does not need any. On a device that has
+a saved network and a login when the setup opens (another router, for instance) no box starts ticked. A ticked one is
+installed in the last step, with its progress on the page and on the screen, and it takes the screen when it is ready
+(home-companion then asks for the language and Home Assistant there; the page goes on to the end). If it fails, the
+reason is shown (the last line of its installer that begins with `ERROR:`, if there is one) with "retry", "finish
+without it" and "change it", which goes back to this step. Later, `sudo thinksmart-app-install install <id>` installs the
+latest stable release, also over a [release candidate](#release-candidates), which can be newer: add `--prerelease` to
+stay with those. When the power goes in the middle of an installation, it does not go on by itself at the next start:
+that command, or the setup [started again](#starting-it-on-demand), does it from the beginning.
 
 An application is a file `/etc/thinksmart-setup/apps.d/<id>.json`; the image has one, `home-companion.json`:
 
@@ -325,9 +329,10 @@ writes (it must hold one directory), and runs `run` there as root, one applicati
 removed at the end; the installer's output goes to `/var/log/thinksmart-app-install-<id>.log`. The application counts
 as installed when the file `installed` is there and is not empty. The checksum comes from the same release as the
 bundle: it catches a broken download, not a taken-over repository. **An application listed in `apps.d` is trusted like
-the image itself**; only root writes that directory, and the page can only choose among its ids. Remove a file to stop
-offering it; add one to offer your own. `APPS_TICKED` in `/etc/default/thinksmart-setup` (and in `config.env` when
-building; `none` there for an image with no box ticked) names the ones whose box starts ticked.
+the image itself**; only root writes that directory, and the page can only choose among its ids, and whether to take
+release candidates. Remove a file to stop offering it; add one to offer your own. `APPS_TICKED` in
+`/etc/default/thinksmart-setup` (and in `config.env` when building; `none` there for an image with no box ticked) names
+the ones whose box starts ticked.
 `thinksmart-app-install list` shows them.
 
 The same image can be installed with a box ticked: `image/tools/install.py --app home-companion` (the installer over
@@ -339,11 +344,13 @@ and only `APPS_TICKED` counts.
 ### Release candidates
 
 Under the applications there is "advanced", closed, with one box, not ticked: "also offer release candidates (versions
-still being tested)". With it the setup takes the newest pre-release of `repo` if it was published after the latest
-stable release, and the stable release otherwise. The card then shows the version that will be installed, and a line
-under the box says whether there is a candidate. The box is for all the applications of the page. Drafts are never
-taken, and a pre-release must have the same files as any release (one bundle, its checksum): one without them counts as
-if it were not there. If GitHub does not answer, the installation fails as it does without the box, with "retry";
+still being tested)". With it the setup takes the newest pre-release of `repo` if it is newer than the latest stable
+release, and the stable release otherwise. Newer is by version (`v1.1.0` > `v1.1.0-rc10` > `v1.1.0-rc9` > `v1.0.1`), as in
+home-companion's own updates; by the date of publication in a repository whose tags are not versions. The card then
+shows the version that will be installed, and a line under the box says whether there is a candidate; when GitHub has
+not told, the card shows no version. The box is for all the applications of the page. Drafts are never taken, and a
+pre-release must have the same files as any release (one bundle, its checksum): one without them counts as if it were
+not there, and the one before it is taken. If GitHub does not answer, the installation fails as it does without the box, with "retry";
 it does not take the stable release instead without saying so.
 
 By hand: `sudo thinksmart-app-install install <id> --prerelease`. The setup asks for the same with a line
@@ -431,9 +438,9 @@ while the setup runs:
   is only on the device's screen, but a copy of the page does not need it to ask for a password.
 - What a person with the code can do is limited to what the page offers: join a network, make a user with sudo
   (password or keys), have the device look up a GitHub name, set the host name and the time zone, have an application of
-  `apps.d` installed, a release candidate too. The login password crosses the open setup network in clear like the Wi-Fi password does; keys
-  (pasted or from GitHub) are public and do not matter. That is root access by design: whoever stands at the device and
-  reads its screen owns it.
+  `apps.d` installed, a release candidate too. The login password crosses the open setup network in clear like the
+  Wi-Fi password does; keys (pasted or from GitHub) are public and do not matter. That is root access by design: whoever
+  stands at the device and reads its screen owns it.
 
 ## Testing on a device
 
@@ -443,8 +450,9 @@ and the ssh connection should stay too. It installs nothing: the program runs fr
 it starts, two transient timers are scheduled in systemd, independent of the program: after `minutes` (default 10) they
 stop the test, remove the access point, `ap0` and the rules, and bring the saved connection back if it is gone; 5 minutes
 later, if the Wi-Fi is still not connected, they reboot the device. The code is printed in the terminal before the access
-point starts (the screen may belong to an application). What the last step does is real: skip the login and untick the
-applications to change nothing. The device needs `iw` and `dnsmasq` (package `dnsmasq-base`; images before v0.6 do not
+point starts (the screen may belong to an application). What the last step does is real: skip the login and leave the
+applications unticked to change nothing. An application is installed by the device's own `thinksmart-app-install`: that of
+v0.6-rc2 or before answers "not an application of this image" when release candidates are asked for. The device needs `iw` and `dnsmasq` (package `dnsmasq-base`; images before v0.6 do not
 have it).
 
 ## Open points

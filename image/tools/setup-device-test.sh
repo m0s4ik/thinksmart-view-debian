@@ -18,7 +18,9 @@
 # Joining a network from the page saves a new profile on the device and deletes older profiles of the same network
 # name (the fixed MAC of the old profile is kept): to try it, choose the network the device already uses. The last step
 # is real: a login that is not skipped makes that user, host name and time zone are changed if they were edited, and a
-# ticked application is installed if the device has thinksmart-app-install.service (untick it otherwise).
+# ticked application is installed if the device has thinksmart-app-install.service (do not tick it otherwise), with the
+# device's own thinksmart-app-install: that of v0.6-rc2 or before does not know release candidates ("not an application of
+# this image").
 # Needs on the device: NetworkManager, python3, iw, ip, nft, dnsmasq (package dnsmasq-base); qrencode for the QR code.
 set -eu
 

@@ -1698,6 +1698,7 @@ class Controller:
         self.wifi = {"state": "idle", "ssid": "", "error": ""}      # idle, trying, error, ok
         self.saved = []
         self.required = True            # nobody can log in: no way around the login step
+        self.first = True               # no saved network or no login when it started: the system is being installed
         self.login = None               # validate_login's, applied by the last step (never in status or state.json)
         self.github = {"name": "", "state": "", "error": "", "retry": False}
         self.github_keys = {}           # name -> keys, of the names that were checked
@@ -1749,8 +1750,8 @@ class Controller:
             return s
 
     def _apps(self):
-        if self.apps is None:
-            self.apps = self.sys.apps()
+        if self.apps is None:                         # opened again later, for another network: nothing starts ticked
+            self.apps = [dict(a, ticked=a["ticked"] and self.first) for a in self.sys.apps()]
         return self.apps
 
     def check_code(self, code):
@@ -1867,7 +1868,8 @@ class Controller:
                 raise Invalid("github", "Wait for the GitHub check.")
         self.login = login
         self.step_ = "apps"
-        return None if self.info else (self._app_info,)
+        told = all("prerelease" in self.info.get(a["id"], {}) for a in self._apps())      # half an answer: ask again
+        return None if told else (self._app_info,)
 
     def _do_back(self, _data):
         task = self._failed()
@@ -2183,6 +2185,7 @@ class Controller:
         with self.lock:
             self.ssid = SSID_PREFIX + self.sys.mac(self.iface).replace(":", "").lower()[-6:]
             self.saved, self.current, self.required = saved, current, required
+            self.first = required or not saved
             self.offline_start |= bool(saved) and not current
             self.hostname = self.old_hostname = self.sys.hostname()
             self.timezone = self.old_timezone = self.sys.timezone()

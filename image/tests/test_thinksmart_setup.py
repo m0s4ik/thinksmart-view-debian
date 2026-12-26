@@ -994,6 +994,35 @@ class Wizard(unittest.TestCase):
             self.assertEqual(do.status()["step"], "apps")
             self.assertIn("Host name", do("finish", hostname="a_b")[1])
 
+    def test_a_box_starts_ticked_only_when_the_system_is_installed(self):
+        """Opened again on a device in use, because the router was replaced, it must not install what nobody asked for."""
+        def ticked(**kw):
+            return opened(apps=[ALFRED], **kw)[4].status()["apps"][0]["ticked"]
+        self.assertTrue(ticked(no_way_in=True))
+        self.assertTrue(ticked())                                     # a login built into the image, no network yet
+        self.assertTrue(ticked(profiles=SAVED, no_way_in=True))       # cut short before the login
+        self.assertFalse(ticked(profiles=SAVED))
+        self.assertFalse(ticked(profiles=SAVED, current=HOME))
+        ctl, system, clock, states, do = opened(join_results=[(True, "")], no_way_in=True, apps=[ALFRED])
+        do("wifi", ssid="Home", psk="12345678")
+        do("login", **GOOD_LOGIN)
+        system.install_states = [{"failure": "HTTP 503"}]
+        do("finish", apps=["home-companion"])
+        do("back")                                                    # network and login are there now: still the same setup
+        self.assertEqual((do.status()["step"], do.status()["apps"][0]["ticked"]), ("apps", True))
+
+    def test_half_an_answer_of_github_is_asked_for_again(self):
+        ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
+        answers = [{"home-companion": {"version": "v0.6.0", "size": 1}},
+                   {"home-companion": {"version": "v0.6.0", "size": 1, "prerelease": None}}]
+        system.apps_info = lambda: answers.pop(0)
+        do("login", skip=True)
+        for left in (1, 0, 0):
+            self.assertEqual(len(answers), left)
+            do("back")
+            do("login", skip=True)
+        self.assertIsNone(do.status()["apps"][0]["prerelease"])
+
     def test_a_release_candidate_when_asked_for(self):
         ctl, system, clock, states, do = self.at_login(apps=[ALFRED])
         rc = {"version": "v0.7.0-rc3", "size": 136000000}
@@ -1733,7 +1762,7 @@ console.log(JSON.stringify([card.textContent, $("pre-n").textContent, $("adv").h
                 (dict(app, prerelease=rc), False, ["0.6.0 · 132 MB", "", False]),
                 (dict(app, prerelease=rc), True, ["0.7.0-rc3 · 136 MB", "Alfred: 0.7.0-rc3, a release candidate", False]),
                 (dict(app, prerelease=None), True, ["0.6.0 · 132 MB", "Alfred: no release candidate newer than 0.6.0", False]),
-                (app, True, ["0.6.0 · 132 MB",
+                (app, True, ["",
                              "Alfred: the newest release candidate, if it is newer than the stable release", False]),
                 (dict(app, installed=True, prerelease=rc), False, ["installed", "", True])):
             with self.subTest(a=a, on=on):

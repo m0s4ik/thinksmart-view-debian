@@ -264,6 +264,10 @@ in_chroot systemctl enable my-app
 
 `/etc/thinksmart-version` in the image records which script was used (`customization: <name>`).
 
+An application that is only offered in the Wi-Fi setup needs no script: a file in `apps.d`
+([docs/wifi-setup.md](../docs/wifi-setup.md#applications)). `APPS_TICKED` in `config.env` says whose box starts ticked:
+ids, empty for the image's own (home-companion), `none` for no box.
+
 ## What `verify.sh` checks
 
 Size and MBR; p1 features (lk2nd); `e2fsck -fn` of both partitions; UUIDs in `extlinux.conf` and `fstab`;

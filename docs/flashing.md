@@ -93,8 +93,8 @@ data as of two moments: begin again with an empty folder for one that holds toge
 part are read twice and compared.
 
 `--app ID` has that application's box already ticked in the setup; the image is the same for everybody, the script
-writes the choice into the image file first (and a run without `--app` clears it again; home-companion is
-ticked in the image itself). Which applications there are: [wifi-setup.md](wifi-setup.md#applications).
+writes the choice into the image file first (and a run without `--app` clears it again; home-companion is ticked in the
+image itself). Which applications there are: [wifi-setup.md](wifi-setup.md#applications).
 
 ## 1. Full backup
 

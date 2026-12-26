@@ -274,17 +274,35 @@ class Release(Base):
                 ("newer", STABLE, [RC, *OLDER_RCS, STABLE], "v1.1-rc2"),
                 ("in any order", STABLE, [*OLDER_RCS, STABLE, RC], "v1.1-rc2"),
                 ("its stable release came out", a_release("v1.1", 21), [a_release("v1.1", 21), RC, STABLE], None),
-                ("the same moment", STABLE, [a_release("v1.1-rc1", 10, prerelease=True)], None),
+                ("older than the stable one, but out after it", a_release("v2.0", 21),
+                 [a_release("v1.2-rc1", 25, prerelease=True), a_release("v2.0", 21)], None),
+                ("the stable one was mended after it", a_release("v1.0.1", 25), [a_release("v1.0.1", 25), RC], "v1.1-rc2"),
+                ("rc10 after rc9", STABLE, [a_release(f"v1.1-rc{n}", day, prerelease=True) for n, day in
+                                            ((9, 20), (10, 20), (8, 21))], "v1.1-rc10"),
+                ("not versions", a_release("spring", 10), [a_release(tag, day, prerelease=True) for tag, day in
+                                                           (("b", 12), ("c", 11), ("a", 9))], "b"),
+                ("not versions, the same moment", a_release("spring", 10), [a_release("b", 10, prerelease=True)], None),
+                ("one of them is no version", STABLE, [a_release("nightly", 28, prerelease=True), RC], "v1.1-rc2"),
                 ("none", STABLE, [STABLE], None), ("empty", STABLE, [], None),
                 ("drafts", STABLE, [draft, promised, STABLE], None),
                 ("drafts and one that is out", STABLE, [draft, promised, RC, STABLE], "v1.1-rc2"),
                 ("a stable one is not a pre-release", STABLE, [a_release("v0.9.1", 28), STABLE], None),
                 ("no bundle yet", STABLE, [no_bundle, STABLE], None), ("two bundles", STABLE, [two, STABLE], None),
+                ("no bundle yet, the one before has it", STABLE, [no_bundle, RC, *OLDER_RCS, STABLE], "v1.1-rc2"),
                 ("no date", STABLE, [dict(RC, published_at=None), "junk", STABLE], None),
                 ("never a stable one", None, [RC], "v1.1-rc2")):
             with self.subTest(name):
                 got = ai.newer_prerelease(app, stable, github(None, releases))
                 self.assertEqual(got and got["tag_name"], want)
+
+    def test_versions_in_order(self):
+        tags = ["v0.6.0-rc2", "v0.6.0-rc10", "0.6", "v0.6.1-rc1", "v0.6.1", "v0.10.0-beta.1", "v0.10.0-rc1", "v0.10.0", "v1"]
+        keys = [ai.version_of({"tag_name": t}) for t in tags]
+        self.assertEqual(sorted(keys), keys)
+        self.assertEqual(len({str(k) for k in keys}), len(keys))
+        self.assertEqual(ai.version_of({"tag_name": "v1.0"}), ai.version_of({"tag_name": "1.0.0"}))
+        for tag in ("poses-v1", "nightly", "v", "", "1..2", "v" + "9" * 5000, None, 3.5j):
+            self.assertIsNone(ai.version_of({"tag_name": tag}), tag)
 
     def test_sums(self):
         h = "a" * 64
@@ -469,6 +487,14 @@ class Install(Base):
             self.assertEqual(f.read(), "no luck\n")
         self.assertFalse(os.path.exists(ai.WORK + "/example"))
 
+    def test_the_reason_is_the_installer_s_own(self):
+        """It was only in the log: on the page there was its name."""
+        script = b"#!/bin/sh\necho '==> checks'\necho 'ERROR: it needs a GPU' >&2\nexit 1\n"
+        with self.assertRaises(ai.Failed) as e:
+            ai.install(self.app(), get=self.world(script=script))
+        self.assertEqual(str(e.exception), "its installer ended with 1: it needs a GPU - see "
+                         + os.path.join(self.tmp.name, "thinksmart-app-install-example.log"))
+
     def test_the_bar_moves_while_the_installer_runs(self):
         """It stood at 66% for minutes, and looked like an installation that had stopped."""
         steps = []
@@ -598,7 +624,8 @@ class Run(Base):
         self.assertEqual(out.getvalue(), "example\tinstalled\tExample: An example\n")
         self.assertEqual(len(server.asked), 3)
         # the same bundle as a pre-release, newer than a stable release that has none
-        rc = dict(json.loads(answers[LATEST][0][1]), prerelease=True, draft=False, published_at=RC["published_at"])
+        rc = dict(json.loads(answers[LATEST][0][1]), tag_name="v1.1-rc1", prerelease=True, draft=False,
+                  published_at=RC["published_at"])
         answers[LATEST] = [(200, json.dumps(STABLE).encode(), "whole")]
         answers[LIST] = [(200, json.dumps([rc, STABLE]).encode(), "whole")]
         self.patch(mock.patch.object(ai, "API_LIST", url + "/repos/{repo}/releases?per_page=30"))

@@ -8,11 +8,11 @@
     thinksmart-app-install list           # the applications this image knows
     thinksmart-app-install info           # JSON {id: {"version", "size", "prerelease"}} of each (bytes; kept 1 h)
 
-What is installed is the latest stable release. Asked for pre-releases (release candidates), it is the newest of those if
-it was published after the latest stable release, and that one otherwise; drafts never. The request has one application
-in each line: its id, then " prerelease" if those are wanted. In `info`, "version" and "size" are of the stable release
-("" and 0 when there is none); "prerelease" is {"version", "size"} of what that wish would install instead, null when
-there is nothing newer, and not there at all when GitHub did not say.
+What is installed is the latest stable release. Asked for pre-releases (release candidates), it is the newest of those
+that can be installed, if it is newer than the latest stable release, and that one otherwise; drafts never. The request
+has one application in each line: its id, then " prerelease" if those are wanted. In `info`, "version" and "size" are of
+the stable release ("" and 0 when there is none); "prerelease" is {"version", "size"} of what that wish would install
+instead, null when there is nothing newer, and not there at all when GitHub did not say.
 
 An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
 
@@ -26,7 +26,7 @@ An application is a file /etc/thinksmart-setup/apps.d/<id>.json:
 
 The bundle is taken over HTTPS, checked against the SHA-256 of the same release, unpacked where only root writes and its
 installer run as root: an application listed here is trusted like the image itself. Only root writes apps.d; the setup
-page chooses among the ids, nothing else. Progress: /run/thinksmart-app-install/status (JSON), the journal, and
+page chooses among the ids, and whether pre-releases are wanted, nothing else. Progress: /run/thinksmart-app-install/status (JSON), the journal, and
 /var/log/thinksmart-app-install-<id>.log for the installer's own output.
 """
 
@@ -217,10 +217,21 @@ def latest_stable(app, ask):
         raise
 
 
+def version_of(release):
+    """The version in a release's tag, to compare: v1.10.0 > v1.10.0-rc10 > v1.10.0-rc9 > v1.9.1. None: not a version."""
+    m = re.fullmatch(r"v?(\d{1,9}(?:\.\d{1,9})*)(-([A-Za-z]*)[.-]?(\d{0,9})[0-9A-Za-z.+-]*)?", str(release.get("tag_name")))
+    if not m:
+        return None
+    numbers = [int(n) for n in m.group(1).split(".")]
+    while numbers and numbers[-1] == 0:               # 1.0 is 1.0.0
+        numbers.pop()
+    return numbers, (0, m.group(3), int(m.group(4) or 0)) if m.group(2) else (1, "", 0)
+
+
 def newer_prerelease(app, stable, ask):
-    """The newest pre-release, if it was published after `stable` (or there is no stable one) and can be installed: it
-    has its bundle and checksums. None otherwise. By the date of publication: names of versions have no order that
-    holds for every repository."""
+    """The newest pre-release that can be installed (it has its bundle and checksums), if it is newer than `stable` or
+    there is no stable one. None otherwise. By version, as home-companion's own updates: a fix of the stable release can
+    come out after the candidate of the next. By the date of publication where the tags are not versions."""
     releases = json.loads(ask(API_LIST.format(repo=app["repo"]), limit=MAX_LIST))
     if not isinstance(releases, list):
         raise Failed(f"{app['repo']}: no list of releases")
@@ -228,16 +239,20 @@ def newer_prerelease(app, stable, ask):
     def published(release):
         at = release.get("published_at")
         return at if isinstance(at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at) else ""
-    found = max((r for r in releases if isinstance(r, dict) and r.get("prerelease") is True
-                 and r.get("draft") is False and published(r)), key=published, default=None)
-    if found is None or (stable is not None and not "" < published(stable) < published(found)):
-        return None
-    try:
-        pick_release(app, found)
-    except Failed as e:
-        log(f"thinksmart-app-install: pre-release {found.get('tag_name')} left out: {e}")
-        return None
-    return found
+    found = [r for r in releases if isinstance(r, dict) and r.get("prerelease") is True and r.get("draft") is False
+             and published(r)]
+    order, versions = published, [r for r in found if version_of(r)]
+    if versions and (stable is None or version_of(stable)):
+        order, found = version_of, versions
+    for release in sorted(found, key=order, reverse=True):
+        if stable is not None and not (order(stable) and order(stable) < order(release)):
+            break
+        try:
+            pick_release(app, release)
+            return release
+        except Failed as e:
+            log(f"thinksmart-app-install: pre-release {release.get('tag_name')} left out: {e}")
+    return None
 
 
 def release_info(apps, get=fetch, now=time.time):
@@ -308,15 +323,16 @@ def unpack(bundle, into):
     return tops[0].path
 
 
-def saying(logfile):
-    """What an installer is doing: the last line of its output that begins with "==> ", as many of them print."""
+def saying(logfile, begin=rb"==> *", limit=48):
+    """What an installer is doing: the last line of its output that begins with "==> ", as many of them print. Or with
+    something else (a regular expression)."""
     try:
         with open(logfile, "rb") as f:
             f.seek(max(0, os.path.getsize(logfile) - 65536))
-            lines = re.findall(rb"^==> *([^\r\n]+)", f.read(), re.M)
+            lines = re.findall(rb"^" + begin + rb"([^\r\n]+)", f.read(), re.M)
     except OSError:
         return ""
-    return re.sub(r"[^ -~]", "", lines[-1].decode("ascii", "replace")).strip()[:48] if lines else ""
+    return re.sub(r"[^ -~]", "", lines[-1].decode("ascii", "replace")).strip()[:limit] if lines else ""
 
 
 class Follow:
@@ -398,7 +414,8 @@ def install(app, status=lambda step, percent: None, get=fetch, sleep=time.sleep,
             except OSError as e:
                 raise Failed(f"its installer does not start: {e}") from e
         if r.returncode != 0:
-            raise Failed(f"its installer ended with {r.returncode}: see {logfile}")
+            why = saying(logfile, rb"(?:ERROR|Error|error): *", 160)          # its own words, if it has any
+            raise Failed(f"its installer ended with {r.returncode}: {why + ' - see' if why else 'see'} {logfile}")
         os.sync()              # new files stay in memory for half a minute, and "installed" is when somebody unplugs it
         log(f"thinksmart-app-install: {app['name']} {version} installed")
         return version
@@ -421,8 +438,8 @@ def write_status(**kw):
 
 
 def install_all(wanted, apps=None, do=install):
-    """Each line of a request in turn ("ID" or "ID prerelease"); the status file follows (app, step, percent; at the end failures and installed, as [name,
-    reason] and [name, version]). Returns the failures as [(name, reason)]."""
+    """Each line of a request in turn ("ID" or "ID prerelease"); the status file follows (app, step, percent; at the end
+    failures and installed, as [name, reason] and [name, version]). Returns the failures as [(name, reason)]."""
     known = {a["id"]: a for a in (load_apps() if apps is None else apps)}
     failures, installed = [], []
     for line in wanted:
