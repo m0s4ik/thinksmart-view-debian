@@ -1,3 +1,11 @@
+SPDX-License-Identifier: BSD-3-Clause
+SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+Front camera (S5KC505A) for the Lenovo ThinkSmart View device tree of msm8953-mainline v7.1.3-r0: camss and cci
+enabled, the camera rails and the sensor node. It follows Jetha Chan's device tree patch
+(jethac/lenovo-thinksmart-view, kernel/patches/0403), rewritten for this source. Under the licence of the file it
+changes (BSD-3-Clause).
+
 --- a/arch/arm64/boot/dts/qcom/apq8053-lenovo-cd-18781y.dts
 +++ b/arch/arm64/boot/dts/qcom/apq8053-lenovo-cd-18781y.dts
 @@ -135,6 +135,41 @@

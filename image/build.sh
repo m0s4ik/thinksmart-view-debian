@@ -10,8 +10,9 @@
 # Runs on any Debian/Ubuntu x86_64 or arm64 machine as root (debootstrap + qemu-user-static, installed if missing).
 # It never touches the device: repartitioning and flashing over EDL are separate steps (docs/flashing.md).
 #
-# Inputs:  config.env (see config.env.example: Wi-Fi, ssh key, root password, ...)
-#          $PARTS_DIR  device files (docs/kernel.md): boot.tar, modules-7.1.3-msm8953.tar, firmware.tar, ucm.tar,
+# Inputs:  config.env (see config.env.example: Wi-Fi, ssh key, root password, ...; GENERIC=1: none of them)
+#          $PARTS_DIR  device files (docs/kernel.md): boot.tar, modules-7.1.3-msm8953.tar, firmware.tar, ucm.tar
+#                      (fetch-parts.sh from a device, or fetch-parts-mirror.sh without one),
 #                      snd-soc-tas5782m.ko
 #                      mesa-freedreno_<ver>_arm64.deb (image/build-mesa.sh)
 #                      vcnl4000.ko (optional, light sensor: driver/vcnl4000)
@@ -22,11 +23,13 @@
 #          AIRPLAY=1 needs nothing in PARTS_DIR (Debian packages only; venus-core.ko for screen mirroring)
 #          image/rootfs/ of this repository, and optionally the CUSTOMIZE script
 # Output:  $WORK_DIR/out/thinksmart-debian-YYYYMMDD.img (sparse) + .img.gz + .sha256
+#          (GENERIC=1: thinksmart-debian-generic-YYYYMMDD.img: no Wi-Fi profile, ssh key, password, host keys or
+#          machine-id; those are made on the device at the first boot, see image/README.md)
 #          (AIRPLAY=1: also gstreamer1.0-plugins-bad-airplay_<ver>_arm64.deb, see image/README.md)
 #
 # Image = the whole "system" partition after apply-ubuntu-gpt.sh ($SYSTEM_SECTORS sectors) with an MBR inside:
 #   p1 2048 + 497664 sectors, ext2 (minimal features like postmarketOS: lk2nd reads it), /boot with extlinux;
-#   p2 from 499712 to the end, ext4 (root). Both are mounted by the postmarketOS initramfs (kpartx, pmos_*_uuid).
+#   p2 from 499712 to the end, ext4 (root). The postmarketOS initramfs finds both by their UUIDs (pmos_*_uuid).
 set -eu
 umask 022
 
@@ -36,7 +39,9 @@ CONFIG=${1:-$REPO/image/config.env}
 # shellcheck disable=SC1090
 . "$CONFIG"
 
-DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-thinksmart}
+GENERIC=${GENERIC:-0}
+# GENERIC=1: an empty DEVICE_HOSTNAME means thinksmart-xxxxxx from the Wi-Fi MAC address at the first boot
+if [ "$GENERIC" = 1 ]; then DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-}; else DEVICE_HOSTNAME=${DEVICE_HOSTNAME:-thinksmart}; fi
 TIMEZONE=${TIMEZONE:-Etc/UTC}
 WIFI_COUNTRY=${WIFI_COUNTRY:-}
 WIFI_MAC=${WIFI_MAC:-}
@@ -49,15 +54,18 @@ CUSTOMIZE=${CUSTOMIZE:-}
 WEB=${WEB:-0}
 AIRPLAY=${AIRPLAY:-0}
 CAMERA=${CAMERA:-0}
+APPS_TICKED=${APPS_TICKED:-}
 DEBIAN_MIRROR=${DEBIAN_MIRROR:-http://deb.debian.org/debian}
 cd "$REPO"
 P=$(cd "${PARTS_DIR:-image/parts}" && pwd)
-W=${WORK_DIR:-/var/tmp/thinksmart-build}
+# without symbolic links, "." or a final slash: the name /proc/mounts has for it (see mounted)
+W=$(realpath -m "${WORK_DIR:-/var/tmp/thinksmart-build}")
 C=$W/cache
 R=$W/chroot
 M=$W/mnt
 OUT=$W/out
 FS=$REPO/image/rootfs
+FS_GENERIC=$REPO/image/rootfs-generic
 KVER=7.1.3-msm8953
 P1_START=2048; P1_SECTORS=497664
 P2_START=499712
@@ -77,8 +85,8 @@ LOOP2=
 PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
   network-manager wpasupplicant openssh-server nftables avahi-daemon
   alsa-utils alsa-ucm-conf python3 python3-venv python3-pip
-  iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata locales e2fsprogs
-  fonts-dejavu-core dmsetup"
+  iproute2 iputils-ping iw curl ca-certificates less vim-tiny procps tzdata tzdata-legacy locales e2fsprogs
+  fonts-dejavu-core fbterm dmsetup qrencode dnsmasq-base sudo"
 # AIRPLAY=1: what an AirPlay receiver built on UxPlay needs at run time (the receiver itself comes with the
 # application): GStreamer with its base (appsrc, audioconvert), good (v4l2 decoders on venus, capssetter) and libav
 # (AAC, ALAC) plugins, libplist and avahi's dns_sd compatibility library. Of the bad plugins it needs only h264parse
@@ -88,7 +96,7 @@ PACKAGES="systemd systemd-sysv systemd-timesyncd udev kmod dbus
 AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libgstreamer-plugins-bad1.0-0
   libplist-2.0-4 libavahi-compat-libdnssd1"
 AIRPLAY_BAD_PLUGINS="libgstvideoparsersbad.so libgstunixfd.so"
-# CAMERA=1: libcamera 0.7 from trixie-backports with the simple pipeline handler and its software ISP (ipa_soft_simple,
+# CAMERA=1: libcamera 0.8 from trixie-backports with the simple pipeline handler and its software ISP (ipa_softisp,
 # for qcom-camss; debayering on the GPU through EGL, i.e. mesa-freedreno), GStreamer's libcamerasrc and gst-launch-1.0
 # (GStreamer core only: 20 packages). trixie's own 0.4 debayers on the CPU and cannot follow the sensor's flips (the
 # Bayer order changes with them; driver/s5kc505a/README.md#libcamera). CAMERA_BACKPORTS come from trixie-backports, their
@@ -96,25 +104,41 @@ AIRPLAY_BAD_PLUGINS="libgstvideoparsersbad.so libgstunixfd.so"
 # priority, so apt upgrades these packages there and takes nothing else from it. Not gstreamer1.0-plugins-base
 # (videoconvert) or -good: they pull X11 libraries, cairo, PulseAudio, ... (+24 and +93 packages); apt install them on
 # the device if an application needs them (driver/s5kc505a/README.md).
-CAMERA_BACKPORTS="libcamera0.7 libcamera-ipa gstreamer1.0-libcamera"
+CAMERA_BACKPORTS="libcamera0.8 libcamera-ipa gstreamer1.0-libcamera"
 CAMERA_PACKAGES="gstreamer1.0-tools"
 # CAMERA=1: libcamera allocates its buffers from /dev/dma_heap/*, root only by default: group video, like the media,
 # video and sensor nodes. An application that is not root also needs group render (/dev/dri/renderD128) for the GPU
 # debayer, e.g. SupplementaryGroups=video render in its unit; the image adds no user to them.
 CAMERA_UDEV_RULE=etc/udev/rules.d/70-camera-dma-heap.rules
 CAMERA_SOURCES=etc/apt/sources.list.d/debian-backports.sources
-# dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). /boot and the root file system
-# are device-mapper devices (kpartx in the initramfs): without them, no /dev/disk/by-uuid for /boot and emergency mode
-# at boot. The postmarketOS initramfs also needs rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
+# sudo: for the user made in the Wi-Fi setup (as a Raspberry Pi's first user)
+# fbterm (164 kB, with fonts-dejavu-core): the status and the login on the screen, turned as the device stands
+# (thinksmart-console.service; the kernel's own console cannot be turned)
+# qrencode, dnsmasq-base: the Wi-Fi setup (thinksmart-setup, docs/wifi-setup.md): the QR code on the screen, and
+# DHCP/DNS of NetworkManager's shared connection for its access point (dnsmasq-base is the program only, no service).
+# tzdata-legacy: the old names of the time zones (Asia/Calcutta, Europe/Kiev): Chrome still gives them to the page of
+# the Wi-Fi setup, and with an unknown name the clock stays on UTC
+# dmsetup: udev rules of device-mapper (55-dm.rules, 60-persistent-storage-dm.rules). With the initramfs of a device
+# (3.7.2, fetch-parts.sh) /boot and the root file system are device-mapper devices (kpartx): without the rules, no
+# /dev/disk/by-uuid for /boot and emergency mode at boot. That initramfs also needs
+# rootfs/etc/udev/rules.d/54-dm-initramfs.rules (docs/boot.md).
 
 step() { echo; echo "=== $(date +%T) $*"; }
 
-unmount_all() {
-    for d in $(awk '{print $2}' /proc/mounts | grep -E "^($R|$M)(/|$)" | sort -r); do
-        umount -l "$d" 2>/dev/null || true
-    done
+mounted() {  # what is mounted in the chroot and on $M, the deepest first. Names, not patterns: a "+" is only a "+"
+    local d
+    while read -r _ d _; do
+        printf -v d %b "$d"             # a space is \040 there
+        case "$d" in "$R"|"$R"/*|"$M"|"$M"/*) echo "$d" ;; esac
+    done < /proc/mounts | sort -r
+}
+unmount_all() {  # fails when something stays mounted. One of them is this machine's /dev: never delete or copy it
+    local d l
+    mounted | while read -r d; do umount -l "$d" 2>/dev/null || true; done
     for l in "$LOOP1" "$LOOP2"; do [ -n "$l" ] && losetup -d "$l" 2>/dev/null || true; done
     LOOP1=; LOOP2=
+    d=$(mounted)
+    [ -z "$d" ] || { printf 'still mounted, unmount it by hand:\n%s\n' "$d" >&2; return 1; }
 }
 loop_attach() {  # loop_attach IMG START SIZE [losetup options]: one partition (in sectors) on its own loop device
     # No losetup -P: in a container (LXC, docker) /dev is not devtmpfs, so neither the loop node nor the partition
@@ -127,8 +151,8 @@ loop_attach() {  # loop_attach IMG START SIZE [losetup options]: one partition (
 }
 on_exit() {
     s=$?
-    unmount_all
-    [ $s = 0 ] || echo "ERROR: build interrupted (code $s); chroot and mounts cleaned up" >&2
+    if unmount_all; then m="nothing is left mounted"; else m="see above what is still mounted"; fi
+    [ $s = 0 ] || echo "ERROR: build interrupted (code $s); $m" >&2
     exit $s
 }
 trap on_exit EXIT
@@ -137,6 +161,21 @@ trap on_exit EXIT
 in_chroot() {
     chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive SKIP_CYTHON=1 PIP_DISABLE_PIP_VERSION_CHECK=1 "$@"
+}
+initrd_version() {  # INITRAMFS_PKG_VERSION of a postmarketOS initramfs (gzip or zstd cpio), empty if unknown
+    local magic
+    magic=$(od -An -N4 -tx1 "$1" | tr -d ' ')
+    case "$magic" in
+        1f8b*)    gzip -dc "$1" ;;
+        28b52ffd) zstd -dcq "$1" ;;
+    esac 2>/dev/null | cpio -i --quiet --to-stdout init 2>/dev/null | sed -n 's/^INITRAMFS_PKG_VERSION="\(.*\)"$/\1/p' | head -n1
+}
+for_this_kernel() {  # for_this_kernel MODULE...: the kernel of the image refuses a module built for another one
+    local f
+    for f in "$@"; do
+        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$f" || \
+            { echo "$f is not built for $KVER (vermagic)" >&2; exit 1; }
+    done
 }
 install_file() {  # install_file SRC DEST: keeps the executable bit
     mkdir -p "$(dirname "$2")"
@@ -170,16 +209,27 @@ case "$CAMERA" in
     1)  for f in s5kc505a.ko "$CAMERA_DTB"; do
             [ -s "$P/$f" ] || { echo "CAMERA=1 but no $P/$f: see driver/s5kc505a/README.md" >&2; exit 1; }
         done
-        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$P/s5kc505a.ko" || \
-            { echo "$P/s5kc505a.ko is not built for $KVER (vermagic)" >&2; exit 1; }
+        for_this_kernel "$P/s5kc505a.ko"
         want=$(awk -v f="$CAMERA_DTB" '$2 == f {print $1}' "$REPO/driver/s5kc505a/dtb.sha256")
         [ "$(sha256sum < "$P/$CAMERA_DTB" | cut -d' ' -f1)" = "$want" ] || \
             { echo "$P/$CAMERA_DTB is not the one in driver/s5kc505a/dtb.sha256: rebuild it (driver/s5kc505a)" >&2; exit 1; }
         PACKAGES="$PACKAGES v4l-utils" ;;
     *)  echo "CAMERA must be 0 or 1" >&2; exit 1 ;;
 esac
+# the four kernel parts as their fetch script left them (not a mix of two fetches, not a half-copied file)
+if [ -s "$P/parts.sha256" ]; then
+    (cd "$P" && sha256sum -c --quiet parts.sha256) ||
+        { echo "$P: the kernel parts do not match parts.sha256 (fetch them again)" >&2; exit 1; }
+fi
 for f in boot.tar modules-$KVER.tar firmware.tar ucm.tar snd-soc-tas5782m.ko; do
     [ -s "$P/$f" ] || { echo "missing $P/$f (see docs/kernel.md)" >&2; exit 1; }
+done
+if [ -s "$P/parts-mirror.txt" ] && ! grep -q "^hook: 10-thinksmart-fsck.sh" "$P/parts-mirror.txt"; then
+    echo "$P: its initramfs is from an older fetch-parts-mirror.sh and does not repair a damaged disk: run it again" >&2
+    exit 1
+fi
+for f in snd-soc-tas5782m.ko vcnl4000.ko venus-core.ko; do      # the last two are optional
+    [ ! -s "$P/$f" ] || for_this_kernel "$P/$f"
 done
 # the old driver (before 2026-11-03) has no hardware volume: thinksmart-audio would fall back to the softvol
 if ! grep -aq 'parm=volume_mode:' "$P/snd-soc-tas5782m.ko" && [ "${ALLOW_OLD_TAS5782M:-}" != 1 ]; then
@@ -190,9 +240,8 @@ fi
 # audio stream modules (optional, driver/q6asm): both rebuilt ones or neither, checked before the long build
 Q6ASM=0
 if [ -s "$P/q6asm.ko" ] && [ -s "$P/q6asm-dai.ko" ]; then
+    for_this_kernel "$P/q6asm.ko" "$P/q6asm-dai.ko"
     for f in q6asm.ko q6asm-dai.ko; do
-        grep -aq "vermagic=$KVER SMP preempt mod_unload aarch64" "$P/$f" || \
-            { echo "$P/$f is not built for $KVER (vermagic)" >&2; exit 1; }
         ! grep -aq 'intree=Y' "$P/$f" || \
             { echo "$P/$f is the kernel package's module, not the rebuilt one (driver/q6asm)" >&2; exit 1; }
     done
@@ -201,8 +250,20 @@ elif [ -s "$P/q6asm.ko" ] || [ -s "$P/q6asm-dai.ko" ]; then
     echo "only one of $P/q6asm.ko and q6asm-dai.ko: the two are built and installed together (driver/q6asm)" >&2
     exit 1
 fi
-[ -n "${WIFI_SSID:-}" ] && [ -n "${WIFI_PSK:-}" ] || { echo "WIFI_SSID and WIFI_PSK are required" >&2; exit 1; }
-[ -s "${SSH_AUTHORIZED_KEYS_FILE:-}" ] || { echo "SSH_AUTHORIZED_KEYS_FILE (${SSH_AUTHORIZED_KEYS_FILE:-}) missing or empty" >&2; exit 1; }
+case "$GENERIC" in
+    0|"")
+        GENERIC=0
+        [ -n "${WIFI_SSID:-}" ] && [ -n "${WIFI_PSK:-}" ] || { echo "WIFI_SSID and WIFI_PSK are required" >&2; exit 1; }
+        [ -s "${SSH_AUTHORIZED_KEYS_FILE:-}" ] || { echo "SSH_AUTHORIZED_KEYS_FILE (${SSH_AUTHORIZED_KEYS_FILE:-}) missing or empty" >&2; exit 1; } ;;
+    1)
+        # an image for any device: nothing of the person who builds it. Refuse the settings that would put a secret
+        # or a personal value inside, rather than silently ignoring them.
+        for v in WIFI_SSID WIFI_PSK WIFI_MAC SSH_AUTHORIZED_KEYS_FILE ROOT_PASSWORD; do
+            [ -z "${!v:-}" ] || { echo "GENERIC=1: $v must be empty (the image is for any device: no secrets inside)" >&2; exit 1; }
+        done
+        [ -d "$FS_GENERIC" ] || { echo "missing $FS_GENERIC" >&2; exit 1; } ;;
+    *)  echo "GENERIC must be 0 or 1" >&2; exit 1 ;;
+esac
 if [ -n "$CUSTOMIZE" ]; then
     CUSTOMIZE=$(cd "$(dirname "$CUSTOMIZE")" && pwd)/$(basename "$CUSTOMIZE")
     [ -r "$CUSTOMIZE" ] || { echo "CUSTOMIZE script $CUSTOMIZE not found" >&2; exit 1; }
@@ -213,7 +274,11 @@ step "host packages"
 missing=
 # systemd, udev, dmsetup and nftables: for verify.sh (systemctl --root, udevadm verify/test, the test device-mapper,
 # nft -c), which runs at the end; git: the commit in /etc/thinksmart-version
-for p in debootstrap qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs systemd udev dmsetup nftables git; do
+# zstd and cpio: the version of the initramfs in /etc/thinksmart-version
+# debian-archive-keyring and gpgv: the signature of what debootstrap downloads (Ubuntu's debootstrap only suggests the
+# keyring, and without one it goes on with a warning)
+for p in debootstrap debian-archive-keyring gpgv qemu-user-static binfmt-support pigz python3 fdisk e2fsprogs \
+         systemd udev dmsetup nftables git zstd cpio; do
     dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'install ok installed' || missing="$missing $p"
 done
 if [ -n "$missing" ]; then
@@ -228,16 +293,28 @@ if [ "$(uname -m)" != aarch64 ]; then
 fi
 
 # --- identities kept between builds (the device keeps its ssh host keys after a reflash) ---------------------------
-[ -s "$C/uuid-boot" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-boot"
-[ -s "$C/uuid-root" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-root"
-[ -s "$C/machine-id" ] || tr -d '-' < /proc/sys/kernel/random/uuid > "$C/machine-id"
-BOOT_UUID=$(cat "$C/uuid-boot"); ROOT_UUID=$(cat "$C/uuid-root")
+if [ "$GENERIC" = 1 ]; then
+    # nothing from the cache: the file system UUIDs are new for every generic build (and the same on every device
+    # written with it: harmless, each device has one such disk; changing them on the device would mean rewriting
+    # extlinux.conf, fstab and both file systems at once). No machine-id or host keys at all (first boot).
+    BOOT_UUID=$(cat /proc/sys/kernel/random/uuid); ROOT_UUID=$(cat /proc/sys/kernel/random/uuid)
+else
+    [ -s "$C/uuid-boot" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-boot"
+    [ -s "$C/uuid-root" ] || cat /proc/sys/kernel/random/uuid > "$C/uuid-root"
+    [ -s "$C/machine-id" ] || tr -d '-' < /proc/sys/kernel/random/uuid > "$C/machine-id"
+    BOOT_UUID=$(cat "$C/uuid-boot"); ROOT_UUID=$(cat "$C/uuid-root")
+fi
 
 # --- debootstrap ----------------------------------------------------------------------------------------------------
 step "new chroot (debootstrap trixie arm64 minbase)"
 unmount_all
-rm -rf "$R"
-debootstrap --arch=arm64 --variant=minbase --cache-dir="$C/apt" trixie "$R" "$DEBIAN_MIRROR"
+rm -rf --one-file-system "$R"
+debootstrap --force-check-gpg --arch=arm64 --variant=minbase --cache-dir="$C/apt" trixie "$R" "$DEBIAN_MIRROR" || {
+    echo "debootstrap failed, see above. If it says \"Release signed by unknown key\", the Debian keys on this" >&2
+    echo "machine are older than trixie (Ubuntu 22.04): download this package, install it with dpkg -i and run" >&2
+    echo "build.sh again:" >&2
+    echo "https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/debian-archive-keyring_2025.1_all.deb" >&2
+    exit 1; }
 
 mount -t proc proc "$R/proc"
 mount -t sysfs sys "$R/sys"
@@ -253,7 +330,9 @@ install -m 0644 "$FS/etc/apt/sources.list.d/debian.sources" "$R/etc/apt/sources.
 rm -f "$R/etc/apt/sources.list"
 install -m 0644 "$FS/etc/apt/apt.conf.d/90thinksmart" "$R/etc/apt/apt.conf.d/90thinksmart"
 mount --bind "$C/apt" "$R/var/cache/apt/archives"
-in_chroot apt-get update -q
+# Error-Mode=any: without it a list that cannot be downloaded (the security updates, for one) is only a warning, and
+# the image comes out without what is in it
+in_chroot apt-get update -q -o APT::Update::Error-Mode=any
 in_chroot apt-get install -y -q --no-install-recommends $PACKAGES
 # GPU: reduced Mesa (freedreno, EGL/GBM/GLES through libglvnd, no LLVM), see image/build-mesa.sh. It provides
 # libgbm1 and libegl-mesa0, so neither this nor anything installed later pulls Debian's Mesa and LLVM.
@@ -306,9 +385,9 @@ if [ "$AIRPLAY" = 1 ]; then
 fi
 if [ "$CAMERA" = 1 ]; then
     # after mesa-freedreno, like the web layer and the AirPlay runtime: it stands in for Debian's Mesa
-    step "camera userspace (libcamera 0.7 from trixie-backports, libcamerasrc)"
+    step "camera userspace (libcamera 0.8 from trixie-backports, libcamerasrc)"
     cat > "$R/$CAMERA_SOURCES" <<'EOF'
-# CAMERA=1 (image/build.sh): libcamera 0.7 and libcamerasrc. Debian's default priority for backports (100): apt
+# CAMERA=1 (image/build.sh): libcamera 0.8 and libcamerasrc. Debian's default priority for backports (100): apt
 # upgrades what was installed from here and installs nothing else from here unless asked (pkg/trixie-backports).
 Types: deb
 URIs: http://deb.debian.org/debian
@@ -316,7 +395,7 @@ Suites: trixie-backports
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
-    in_chroot apt-get update -q
+    in_chroot apt-get update -q -o APT::Update::Error-Mode=any
     # shellcheck disable=SC2046,SC2086
     in_chroot apt-get install -y -q --no-install-recommends $(for p in $CAMERA_BACKPORTS; do echo "$p/trixie-backports"; done) \
         $CAMERA_PACKAGES
@@ -328,6 +407,7 @@ umount "$R/var/cache/apt/archives"
 # --- configuration files -------------------------------------------------------------------------------------------
 step "configuration"
 (cd "$FS" && find . -type f ! -name '*.in' | while read -r f; do install_file "$f" "$R/${f#./}"; done)
+[ "$GENERIC" = 0 ] || (cd "$FS_GENERIC" && find . -type f | while read -r f; do install_file "$f" "$R/${f#./}"; done)
 sed -e "s/@BOOT_UUID@/$BOOT_UUID/; s/@ROOT_UUID@/$ROOT_UUID/" "$FS/etc/fstab.in" > "$R/etc/fstab"
 sed -e "s|@LAN_V4@|{ $LAN_V4 }|; s|@LAN_V6@|{ $LAN_V6 }|; s|@LAN_TCP_PORTS@|{ $(echo "$LAN_TCP_PORTS" | sed 's/[ ,]\{1,\}/, /g') }|g" "$FS/etc/nftables.conf.in" > "$R/etc/nftables.conf"
 chmod 0755 "$R/etc/nftables.conf"
@@ -339,12 +419,29 @@ ln -sf /dev/null "$R/etc/systemd/system-generators/systemd-gpt-auto-generator"
 [ -e "$R/usr/share/zoneinfo/$TIMEZONE" ] || { echo "unknown TIMEZONE $TIMEZONE" >&2; exit 1; }
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" "$R/etc/localtime"
 echo "$TIMEZONE" > "$R/etc/timezone"
-echo "$DEVICE_HOSTNAME" > "$R/etc/hostname"
-printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' \
-    "$DEVICE_HOSTNAME" > "$R/etc/hosts"
+if [ -n "$DEVICE_HOSTNAME" ]; then
+    echo "$DEVICE_HOSTNAME" > "$R/etc/hostname"
+    printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' \
+        "$DEVICE_HOSTNAME" > "$R/etc/hosts"
+else
+    # GENERIC=1 without a name: thinksmart-hostname.service names the device at the first boot and adds 127.0.1.1
+    rm -f "$R/etc/hostname"
+    printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost ip6-localhost ip6-loopback\nff02::1\t\tip6-allnodes\nff02::2\t\tip6-allrouters\n' > "$R/etc/hosts"
+fi
 [ -z "$WIFI_COUNTRY" ] || printf '# Wi-Fi regulatory domain (without it cfg80211 uses the restrictive "world" domain)\noptions cfg80211 ieee80211_regdom=%s\n' \
     "$WIFI_COUNTRY" > "$R/etc/modprobe.d/wifi-country.conf"
-install -m 0444 "$C/machine-id" "$R/etc/machine-id"
+if [ "$GENERIC" = 1 ]; then
+    # empty: systemd makes this device's machine-id at the first boot (machine-id(5)). Not "uninitialized": systemd
+    # would then apply the unit presets too, and Debian's switch on units this image leaves off (systemd-networkd next
+    # to NetworkManager, the wait-online units, ssh.socket). systemd-firstboot, which asks for a locale, keymap and root
+    # password on the console, is masked all the same: there is no keyboard to answer it.
+    : > "$R/etc/machine-id"; chmod 0444 "$R/etc/machine-id"
+    in_chroot systemctl mask systemd-firstboot.service
+    # anything else made once per machine at install time must not be shared by every device
+    rm -f "$R/var/lib/systemd/random-seed" "$R/var/lib/systemd/credential.secret" "$R/var/lib/NetworkManager/secret_key"
+else
+    install -m 0444 "$C/machine-id" "$R/etc/machine-id"
+fi
 mkdir -p "$R/var/lib/dbus"; ln -sf /etc/machine-id "$R/var/lib/dbus/machine-id"
 
 # root: ssh with key only; password for the console, or locked
@@ -354,12 +451,16 @@ else
     in_chroot passwd -l root >/dev/null
 fi
 install -d -m 0700 "$R/root/.ssh"
-install -m 0600 "$SSH_AUTHORIZED_KEYS_FILE" "$R/root/.ssh/authorized_keys"
+# GENERIC=1: no key. sshd runs but accepts only keys (sshd_config.d/thinksmart.conf) and root is locked, so nobody
+# can log in until the Wi-Fi setup (thinksmart-setup, which asks for one) puts a key in /root/.ssh/authorized_keys
+[ "$GENERIC" = 1 ] || install -m 0600 "$SSH_AUTHORIZED_KEYS_FILE" "$R/root/.ssh/authorized_keys"
 # /var/lib/thinksmart/volume: speaker volume restored at boot by thinksmart-audio (applications may write it)
 mkdir -p "$R/var/lib/thinksmart"
 
-# ssh host keys: the same at every build
-if ls "$C"/ssh/ssh_host_*_key >/dev/null 2>&1; then
+# ssh host keys: the same at every build; GENERIC=1: none, made on the device (thinksmart-ssh-keygen.service)
+if [ "$GENERIC" = 1 ]; then
+    rm -f "$R"/etc/ssh/ssh_host_*
+elif ls "$C"/ssh/ssh_host_*_key >/dev/null 2>&1; then
     rm -f "$R"/etc/ssh/ssh_host_*
     cp -p "$C"/ssh/ssh_host_* "$R/etc/ssh/"
 else
@@ -367,8 +468,9 @@ else
     cp -p "$R"/etc/ssh/ssh_host_* "$C/ssh/"
 fi
 
-# Wi-Fi: NetworkManager profile (written from the environment, never on a command line or in a log)
-WIFI_SSID=$WIFI_SSID WIFI_PSK=$WIFI_PSK WIFI_MAC=$WIFI_MAC python3 - "$R/etc/NetworkManager/system-connections/wifi.nmconnection" <<'PY'
+# Wi-Fi: NetworkManager profile (written from the environment, never on a command line or in a log). GENERIC=1: none;
+# without a Wi-Fi profile the setup service (thinksmart-setup, docs/wifi-setup.md) opens a setup access point
+[ "$GENERIC" = 1 ] || WIFI_SSID=$WIFI_SSID WIFI_PSK=$WIFI_PSK WIFI_MAC=$WIFI_MAC python3 - "$R/etc/NetworkManager/system-connections/wifi.nmconnection" <<'PY'
 import os, sys, uuid
 
 def keyfile(s):
@@ -383,7 +485,6 @@ uuid={uuid.uuid4()}
 type=wifi
 autoconnect=true
 autoconnect-priority=100
-autoconnect-retries=0
 
 [wifi]
 mode=infrastructure
@@ -484,9 +585,25 @@ tar -xf "$P/ucm.tar" -C "$R/usr/share/alsa/ucm2" --no-same-owner
 # --- services ------------------------------------------------------------------------------------------------------
 step "services"
 # thinksmart-boot-report: one journal line per boot (time, CPU speed), details when a boot is slow (docs/boot.md)
-in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader \
-    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done
+# thinksmart-setup-boot: starts the Wi-Fi setup when no Wi-Fi network is saved (docs/wifi-setup.md); with one it only
+# reads the keyfiles. thinksmart-setup.service itself has no [Install]: started by it or on demand
+# thinksmart-setup-watch.timer: starts it when a saved network has been away for OFFLINE_MINUTES
+if [ "$APPS_TICKED" = none ]; then
+    sed -i 's|^APPS_TICKED=.*|APPS_TICKED=""|' "$R/etc/default/thinksmart-setup"
+elif [ -n "$APPS_TICKED" ]; then
+    for a in $APPS_TICKED; do
+        [ -s "$R/etc/thinksmart-setup/apps.d/$a.json" ] || { echo "APPS_TICKED: no application $a in apps.d" >&2; exit 1; }
+    done
+    sed -i "s|^APPS_TICKED=.*|APPS_TICKED=\"$APPS_TICKED\"|" "$R/etc/default/thinksmart-setup"
+fi
+in_chroot systemctl enable NetworkManager ssh systemd-timesyncd nftables avahi-daemon msm-firmware-loader thinksmart-clear-console \
+    thinksmart-audio thinksmart-light thinksmart-boot-report thinksmart-boot-report-done thinksmart-setup-boot thinksmart-setup-watch.timer thinksmart-console
+in_chroot systemctl mask getty@tty1.service
 in_chroot systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+if [ "$GENERIC" = 1 ]; then
+    in_chroot systemctl enable thinksmart-ssh-keygen.service
+    [ -n "$DEVICE_HOSTNAME" ] || in_chroot systemctl enable thinksmart-hostname.service
+fi
 # mixer state is set by thinksmart-audio only: alsactl must not restore a saved volume (or 0) afterwards
 in_chroot systemctl mask alsa-restore.service alsa-state.service
 
@@ -511,7 +628,7 @@ repo_git() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
 COMMIT=$(repo_git rev-parse --short HEAD 2>/dev/null || echo unknown)
 [ -z "$(repo_git status --porcelain 2>/dev/null)" ] || COMMIT="$COMMIT+changes"
 cat > "$R/etc/thinksmart-version" <<EOF
-thinksmart-view-debian, Debian image built on $(date '+%F %T')
+thinksmart-view-debian, Debian image built on $(date -u '+%F %T') UTC
 repository: $COMMIT
 Debian: $(cat "$R/etc/debian_version") arm64 (systemd $(in_chroot dpkg-query -W -f='${Version}' systemd))
 kernel: $KVER (postmarketOS linux-postmarketos-qcom-msm8953, frozen), postmarketOS initramfs
@@ -521,8 +638,11 @@ AirPlay runtime: $([ "$AIRPLAY" = 1 ] && in_chroot dpkg-query -W -f='GStreamer $
 ${EXTRA:-customization: none}
 UUID: boot $BOOT_UUID  root $ROOT_UUID
 EOF
+INITRD_VERSION=$(initrd_version "$R/boot/initramfs")
+echo "initramfs: postmarketOS ${INITRD_VERSION:-unknown}$([ -s "$P/parts-mirror.txt" ] && echo ', kernel parts from the package mirror (fetch-parts-mirror.sh)')" >> "$R/etc/thinksmart-version"
+[ "$GENERIC" = 0 ] || echo "image: generic (no Wi-Fi profile, ssh key, password, host keys or machine-id: made at the first boot)" >> "$R/etc/thinksmart-version"
 [ "$Q6ASM" = 0 ] || echo "audio: q6asm and q6asm-dai rebuilt (driver/q6asm)" >> "$R/etc/thinksmart-version"
-[ "$CAMERA" = 0 ] || echo "camera: s5kc505a, fdt /$CAMERA_DTB and $CAMERA_CMA (extlinux.conf.nocamera: without them), libcamera $(in_chroot dpkg-query -W -f='${Version}' libcamera0.7) (trixie-backports), /dev/dma_heap for group video" >> "$R/etc/thinksmart-version"
+[ "$CAMERA" = 0 ] || echo "camera: s5kc505a, fdt /$CAMERA_DTB and $CAMERA_CMA (extlinux.conf.nocamera: without them), libcamera $(in_chroot dpkg-query -W -f='${Version}' libcamera0.8) (trixie-backports), /dev/dma_heap for group video" >> "$R/etc/thinksmart-version"
 rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"
 rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/apt/*.bin "$R"/var/cache/apt/archives/*.deb
 find "$R/var/log" -type f -exec truncate -s 0 {} +
@@ -534,9 +654,12 @@ mkdir -p "$R/tmp" "$R/run"; chmod 1777 "$R/tmp"
 # --- image ---------------------------------------------------------------------------------------------------------
 step "image ($SYSTEM_SECTORS sectors)"
 NAME=thinksmart-debian-$TODAY.img
+[ "$GENERIC" = 0 ] || NAME=thinksmart-debian-generic-$TODAY.img
 IMG=$OUT/$NAME
-rm -f "$IMG"
-truncate -s $((SYSTEM_SECTORS * 512)) "$IMG"
+# it holds the Wi-Fi password, the hash of the root password and the ssh host keys: for root only from the first byte,
+# also when what follows fails. A generic image has none of them, and anyone may read it at the end
+rm -f "$IMG" "$IMG.gz.tmp"
+(umask 077; truncate -s $((SYSTEM_SECTORS * 512)) "$IMG")
 sfdisk -q "$IMG" <<EOF
 label: dos
 unit: sectors
@@ -556,19 +679,23 @@ mount "$LOOP2" "$M"
 mkdir -p "$M/boot"
 mount "$LOOP1" "$M/boot"
 cp -a "$R/boot/." "$M/boot/"
-(cd "$R" && find . -mindepth 1 -maxdepth 1 ! -name boot -exec cp -a {} "$M/" \;)
+# {} +, not \;: find then fails when cp does (no space left), and the build stops
+(cd "$R" && find . -mindepth 1 -maxdepth 1 ! -name boot -exec cp -a -t "$M" {} +)
 sync
 df -h "$M" "$M/boot" | sed 's/^/  /'
+umount "$M/boot" "$M"
+# the kernel recorded where the two file systems were mounted here (a path of the build machine)
+tune2fs -M /boot "$LOOP1" >/dev/null
+tune2fs -M / "$LOOP2" >/dev/null
 unmount_all
 
 step "verify"
 bash "$REPO/image/verify.sh" "$IMG" "$SYSTEM_SECTORS"
 
 step "compressed copy"
-pigz -c -6 "$IMG" > "$IMG.gz.tmp"
+(umask 077; pigz -c -6 "$IMG" > "$IMG.gz.tmp")
 mv "$IMG.gz.tmp" "$IMG.gz"
-# contains the Wi-Fi PSK, the root password hash and the ssh host keys: root only
-chmod 0600 "$IMG" "$IMG.gz"
+[ "$GENERIC" = 0 ] || chmod 0644 "$IMG" "$IMG.gz"
 (cd "$OUT" && sha256sum "$NAME" "$NAME.gz" > "$NAME.sha256")
 echo "image:  $IMG ($(du -h --apparent-size "$IMG" | cut -f1), $(du -h "$IMG" | cut -f1) on disk)"
 echo "copy:   $IMG.gz ($(du -h "$IMG.gz" | cut -f1))"

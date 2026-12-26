@@ -3,8 +3,9 @@
 From a sealed ThinkSmart View to Debian with audio, Wi-Fi and ssh, step by step. Plan an afternoon: most of the time
 is waiting (backup ~10 min, image build ~10 min, flashing ~5 min).
 
-There is **no ready-made image to download**: the image contains your Wi-Fi password and ssh keys, and the kernel,
-firmware and modules come from postmarketOS and from your own device. You build it yourself with one script.
+This guide builds **your own image**, with your Wi-Fi password and ssh keys in it, which is why nobody else can give it to
+you. **Most people do not need it**: from v0.6 there is a ready-made one without any of these, which gets them from a
+phone at its first start, and one command that downloads and installs it ([README](../README.md#installation)).
 
 > Everything below rewrites the eMMC of the device. Do the full backup in step 2 first: it is the only way back to
 > the original Lenovo firmware.
@@ -23,8 +24,12 @@ firmware and modules come from postmarketOS and from your own device. You build 
 ```bash
 git clone https://github.com/m0s4ik/thinksmart-view-debian.git
 cd thinksmart-view-debian
-python3 -m venv ~/edl-venv && ~/edl-venv/bin/pip install git+https://github.com/bkerler/edl
+python3 -m venv ~/edl-venv
+~/edl-venv/bin/pip install git+https://github.com/bkerler/edl@1cda1a616748d608667b2d13b73a28d3197ceb45
 ```
+
+This is the commit of `edl` that was used on a device: the newest one may not start. It needs Python 3.10 or newer and,
+before it, `sudo apt install git gcc python3-dev python3-venv libusb-1.0-0` (on macOS `brew install libusb`).
 
 On Linux, `edl` needs raw access to the USB device: install the udev rules shipped with
 [bkerler/edl](https://github.com/bkerler/edl) or run it with `sudo`, and stop ModemManager
@@ -112,6 +117,11 @@ machine:
 ./image/fetch-parts.sh pmos@<device-ip>
 ```
 
+Without the bootstrap, `sudo ./image/fetch-parts-mirror.sh` makes the same files from the postmarketOS package
+mirror; the kernel, modules, firmware and UCM are the same files byte for byte, but the initramfs is a newer
+postmarketOS version that has booted on one device, with one image ([kernel.md](kernel.md#without-a-device)). The way
+tested longer is the bootstrap.
+
 Build `snd-soc-tas5782m.ko` as described in [driver/tas5782m/README.md](../driver/tas5782m/README.md) and copy it to
 `image/parts/` (optional: `vcnl4000.ko` for the light sensor, [driver/vcnl4000/README.md](../driver/vcnl4000/README.md),
 `venus-core.ko` for the hardware video decoder, [driver/venus/README.md](../driver/venus/README.md), and, v0.5,
@@ -155,7 +165,7 @@ nano image/config.env
 Set at least `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`, `TIMEZONE`, `SSH_AUTHORIZED_KEYS_FILE` (absolute path such
 as `/home/YOU/.ssh/id_ed25519.pub`: under `sudo`, `$HOME` is root's) and `LAN_V4` (your home network). Optional: `LAN_TCP_PORTS` (ports of your application; or let the application install its own
 rules in `/etc/nftables.d/`),
-`ROOT_PASSWORD` (login on the screen with a USB keyboard), `CUSTOMIZE` (a script that adds your application, see
+`ROOT_PASSWORD` (for `su`: ssh never accepts it), `CUSTOMIZE` (a script that adds your application, see
 [image/README.md](../image/README.md#customization)).
 
 ```bash
@@ -165,6 +175,9 @@ sudo ./image/build.sh image/config.env
 It ends with `VERIFY OK` and the image in `/var/tmp/thinksmart-build/out/thinksmart-debian-YYYYMMDD.img`.
 
 ## 7. Repartition and flash
+
+(The steps of this chapter and the backup of chapter 2 in one command:
+[flashing.md](flashing.md#in-one-command), tried on one device.)
 
 With the device in EDL mode, run rickx's `apply-ubuntu-gpt.sh` as documented in his repository: it enlarges
 `system` to the end of the eMMC. Check the new size (`edl printgpt`): it must equal `SYSTEM_SECTORS` of your
@@ -176,9 +189,9 @@ before flashing. Then:
 ~/edl-venv/bin/edl reset
 ```
 
-Within half a minute the device joins your Wi-Fi (the screen shows the login prompt). Find its address in your router
-(hostname from `DEVICE_HOSTNAME`) and log in: `ssh root@<device-ip>`. Tip: give it a fixed address in the router
-(set `WIFI_MAC` in `config.env` if you want a stable MAC).
+Within half a minute the device joins your Wi-Fi, and its screen shows the address and the line to log in with:
+`ssh root@<device-ip>`. Tip: give it a fixed address in the router (set `WIFI_MAC` in `config.env` if you want a
+stable MAC).
 
 ## 8. Check the hardware
 
@@ -204,8 +217,13 @@ evtest                                  # touch and volume keys (apt install evt
 
 - **No sound, or no microphone**: `journalctl -u thinksmart-audio`; the card `cd-18781y` must be in `aplay -l`
   (needs `snd-soc-tas5782m`).
-- **No network**: check the Wi-Fi profile in `config.env`; with a USB keyboard and `ROOT_PASSWORD` you can log in on
+- **No network**: after ten minutes without it the Wi-Fi setup opens by itself, with what to do on the screen: a phone
+  gives the device the right network ([wifi-setup.md](wifi-setup.md)). Correct the profile in `config.env` too, for the
+  next image. With this kernel the USB port takes no keyboard: you cannot plug one in, log in on
   the screen and run `nmcli`.
+- **It worked, and now it stays black and off the network**: the disk may be damaged. An image made with
+  `fetch-parts-mirror.sh` repairs it by itself; one made with `fetch-parts.sh` stops there, and no key helps. Read
+  [known-issues.md](known-issues.md#boot) before you write an image again, which erases what is on the device.
 - **It does not boot**: see "Going back" in [flashing.md](flashing.md); the original firmware is always one
   `edl wf stock-full-emmc.bin` away.
 - More in [known-issues.md](known-issues.md).

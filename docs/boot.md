@@ -2,7 +2,7 @@
 
 ```
 PBL → aboot (Lenovo) → lk2nd (partition "boot") → extlinux.conf on p1 of "system"
-    → kernel 7.1.3-msm8953 + postmarketOS initramfs → kpartx, e2fsck, mount p2 → switch_root → Debian systemd
+    → kernel 7.1.3-msm8953 + postmarketOS initramfs → e2fsck, mount p2 → switch_root → Debian systemd
 ```
 
 ## Image layout
@@ -28,8 +28,8 @@ plus
 - `consoleblank=0 vt.global_cursor_default=0`: no blanking, no cursor;
 - `quiet loglevel=0 systemd.show_status=0`: no kernel text on the screen while booting (an application can show its
   own splash, see below);
-- `deviceinfo_no_framebuffer=true` (since v0.4), last: the postmarketOS initramfs (3.7.2) waits for `/dev/fb0`
-  in a loop of 100 × `sleep 0.1` before showing its splash, but it contains no kernel modules, so fb0 cannot appear
+- `deviceinfo_no_framebuffer=true` (since v0.4), last: the postmarketOS initramfs waits for `/dev/fb0` in a loop
+  of 100 × `sleep 0.1` before showing its splash, but the driver of this panel is not in it, so fb0 cannot appear
   there and every boot lost 10 s (`ERROR: /dev/fb0 did not appear after waiting 10 seconds!`). The kernel passes
   `name=value` parameters it does not know into the environment of `/init` (that is how `pmos_root_uuid` gets
   there), and neither `deviceinfo` file of the initramfs sets this one, so the value stays: the initramfs logs `NOTE: Skipping framebuffer setup (deviceinfo_no_framebuffer)` and goes on. Nothing in `/boot` other than
@@ -44,7 +44,10 @@ A broken `append` line (a lost UUID, a cut line) means the initramfs does not fi
 
 ## Boot time
 
-`systemd-analyze` on a device: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
+`systemd-analyze` on a device, since v0.6: `Startup finished in 5.562s (kernel) + 5.383s (userspace) = 10.946s`
+(10.9-11.7 s over six boots). With lk2nd 23.1, which gives the kernel a random seed
+([flashing.md](flashing.md#upgrading-lk2nd)): `3.848s (kernel) + 5.181s (userspace) = 9.029s` (9.0-9.9 s over four
+boots; the 1.8 s of silence in the table below are gone). Up to v0.5: `Startup finished in 6.004s (kernel) + 7.836s (userspace) = 13.840s` with
 `deviceinfo_no_framebuffer=true` (13.1-14.1 s over about ten boots; the first boot of a freshly written `CAMERA=1`
 image: `5.979s + 7.111s = 13.091s`); `16.396s + 7.813s = 24.210s` before it (v0.3 and earlier). "kernel" includes the
 initramfs. Where the time of a boot before the change went, from the kernel's timestamps:
@@ -52,14 +55,17 @@ initramfs. Where the time of a boot before the change went, from the kernel's ti
 | In order | Time |
 |---|---|
 | kernel, up to `/init` of the initramfs | 0.88 s |
-| initramfs, before its udev (eudev) starts; this ends exactly when `random: crng init done` is logged (most likely udevd reading `/dev/urandom` while there is no hardware RNG and no seed from lk2nd: inferred, not traced) | ~2.06 s |
+| initramfs, before its udev (eudev) starts; this ends exactly when `random: crng init done` is logged (most likely udevd waiting for random numbers while there is no hardware RNG and no seed from lk2nd: inferred, not traced; the kernel logs nothing from 1.28 s to 3.04 s; gone with lk2nd 23.1, which passes a seed: [flashing.md](flashing.md#upgrading-lk2nd)) | ~2.06 s |
 | **waiting for `/dev/fb0`**, from 3.35 s to 13.66 s (gone since v0.4) | 10.3 s |
 | `check_keys` (a `sleep 1`) | ~1.0 s |
 | sub-partitions mapped (`kpartx`) and found (`blkid`) | ~1.0 s |
 | resize check and `e2fsck` of the root | 0.33 s |
-| userspace: `msm-firmware-loader.service`, ordered before udev (about 500 forks for 157 modem blobs), so every hardware probe waits for it | 2.5 s |
+| userspace: `msm-firmware-loader.service`, ordered before udev (about 500 forks for 157 modem blobs), so every hardware probe waits for it (0.3 s since v0.6) | 2.5 s |
 
-The remaining seconds need changes to the initramfs or to the firmware loader and are not done
+Since v0.6 the firmware loader is our own version of the postmarketOS script: the same links (compared on a device,
+link for link), made with the shell's builtins and one `ln` per directory, about 60 processes and 0.3 s. The audio
+setup, which the applications wait for, no longer sleeps a fixed second after the card appears: it waits for the mixer
+controls it sets (1.3 s instead of 3.1 s). The remaining seconds need changes to the initramfs and are not done
 ([known-issues.md](known-issues.md#boot)).
 
 ## Boot report
@@ -110,19 +116,24 @@ Debian 13 trixie arm64, `minbase` + `--no-install-recommends`: systemd, udev, Ne
 OpenSSH, nftables, avahi, ALSA utils + UCM, Python 3.13, DejaVu fonts, dmsetup. No desktop, no PipeWire. GPU: reduced Mesa (freedreno, EGL, GBM,
 OpenGL ES, no LLVM), the package `mesa-freedreno` in `/usr/lib/aarch64-linux-gnu`, behind Debian's libglvnd
 (`libegl1`, `libgles2`). Optional web layer (`WEB=1`): WPE WebKit 2.54 with bubblewrap. Optional AirPlay runtime
-(`AIRPLAY=1`): GStreamer base/good/libav plugins and two of the bad ones, libplist, avahi's dns_sd library. Journal on
+(`AIRPLAY=1`): GStreamer base/good/libav plugins and two of the bad ones, libplist, avahi's dns_sd library. For the
+Wi-Fi setup: `qrencode`, `iw` and `dnsmasq-base` (programs only, nothing runs). Journal on
 disk (50 MB, kept across reboots). About 470 MB used on root without the optional layers, ~1.7 GB of RAM free.
 
-- **Users**: root only (ssh with keys only; optional password for the login on the screen). Applications create
+- **Users**: root only (ssh with keys only; optional password, which ssh never accepts). Applications create
   their own users.
 - **Wi-Fi**: one NetworkManager profile from `config.env`, infinite retries, power saving off, optional fixed MAC.
-  `NetworkManager-wait-online` is disabled.
+  `NetworkManager-wait-online` is disabled. Without a saved Wi-Fi network, the Wi-Fi setup starts
+  ([wifi-setup.md](wifi-setup.md), since v0.6).
 - **Firewall**: inbound only loopback, replies, ICMP, DHCPv6, port 22 (plus `LAN_TCP_PORTS` of `config.env`) and mDNS
-  (UDP 5353) from `LAN_V4`/`LAN_V6`. Applications add their own rules as `/etc/nftables.d/*.nft` (rule lines of the
-  input chain, with `$LAN_V4`/`$LAN_V6`; see the README in that directory), so they bring their ports with them
-  instead of the image's configuration.
+  (UDP 5353) from `LAN_V4`/`LAN_V6`. From elsewhere those TCP ports are refused at once, not left without an answer:
+  a computer on the LAN may try the device's public IPv6 address first, and goes on to the next one only then.
+  Applications add their own rules as `/etc/nftables.d/*.nft` (rule lines of the input chain, with
+  `$LAN_V4`/`$LAN_V6`; see the README in that directory), so they bring their ports with them instead of the image's
+  configuration.
 - **mDNS**: `avahi-daemon` answers for `<hostname>.local` and lets applications announce services (AirPlay, …).
-- **Firmware**: `msm-firmware-loader` (copied from postmarketOS 1.5.0, MIT) runs before udev, mounts `modem` and
+- **Firmware**: `msm-firmware-loader` (based on postmarketOS 1.5.0's, MIT; since v0.6 rewritten to start far fewer
+  processes) runs before udev, mounts `modem` and
   `persist` read-only and points the kernel firmware path at their blobs (audio DSP, Wi-Fi, venus).
 - **Video decoder**: with `venus-core.ko` in the parts, the kernel package's `venus-core` is replaced by the rebuilt
   one ([driver/venus](../driver/venus/README.md)); udev loads it and `/dev/video*` appear (`qcom-venus-decoder`,
@@ -136,26 +147,31 @@ disk (50 MB, kept across reboots). About 470 MB used on root without the optiona
   (`/etc/asound.conf`, pcm `speaker`, control `Master`, also the `default` pcm; converted to 16 bit, see known-issues) at 100%. `alsa-restore`/`alsa-state` are
   masked.
 - **Services**: `msm-firmware-loader`, `thinksmart-audio`, `thinksmart-boot-report` and its `-done` unit
-  ([above](#boot-report)),
-  NetworkManager, ssh, timesyncd, nftables, avahi-daemon; login on the screen (`getty@tty1`).
+  ([above](#boot-report)), `thinksmart-setup-boot` (a oneshot sh check of NetworkManager's keyfiles, about 15 ms:
+  without a saved Wi-Fi network it starts `thinksmart-setup`, [wifi-setup.md](wifi-setup.md)),
+  `thinksmart-setup-watch.timer` (once a minute: starts it too after 10 minutes without any network),
+  NetworkManager, ssh, timesyncd, nftables, avahi-daemon; status and login on the screen (`thinksmart-console`, [wifi-setup.md](wifi-setup.md#when-nothing-else-is-on-the-screen)).
 - **Splash** (optional, done by an application): the screen is free about 12 s after the kernel starts (17.5 s
   in v0.3, [above](#boot-time)). The framebuffer is `/dev/fb0` (800×1280, BGRX); a unit with
   `DefaultDependencies=no` that loads `msm` and the panel module itself (without waiting for udev) and copies a
-  pre-rendered raw image can show it that early.
+  pre-rendered raw image can show it that early. When `thinksmart-console` starts it draws the status there too, over
+  the image: how an application keeps it away is in [wifi-setup.md](wifi-setup.md#when-nothing-else-is-on-the-screen).
 
 ## Headless boot: the emergency mode we hit (and fixed)
 
 The first boot of an early image stopped in **emergency mode**: `Timed out waiting for device
 dev-disk-by\x2duuid-<boot uuid>`, then `Dependency failed` for `boot.mount` and `local-fs.target`. Without a keyboard
-that is a dead end (`sulogin` waits for a password on the console). Two causes, reproduced with `udevadm test` on a
-device-mapper with an empty udev database:
+that is a dead end (`sulogin` waits for a password on the console). It concerns the images made with the initramfs of
+a device (3.7.2), which opens the two sub-partitions with kpartx; with 3.12 they are partitions of a loop device, which
+udev and systemd take as they are ([kernel.md](kernel.md#how-the-postmarketos-initramfs-boots-debian)). Two causes,
+reproduced with `udevadm test` on a device-mapper with an empty udev database:
 
 1. **`dmsetup` was missing**: without its udev rules (`55-dm.rules`, `60-persistent-storage-dm.rules`) the
    device-mapper devices created by kpartx (`dm-0` = `/boot`, `dm-1` = root) get no `/dev/mapper/*` or
    `/dev/disk/by-uuid/*`, and `99-systemd.rules` marks them `SYSTEMD_READY=0`.
 2. **Even with `dmsetup`**: at coldplug `55-dm.rules` accepts an already existing device-mapper only if the udev
    database says it was activated properly (`DM_UDEV_PRIMARY_SOURCE_FLAG`). A Debian/dracut initramfs keeps that by
-   moving `/run`; the postmarketOS one does not, so the device ends up in `dm_disable`.
+   moving `/run`; postmarketOS's 3.7.2 does not, so the device ends up in `dm_disable`.
 
 Fixes in the image:
 
@@ -170,5 +186,5 @@ Fixes in the image:
 - `systemd-gpt-auto-generator` disabled: it follows the root up to `mmcblk0` (Android's GPT, dozens of partitions).
 
 None of our units requires `local-fs.target` or `/boot`; everything else is `Wants=`. `image/verify.sh` checks all of
-this on the built image, including a `udevadm test` of a real device-mapper with the image's rules and an empty
-database.
+this on the built image, including a `udevadm test` of `/boot` opened in both ways (loop device, device-mapper) with
+the image's rules and an empty database.
