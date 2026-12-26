@@ -2,7 +2,8 @@
 
 Give a **Lenovo ThinkSmart View** (CD-18781Y, the 8" Teams/Zoom desk display) a second life with a **light Debian 13**:
 screen, touch, GPU, speaker, microphones, Wi-Fi, sensors and hardware video decoder all work. No Android and no desktop:
-a clean Linux base for what you want to build on it, a voice assistant, a smart-home panel, a clock, a kiosk.
+a clean Linux base for what you want to build on it, a voice assistant, a smart-home panel, a clock, a kiosk. Its
+sister for the Amazon Echo Show 5 is [echo-show-debian](https://github.com/m0s4ik/echo-show-debian).
 
 **One line installs it, your phone sets it up, and it starts in 9 seconds.**
 
@@ -30,9 +31,10 @@ If this project saved you some time, you can also
 
 - ⏱️ **It starts in 9 seconds instead of 14**: lighter firmware and audio start-up, and the current lk2nd, which gives the
   kernel its random seed at once.
-- 📱 **Wi-Fi from your phone**: the device opens its own network and shows a QR code; a page asks for your Wi-Fi, a login
-  and, if you want, an application. No file to edit. It opens again by itself when your network stays away for ten
-  minutes.
+- 📱 **Set up from your phone**: the device opens its own network and shows a QR code; a page asks for your Wi-Fi and a
+  login, and offers Alfred, our voice assistant for Home Assistant, already ticked: untick it for the system alone. No
+  file to edit. It opens again by itself when your network stays away for ten minutes.
+- 📟 **A screen that says how to reach it**: while no application uses it, the network, the address and the `ssh` line.
 - 🪄 **One line installs it**: a script downloads a ready-made image, copies the whole device to your computer and writes
   it. Nothing to build.
 
@@ -56,9 +58,10 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/v0.6/
 2. **Connect**: it shows which buttons to hold, and waits for the device.
 3. **Backup**: the whole eMMC, on your computer.
 4. **Install**: it asks before writing, and reads back what it has written.
-5. **Set up from your phone**: the device opens its own Wi-Fi network and shows a QR code; there you choose the Wi-Fi, a
-   login and, if you want, an application such as [home-companion](https://github.com/m0s4ik/home-companion): its latest
-   release, or a release candidate with the box under "advanced" ([docs/wifi-setup.md](docs/wifi-setup.md)).
+5. **Set up from your phone**: the device opens its own Wi-Fi network and shows a QR code; there you choose the Wi-Fi and
+   a login. The box of **[home-companion](https://github.com/m0s4ik/home-companion)**, that is Alfred, starts ticked:
+   untick it for the system alone. It is the latest stable release; under "advanced" you can ask for a release candidate,
+   a version still being tested ([docs/wifi-setup.md](docs/wifi-setup.md)).
 
 To see it first, put `--demo` at the end of the line (a made-up device: no cable, nothing touched) or `--dry-run`
 (your device, nothing written). `--restore thinksmart-backup` puts back what was there. Everything it does, and every
@@ -69,6 +72,26 @@ step by hand: [docs/flashing.md](docs/flashing.md#in-one-command).
 > its eMMC. The image and the setup from a phone have. The Himax panel variant is the one we have; two units with the
 > FT8201 panel are reported working.
 
+<p align="center"><img src="docs/images/thinksmart-view-status.png" width="720" alt="A ThinkSmart View with no application running: the network, the address, who can log in and the ssh commands"></p>
+<p align="center"><sub>What the screen shows while no application uses it: the network, the address and how to log in.</sub></p>
+
+The setup, as the screen shows it from the first start to the end:
+
+<table>
+<tr>
+<td><img src="docs/images/setup-waiting.png" alt="The screen at the first start: join the Wi-Fi of the setup or scan the QR code, open the page, enter the code"></td>
+<td><img src="docs/images/setup-wifi.png" alt="The page was opened: the list of what is left, the Wi-Fi first"></td>
+</tr>
+<tr>
+<td><img src="docs/images/setup-finish-installing.png" alt="Network, login, name and time zone are done; the application is being installed, with what its installer is doing"></td>
+<td><img src="docs/images/setup-ready.png" alt="Ready: how to log in with ssh"></td>
+</tr>
+</table>
+
+<sub>These are not photographs: the text, its place and its colours come from the system's own program, with made-up data
+(<code>thinksmart-setup render</code>), drawn at the size of the panel with the letters the device uses. The picture of
+the device is generated.</sub>
+
 ## Why this one
 
 Built to be **as light as possible**, so that the 2 GB of RAM and the eight small Cortex-A53 cores are left to your
@@ -78,7 +101,7 @@ application:
 |---|---|
 | 🪶 **~190 MB of RAM** | used by the whole system, kernel included, with no application running: ~1.7 GB left for yours |
 | ⏱️ **~9 s boot** | 4 s kernel and initramfs, 5 s userspace (`systemd-analyze`; it was 24 s in v0.3) |
-| ⚙️ **A handful of services** | systemd, journald, udev, NetworkManager, wpa_supplicant, ssh, timesyncd, nftables, avahi (mDNS), plus the audio and light sensor setup. No desktop, no display server |
+| ⚙️ **A handful of services** | systemd, journald, udev, NetworkManager, wpa_supplicant, ssh, timesyncd, nftables, avahi (mDNS), plus the audio and light sensor setup and the status on the screen. No desktop, no display server |
 | 🎮 **GPU without the weight** | Mesa built for this GPU only and without LLVM: ~22 MB instead of the ~170 MB of Debian's Mesa |
 | 📦 **Only what you need** | the ready-made image holds the web engine, the AirPlay runtime and the camera, for the applications that want them (370 MB to download); your own build without them has ~220 packages and takes ~470 MB |
 | 🧱 **Plain Debian** | apt and Debian's security updates, systemd, nothing custom to learn; the whole image comes from one script you can read |
@@ -101,11 +124,12 @@ application:
 | 🎙️ **Microphones** | two digital microphones, for wake word and speech recognition |
 | 📶 **Wi-Fi** | QCA9379 (ath10k) with NetworkManager, set up from a phone ([docs/wifi-setup.md](docs/wifi-setup.md)) or from the build config |
 | 🧭 **Sensors and keys** | BMA253 accelerometer (rotation), VCNL4200 ambient light and proximity, Vol+ / Vol− keys, camera shutter switch |
+| 📟 **Status on the screen** | while no application uses it: network, address and `ssh` line, turned as the device stands ([docs/wifi-setup.md](docs/wifi-setup.md#when-nothing-else-is-on-the-screen)) |
 | 🔒 **Access** | the login you choose in the setup (password or ssh keys, root stays locked), nftables firewall open only to your LAN |
 | 🌙 **Suspend** | `systemctl suspend`: under 0.5 W, Vol+ / Vol− or an RTC alarm wake it |
 | 🚀 **Headless boot** | ready in ~9 s; a file system damaged by a power cut is repaired, no keyboard needed |
 | 🖼️ **Boot picture** | a neutral one in place of the Lenovo logo, or [yours](docs/splash.md) |
-| 🧩 **Your app on top** | a tick box in the setup installs it from its GitHub release, or a hook adds it to your own image |
+| 🧩 **Your app on top** | a [tick box in the setup](docs/wifi-setup.md#applications) installs it from its GitHub release, or a hook adds it to your own image |
 
 Not yet: camera tuning. `poweroff` does not stay off with the power supply plugged in (use suspend, or `systemctl
 halt` before unplugging). See [known issues](docs/known-issues.md).
@@ -114,10 +138,10 @@ halt` before unplugging). See [known issues](docs/known-issues.md).
 
 The system is a base: the application is yours. Projects that run on it:
 
-- **[home-companion](https://github.com/m0s4ik/home-companion)** (ours): a lightweight voice companion for Home
-  Assistant with **Alfred**, an elderly butler, on the screen: a wake word heard on the device, local timers and
-  alarms, AirPlay music and screen mirroring, the Home Assistant dashboard one tap away; the thinking is done by the AI
-  you already set up in Home Assistant. It is what the optional layers are for: `WEB=1` for the dashboard,
+- **[home-companion](https://github.com/m0s4ik/home-companion)** (ours, the one the setup offers): a lightweight voice
+  companion for Home Assistant with **Alfred**, an elderly butler, on the screen: a wake word heard on the device, local
+  timers and alarms, AirPlay music and screen mirroring, the Home Assistant dashboard one tap away; the thinking is done
+  by the AI you already set up in Home Assistant. It is what the optional layers are for: `WEB=1` for the dashboard,
   `AIRPLAY=1` and the video decoder for AirPlay, the freedreno fixes for the web engine on the GPU.
 
 <p align="center"><img src="https://raw.githubusercontent.com/m0s4ik/home-companion/main/docs/images/device-home.png" width="560" alt="A ThinkSmart View running home-companion: Alfred's home screen with the clock, the weather, a reminder, a timer and AirPlay music, and the HA, Talk and More buttons"></p>
@@ -150,7 +174,7 @@ Every step, from the parts to the flashing: the **[installation guide 📚](docs
 |---|---|
 | [Flashing over EDL](docs/flashing.md) | the installation script; by hand: backup, lk2nd, repartitioning, writing the image, going back |
 | [Build and install your own image](docs/install.md) | from a sealed device to Debian over ssh, step by step |
-| [Setup from a phone](docs/wifi-setup.md) | Wi-Fi, login and applications at the first start |
+| [Setup from a phone](docs/wifi-setup.md) | Wi-Fi, login and applications at the first start, release candidates, what the screen shows |
 | [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
 | [Licences of a built image](docs/redistribution.md) | each component's licence, where its source is, and the firmware without a licence statement (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |

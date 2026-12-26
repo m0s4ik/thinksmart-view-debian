@@ -6,6 +6,20 @@ one step at a time: network, login, applications. Each step is checked before th
 demand on a device that already has a network. An image built with `WIFI_SSID` does not open it at boot, but it does
 after 10 minutes without any network, unless `OFFLINE_MINUTES` is 0 ([below](#starting-it-on-demand)).
 
+<table>
+<tr>
+<td><img src="images/setup-waiting.png" alt="The screen at the first start: join the Wi-Fi of the setup or scan the QR code, open the page, enter the code"></td>
+<td><img src="images/setup-wifi.png" alt="The page was opened: the list of what is left, the Wi-Fi first"></td>
+</tr>
+<tr>
+<td><img src="images/setup-finish-installing.png" alt="Network, login, name and time zone are done; the application is being installed, with what its installer is doing"></td>
+<td><img src="images/setup-ready.png" alt="Ready: how to log in with ssh"></td>
+</tr>
+</table>
+
+<sub>The four screens from the first start to the end, with made-up data: drawn from the program's own output
+(<code>thinksmart-setup render</code>) with the console's font, not photographed.</sub>
+
 **What is tested.** Measured by hand on one device (QCA9379, `ath10k_sdio`, NetworkManager with wpa_supplicant): the
 radio runs the setup access point and stays a client **at the same time**. With an access point on `ap0` (2.4 GHz):
 searching on `wlan0` works; joining a 5 GHz network takes about 3 s and the access point stays (channel 6 with channel
@@ -122,51 +136,13 @@ first one only the part that changes is drawn. The colours are the page's: white
 amber for an error, green for what is done. As long as there is no framebuffer it falls back to plain text on the
 console, not turned (100×80). The service switches to the terminal, and back to the previous one when it ends.
 
-The first screen (`thinksmart-setup render --plain`; `#` = white cell: the QR code's light modules and quiet zone, the
-code's digits; `+` = dark cell):
-
-```
-                                                                                        ##################################################################
-                                                                                        ##################################################################
-                                                                                        ####++++++++++++++####++++##++##############++##++++++++++++++####
-                                                                                        ####++##########++####++++####++++++++++##++####++##########++####
-                                                                                        ####++##++++++##++##++##++++++##########++++++##++##++++++##++####
-      ThinkSmart View setup                                                             ####++##++++++##++##++##++##++++##++####++##++##++##++++++##++####
-                                                                                        ####++##++++++##++##++##++##++##++########++####++##++++++##++####
-                                                                                        ####++##########++##++++####++++##++##++####++##++##########++####
-      1  Join the Wi-Fi                                                                 ####++++++++++++++##++##++##++##++##++##++##++##++++++++++++++####
-         thinksmart-setup-a1b2c3                                                        ####################++++##++####++##++####++++####################
-         or scan the code (no password)                                                 ####++##++++++++++####++++####++##++++++++##++##++++++++++########
-                                                                                        ####++++++++++##################++++####++++####++##++++####++####
-      2  If no page opens, go to                                                        ####++++++++##++++++++++##++++++##++++++##++##++##++####++##++####
-         http://10.42.0.1/                                                              ####++++##++##++####++##++++##++++########++++##++++++++####++####
-                                                                                        ####++++######++++++++####++++++##++++########++++++####++++++####
-      3  Enter the code                                                                 ########++++##++##++++++++++####++++####++++++##++##++++++++++####
-                                                                                        ######++++++++##++####++##++++++##++##++++++######++##############
-         ##  ##  ######  ######  ######    ##    ######                                 ####++++++##########++######++++++##++++++++++####++++++##########
-         ##  ##  ##  ##      ##  ##  ##  ####    ##                                     ########++####++++######++++##++##++++######++++##++++############
-         ######  ######  ######  ######    ##    ######                                 ####++++##########++++++####++##++++++##########++##++####++++####
-             ##  ##  ##  ##          ##    ##        ##                                 ####++##++##++##++++##++++##++########++##++##++########++++######
-             ##  ######  ######  ######  ######  ######                                 ####++####++##############++++############++++##++++++######++####
-                                                                                        ####++########++++++++####++######++##++++##++++++++++##++++++####
-                                                                                        ####################++++##++++++##++########++######++++##########
-                                                                                        ####++++++++++++++######++##++++++++++++####++##++##++##++##++####
-                                                                                        ####++##########++##++##++####++####++##++##++######++++++##++####
-                                                                                        ####++##++++++##++##++++++######++++++####++++++++++++##++++######
-                                                                                        ####++##++++++##++##++##++##++++##++++######++++++##++++##++######
-                                                                                        ####++##++++++##++##++++####++++++++++++##++##++++##++##++++######
-                                                                                        ####++##########++####++####++######++############++##++++++++####
-                                                                                        ####++++++++++++++##++##++##++++++++######++####++++++++++++######
-                                                                                        ##################################################################
-                                                                                        ##################################################################
-```
-
 The QR code (`WIFI:T:nopass;S:thinksmart-setup-xxxxxx;;`, which cameras offer to join) comes from `qrencode`
 (version 3 at error correction M, 29 modules) and is drawn with two character cells per module, so each module is a
 16×16 pixel square: 33×33 modules with the quiet zone = 528 pixels, about 7 cm on the panel. The unit test decodes it at
 both console sizes.
 
-Then the steps, with the page's words. While a network is tried (the mark `[|]` turns), and during the last step:
+The first screen is the first picture [above](#wi-fi-setup) (`thinksmart-setup render --plain` prints it as text). Then the
+steps, with the page's words. While a network is tried (the mark `[|]` turns), and during the last step:
 
 ```
       ThinkSmart View setup
@@ -223,7 +199,7 @@ turned), `FALLBACK_MINUTES`.
 ## When nothing else is on the screen
 
 Once the setup has ended, and at every start, the screen shows the device's status, turned as the device stands
-(`thinksmart-console.service`, in place of `getty@tty1`):
+(`thinksmart-console.service`, in place of `getty@tty1`; [on a picture of the device](images/thinksmart-view-status.png)):
 
 ```
 ThinkSmart View kitchen-display
