@@ -177,7 +177,7 @@ It ends with `VERIFY OK` and the image in `/var/tmp/thinksmart-build/out/thinksm
 ## 7. Repartition and flash
 
 (The steps of this chapter and the backup of chapter 2 in one command:
-[flashing.md](flashing.md#in-one-command). Not tried on a device yet.)
+[flashing.md](flashing.md#in-one-command), tried on one device.)
 
 With the device in EDL mode, run rickx's `apply-ubuntu-gpt.sh` as documented in his repository: it enlarges
 `system` to the end of the eMMC. Check the new size (`edl printgpt`): it must equal `SYSTEM_SECTORS` of your

@@ -38,9 +38,10 @@ Run the commands one after the other, and if `05c6:9008` is gone, enter EDL agai
 
 ## In one command
 
-**Not tried on a device yet.** `image/tools/install.py` does chapters 1 to 4 below by itself, from Lenovo's Android
-or over an earlier install; the backup, the install and the way back are tested against a file that stands for the
-eMMC, byte by byte, with a stand-in for `edl`.
+**Tried on one device**, on 25 December 2026, with v0.6-rc2 and from Lenovo's Android: backup 7 minutes, writing about 5.
+`image/tools/install.py` does chapters 1 to 4 below by itself, from Lenovo's Android or over an earlier install; over
+an earlier install and the way back are tested only against a file that stands for the eMMC, byte by byte, with a
+stand-in for `edl`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh

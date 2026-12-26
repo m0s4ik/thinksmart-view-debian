@@ -68,8 +68,9 @@ To see it first, put `--demo` at the end of the line (a made-up device: no cable
 step by hand: [docs/flashing.md](docs/flashing.md#in-one-command).
 
 > [!NOTE]
-> v0.6 is a release candidate, and **the script has not been tried on a real device yet**, only on a file that stands for
-> its eMMC. The image and the setup from a phone have. The Himax panel variant is the one we have; two units with the
+> v0.6 is a release candidate. The script was run on one real device, on 25 December 2026, with v0.6-rc2, from Lenovo's
+> Android: the backup took 7 minutes, the writing about 5, and the first start 9.4 s; the setup from a phone and the
+> application went through. Everything else about it is tested on a file that stands for the eMMC. The Himax panel variant is the one we have; two units with the
 > FT8201 panel are reported working.
 
 <p align="center"><img src="docs/images/thinksmart-view-status.png" width="720" alt="A ThinkSmart View with no application running: the network, the address, who can log in and the ssh commands"></p>
