@@ -180,6 +180,7 @@ Every step, from the parts to the flashing: the **[installation guide 📚](docs
 | [Build and install your own image](docs/install.md) | from a sealed device to Debian over ssh, step by step |
 | [Setup from a phone](docs/wifi-setup.md) | Wi-Fi, login and applications at the first start, release candidates, what the screen shows |
 | [Kernel and device files](docs/kernel.md) | where kernel, initramfs, firmware and UCM come from, with or without a device |
+| [Making a release](docs/releasing.md) | what GitHub builds and tries, what stays by hand |
 | [Licences of a built image](docs/redistribution.md) | each component's licence, where its source is, and the firmware without a licence statement (not legal advice) |
 | [Boot](docs/boot.md) | image layout, system services, the headless-boot fixes |
 | [Boot picture](docs/splash.md) | replacing the logo the bootloader shows, with your own or a neutral one |

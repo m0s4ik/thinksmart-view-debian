@@ -592,8 +592,15 @@ class Workflows(unittest.TestCase):
     """bash -e goes on after a command with ! in front, whatever it finds: such a check never fails."""
 
     def test_no_check_that_cannot_fail(self):
-        for name in ("ci.yml", "image.yml"):
+        for name in ("ci.yml", "release.yml"):
             self.assertNotRegex(read("../.github/workflows/" + name), r"(?m)^\s*(?:run: *)?!\s", name)
+
+    def test_a_release_stays_a_draft(self):
+        text = read("../.github/workflows/release.yml")
+        self.assertIn("options=(--draft ", text)
+        self.assertNotRegex(text, r"gh release (?!create )|--draft=false")
+        jobs = re.split(r"(?m)^  (?=[a-z-]+:$)", text[text.index("\njobs:"):])
+        self.assertEqual([j.split(":")[0] for j in jobs if "contents: write" in j], ["draft"])
 
     def test_llvm_in_the_mesa_package(self):
         checks = "\n".join(re.findall(r"^\s*if .*llvm.*$", read("../.github/workflows/ci.yml"), re.M))

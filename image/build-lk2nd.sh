@@ -18,6 +18,8 @@
 #   msm8953 (ENABLE_KASLRSEED_SUPPORT=1 in lk2nd/project/msm8953.mk; module lk2nd/rng-seed): the kernel credits the
 #   seed, so its random pool is ready at once instead of after ~2 s of boot (docs/boot.md, "Boot time").
 #
+# On Debian 13 the result is the same byte for byte on both architectures: image/lk2nd.sha256 is the quiet one that was
+# started on a device, and release.yml accepts no other.
 # Builds natively on Debian 13 (x86_64 or arm64), without Docker. Output: image/parts/lk2nd-<tag>-cd-18781y.img
 # (+ .sha256), or PARTS_DIR=<dir>.
 #   ./image/build-lk2nd.sh                  (as a normal user; it never calls sudo)
