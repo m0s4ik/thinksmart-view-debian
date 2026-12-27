@@ -10,6 +10,9 @@
 #
 # Everything is built here, except what docs/releasing.md lists with its checksum. The slow parts (WPE WebKit, the kernel
 # of the test in QEMU) are kept in the cache under the hash of the files that define them, and built again without it.
+#
+# The jobs hand their files to each other as artifacts, which anyone with a GitHub account can download from a public
+# repository, whatever becomes of the draft: they are kept for one day, the shortest GitHub allows.
 name: Release
 run-name: Release ${{ inputs.version || github.ref_name }}
 
@@ -113,6 +116,7 @@ jobs:
           path: wpe/*.deb
           compression-level: 0
           if-no-files-found: error
+          retention-days: 1
 
   files:
     name: lk2nd, boot picture, source of the kernel
@@ -155,6 +159,7 @@ jobs:
           path: out/
           compression-level: 0
           if-no-files-found: error
+          retention-days: 1
 
   image:
     name: Generic image, checked with verify.sh
@@ -221,6 +226,7 @@ jobs:
           path: ${{ runner.temp }}/out/
           compression-level: 0
           if-no-files-found: error
+          retention-days: 1
 
   install:
     name: Installer with these files, on a file that stands for the eMMC
@@ -257,6 +263,7 @@ jobs:
           name: release-sums
           path: ${{ runner.temp }}/release/SHA256SUMS
           if-no-files-found: error
+          retention-days: 1
 
   qemu-kernel:
     name: Kernel for the test in QEMU
@@ -288,6 +295,7 @@ jobs:
           name: qemu-kernel
           path: qemu-kernel/Image-qemu
           if-no-files-found: error
+          retention-days: 1
 
   boot:
     name: Starts in QEMU (first start, second, damaged disk)
@@ -352,6 +360,13 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           (cd "$RUNNER_TEMP/release" && sha256sum --strict -c SHA256SUMS)
+          # GitHub accepts two drafts of one version, and the wrong one could be published. Asked here and not in the first
+          # job: drafts are shown only to a token that can write.
+          there=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.VERSION) | .html_url')
+          if [ -n "$there" ]; then
+            echo "::error::$VERSION has a release or a draft already: ${there//$'\n'/ }. To replace a draft, delete it and choose 'Re-run failed jobs' within a day"
+            exit 1
+          fi
           .github/scripts/release-notes.sh "$VERSION" "$COMMIT" "$RUNNER_TEMP/release" > "$RUNNER_TEMP/notes.md"
           options=(--draft --title "$VERSION" --target "$COMMIT" --notes-file "$RUNNER_TEMP/notes.md")
           case "$VERSION" in *-rc*) options+=(--prerelease) ;; esac
@@ -362,5 +377,5 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.html_url == \"$url\") | .assets[] | .digest + \" \" + .name" |
             sed -n 's/^sha256:\([0-9a-f]*\) /\1  /p' | grep -v ' SHA256SUMS$' | sort > "$RUNNER_TEMP/received"
           sort "$RUNNER_TEMP/release/SHA256SUMS" | diff - "$RUNNER_TEMP/received" ||
-            { echo "::error::the draft does not hold the files that were tried: delete it and start again"; exit 1; }
+            { echo "::error::the draft does not hold the files that were tried: delete it, then 'Re-run failed jobs'"; exit 1; }
           { echo '```'; cat "$RUNNER_TEMP/release/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
