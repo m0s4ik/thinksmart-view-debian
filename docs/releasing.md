@@ -16,8 +16,9 @@ moves or deletes a tag or a release.
      `gh workflow run release.yml -f version=v1.2.3 -f commit=<sha>`. There is no tag yet: GitHub makes it on that
      commit when the draft is published, so a build that comes out wrong leaves nothing behind;
    - **with a tag**: `git tag v1.2.3 && git push origin v1.2.3`.
-3. Wait for the draft: about a quarter of an hour, and hours when WPE WebKit has to be built (below). When a job fails
-   for a reason that passes (a mirror that does not answer), "Re-run failed jobs" goes on from there.
+3. Wait for the draft: about a quarter of an hour, and an hour or an hour and a half more when WPE WebKit has to be
+   built (below). When a job fails for a reason that passes (a mirror that does not answer), "Re-run failed jobs" goes
+   on from there.
 4. Open the draft under [Releases](https://github.com/m0s4ik/thinksmart-view-debian/releases). Its notes are a
    skeleton: what is in capital letters is for a person to write, above all what was tried on a real device and what was
    not. A version with `-rc` is marked as a pre-release already.
@@ -31,7 +32,7 @@ workflow once more for it: it finds the published release and stops at once.
 | Part | Where from |
 |---|---|
 | modules of `driver/`, camera DTB, Mesa | built from source, by the jobs of [`ci.yml`](../.github/workflows/ci.yml) |
-| WPE WebKit | built from Debian's source package by `image/build-wpe.sh` on GitHub's arm64 machine, the one slow part. The result stays in GitHub's cache while the script does not change and a release uses it at least once a week; what a run started from `main` leaves there serves every later run, what a tag's run leaves serves only that tag |
+| WPE WebKit | built from Debian's source package by `image/build-wpe.sh` on GitHub's arm64 machine, the one slow part (53 and 86 minutes in the first two runs, 7 GB of disk). The result stays in GitHub's cache while the script does not change and a release uses it at least once a week; what a run started from `main` leaves there serves every later run, what a tag's run leaves serves only that tag |
 | lk2nd | built from source by `image/build-lk2nd.sh`; the result must be the one of [`image/lk2nd.sha256`](../image/lk2nd.sha256), byte for byte: that one has been started on a device. A new lk2nd changes the sum, after a try on a device |
 | boot picture | made from `image/splash/debian.png`; must be the one in `image/rootfs` |
 | kernel, its modules, firmware, UCM | **not built**: postmarketOS's packages, pinned by checksum in `image/fetch-parts-mirror.sh` ([kernel.md](kernel.md#without-a-device)), with an initramfs made from the packages of that day |

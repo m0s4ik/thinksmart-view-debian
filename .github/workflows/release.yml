@@ -205,7 +205,7 @@ jobs:
             ./image/build.sh /job/generic.env
           ' 2>&1 | tee "$RUNNER_TEMP/build.log"
           grep -qx 'VERIFY OK' "$RUNNER_TEMP/build.log"
-          echo "checks=$(grep -c '^  ok    ' "$RUNNER_TEMP/build.log")" | tee -a "$GITHUB_OUTPUT"
+          echo "checks=$(sed -n '/^=== .* verify$/,/^VERIFY OK$/p' "$RUNNER_TEMP/build.log" | grep -c '^  ok    ')" | tee -a "$GITHUB_OUTPUT"
       - name: Files of the release
         run: |
           cd "$RUNNER_TEMP"; mkdir -p out db; sudo chown -R "$(id -u)" mirror
