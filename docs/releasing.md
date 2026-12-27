@@ -18,20 +18,27 @@ moves or deletes a tag or a release.
    - **with a tag**: `git tag v1.2.3 && git push origin v1.2.3`.
 3. Wait for the draft: about a quarter of an hour, and an hour or an hour and a half more when WPE WebKit has to be
    built (below). When a job fails for a reason that passes (a mirror that does not answer), "Re-run failed jobs" goes
-   on from there.
+   on from there, within a day: the files the jobs hand to each other are kept no longer.
 4. Open the draft under [Releases](https://github.com/m0s4ik/thinksmart-view-debian/releases). Its notes are a
    skeleton: what is in capital letters is for a person to write, above all what was tried on a real device and what was
    not. A version with `-rc` is marked as a pre-release already.
-5. Publish. Until then nobody sees it, and `install.py` does not offer it.
+5. Publish. Until then only people who can write to the repository see the draft, and `install.py` does not offer it.
+   Its files are not secret, though: the repository is public, so for one day anyone with a GitHub account can download
+   the same ones, image included, from the artifacts of the run.
 
-To throw a draft away, delete it; then the same version can be built again. When the tag is new, publishing starts the
-workflow once more for it: it finds the published release and stops at once.
+To throw a draft away, delete it; then the same version can be built again. To take the image away at once, delete also
+the artifacts of the run (at the bottom of its page). While a release or a draft of a version is there, the last job
+refuses to make another: delete the old draft, then "Re-run failed jobs" on the new run makes the new one from the files
+it has built already.
+
+When the tag is new, publishing starts the workflow once more for it: it finds the published release and stops at once.
 
 ## What it builds, and what it takes
 
 | Part | Where from |
 |---|---|
-| modules of `driver/`, camera DTB, Mesa | built from source, by the jobs of [`ci.yml`](../.github/workflows/ci.yml) |
+| modules of `driver/`, camera DTB | built from source, by [`ci.yml`](../.github/workflows/ci.yml). `vcnl4000`, `venus-core`, `q6asm`, the DTB and the headers of all of them come from the kernel's source, cloned from `msm8953-mainline/linux` at the tag `v7.1.3-r0`: the tag must point to the commit written in `ci.yml` (and in `image/tests/qemu-kernel.sh`), or the build stops. The source attached to the release is of that commit too |
+| Mesa | built from source, by `ci.yml` with `image/build-mesa.sh` |
 | WPE WebKit | built from Debian's source package by `image/build-wpe.sh` on GitHub's arm64 machine, the one slow part (53 and 86 minutes in the first two runs, 7 GB of disk). The result stays in GitHub's cache while the script does not change and a release uses it at least once a week; what a run started from `main` leaves there serves every later run, what a tag's run leaves serves only that tag |
 | lk2nd | built from source by `image/build-lk2nd.sh`; the result must be the one of [`image/lk2nd.sha256`](../image/lk2nd.sha256), byte for byte: that one has been started on a device. A new lk2nd changes the sum, after a try on a device |
 | boot picture | made from `image/splash/debian.png`; must be the one in `image/rootfs` |

@@ -71,7 +71,9 @@ jobs:
     runs-on: ubuntu-24.04
     container: debian:trixie
     env:
+      # the tag and the commit it must point to (checked after the clone; also in image/tests/qemu-kernel.sh)
       KERNEL_TAG: v7.1.3-r0
+      KERNEL_COMMIT: 7213855948c70fd165356526f1de1c3b6bf4d554
       KVER: 7.1.3-msm8953
       KMAKE: make ARCH=arm64 LLVM=1 LLVM_SUFFIX=-22
     defaults:
@@ -90,6 +92,8 @@ jobs:
       - name: Kernel source
         run: |
           git clone -q --depth 1 --branch "$KERNEL_TAG" https://github.com/msm8953-mainline/linux /tmp/kernel
+          got=$(git -C /tmp/kernel rev-parse HEAD)
+          [ "$got" = "$KERNEL_COMMIT" ] || { echo "::error::tag $KERNEL_TAG is $got, expected $KERNEL_COMMIT: the tag moved?"; exit 1; }
           rm -rf /tmp/kernel/.git
           cp kernel/config-$KVER /tmp/kernel/.config
       - name: olddefconfig and modules_prepare

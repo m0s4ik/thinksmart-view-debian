@@ -8,7 +8,9 @@
 # On Debian 13, x86_64 or arm64, with the packages of driver/tas5782m/README.md. Work directory: $QEMU_KERNEL_WORK.
 set -euo pipefail
 
+# the tag and the commit it must point to (also in .github/workflows/ci.yml)
 TAG=v7.1.3-r0
+COMMIT=7213855948c70fd165356526f1de1c3b6bf4d554
 KVER=7.1.3-msm8953
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -17,6 +19,8 @@ KMAKE=(make -C "$W/linux" ARCH=arm64 LLVM=1 LLVM_SUFFIX=-22)
 
 rm -rf "$W/linux"; mkdir -p "$W"
 git clone -q --depth 1 --branch "$TAG" https://github.com/msm8953-mainline/linux "$W/linux"
+got=$(git -C "$W/linux" rev-parse HEAD)
+[ "$got" = "$COMMIT" ] || { echo "tag $TAG is $got, expected $COMMIT: refusing to build (the tag moved?)" >&2; exit 1; }
 rm -rf "$W/linux/.git"
 cp "$REPO/kernel/config-$KVER" "$W/linux/.config"
 # the modules of the image carry the BTF of the real kernel: a mismatch is allowed here
