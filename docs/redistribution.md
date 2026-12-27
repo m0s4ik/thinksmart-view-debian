@@ -91,7 +91,8 @@ the stock zap shader lives) does not survive repartitioning, which is why the za
 
 ## What goes with a published image
 
-A release that carries an image also carries, as files of the same release:
+A release that carries an image also carries, as files of the same release ([releasing.md](releasing.md) says how they
+are made):
 
 - `linux-msm8953-7.1.3-source.tar.gz`: the kernel source at the tag the package was built from, its `.config` and
   postmarketOS's build recipe (GPL-2.0 section 3(a): the source next to the binary).

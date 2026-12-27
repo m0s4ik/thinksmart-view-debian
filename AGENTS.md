@@ -36,7 +36,8 @@ Flashing over EDL can make the device unbootable, and only the full backup bring
 | `GENERIC=1` in `config.env` | image with no Wi-Fi profile, keys, password, host keys or machine-id (made at the first boot); `image/rootfs-generic/`; booted and set up on one device |
 | `thinksmart-console.service`, `image/rootfs/usr/local/sbin/thinksmart-console` | the screen when no application has it: status (network, address, ssh line), in `fbterm` turned as the device stands, in place of `getty@tty1`; `thinksmart-console-back` puts it back when an application stops (`docs/wifi-setup.md`, "When nothing else is on the screen") |
 | `docs/redistribution.md` | licences of what a built image contains and where its source is (not legal advice); a generic image is published with each release, an image built with someone's settings never is |
-| `.github/workflows/image.yml` | by-hand (`workflow_dispatch`) build of a generic image, its checksum and contents list as a 3-day artifact (the image itself is not uploaded: release images are built and checked by hand); untested |
+| `.github/workflows/release.yml`, `docs/releasing.md` | releases: a tag `v*` or a start by hand (`gh workflow run release.yml -f version=v1.2.3 -f commit=<sha>`) → GitHub builds all the files from that commit and tries them → **draft** → the owner publishes. Never publish, and never move or delete a tag or a release, unless the person asks for exactly that |
+| `image/tests/install-image.py`, `image/tests/boot-qemu.py`, `image/tests/qemu-kernel.sh` | the finished files of a release: `install.py` on a file that stands for the eMMC, and the image started in QEMU (kernel with virtio, no device drivers); how to run them is at their top. The start in QEMU stands still for two minutes 1 or 2 times in 100: known, not a failure |
 | `image/build-mesa.sh` | reduced Mesa (freedreno, Wayland platform, libglvnd vendor) as the package `mesa-freedreno_*_arm64.deb` |
 | `image/build-lk2nd.sh` | lk2nd 23.1 for msm8953, AVB1-signed (`lk2nd-23.1-quiet-cd-18781y.img`; `LK2ND_QUIET=0`: `lk2nd-23.1-cd-18781y.img`); booted on one device, upgrade and way back in `docs/flashing.md` |
 | `image/build-wpe.sh` | WPE WebKit 2.54 backport for the optional web layer (`WEB=1`; Docker on a fast arm64 machine) |
@@ -141,6 +142,7 @@ nmcli -t -f GENERAL.STATE dev show wlan0  # 100 (connected)
 - `shellcheck -S warning` on the scripts you touched (CI runs it on all of them).
 - `python3 -B -m unittest discover -s image/tests` (CI runs it; the QR code test needs `qrencode` and `zbarimg`, the
   drivers' a C compiler).
+- A release is built from what is on GitHub, not from a working copy: push first, then `docs/releasing.md`.
 - Code, comments and docs in English; new files start with the SPDX header of their neighbours.
 - After a change to `thinksmart-setup` or the firewall, also `test_setup_system.py` for real: it makes users and loads
   the firewall, so it runs in a container that is thrown away (the command is in `.github/workflows/ci.yml`).

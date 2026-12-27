@@ -59,8 +59,15 @@ mkdir -p "$W" "$OUT"
 OUT=$(cd "$OUT" && pwd); DEB=$OUT/mesa-freedreno_${DEBVER}_arm64.deb
 cd "$W"
 if [ ! -s "mesa-$VER.tar.xz" ]; then             # through .part: a download cut short is not taken for the whole one
-    curl -fsSL -o "mesa-$VER.tar.xz.part" "https://archive.mesa3d.org/mesa-$VER.tar.xz"
-    mv "mesa-$VER.tar.xz.part" "mesa-$VER.tar.xz"
+    # archive.mesa3d.org is out of reach now and then; Debian's source package carries the same file (the sum below)
+    for u in "https://archive.mesa3d.org/mesa-$VER.tar.xz" \
+             "https://deb.debian.org/debian/pool/main/m/mesa/mesa_$VER.orig.tar.xz" \
+             "https://snapshot.debian.org/archive/debian/20261226T000000Z/pool/main/m/mesa/mesa_$VER.orig.tar.xz"; do
+        if curl -fsSL --connect-timeout 20 --retry 2 -o "mesa-$VER.tar.xz.part" "$u"; then
+            mv "mesa-$VER.tar.xz.part" "mesa-$VER.tar.xz"; break
+        fi
+        echo "not from there: $u" >&2
+    done
 fi
 echo "$SUM  mesa-$VER.tar.xz" | sha256sum -c -
 rm -rf "mesa-$VER"
